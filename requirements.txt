@@ -1,0 +1,4 @@
+anthropic>=0.40
+pyyaml>=6.0
+yfinance>=0.2.54   # needs yf.screen for the live market screens
+mcp==2.3.0

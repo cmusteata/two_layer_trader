@@ -1,0 +1,821 @@
+"""Live Robinhood broker over Robinhood's Agentic Trading MCP server.
+
+Self-configuring: on startup it lists Robinhood's tools, picks the quote / portfolio / order /
+accounts tools by name, reads each tool's required arguments from its schema, and finds your
+agentic account. Nothing to fill in by hand. `python -m trader setup` shows what it found.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from .brokers import Broker, Position, Result
+from .common import ROOT, TOKEN_FILE, read_json, write_json
+
+ACCOUNT_FILE = ROOT / ".robinhood_account.json"
+
+# ---------- how our values map onto whatever names Robinhood's schemas use ----------
+FIELD_NAMES = {
+    "account": ["account_number", "account_id", "account", "account_no"],
+    "symbol": ["symbol", "symbols", "ticker", "tickers", "instrument", "instrument_symbol"],
+    "side": ["side", "action", "direction", "order_side"],
+    "qty": ["quantity", "qty", "shares", "share_quantity"],
+    "limit": ["limit_price", "price"],
+    "type": ["type", "order_type"],
+    "tif": ["time_in_force", "tif", "duration"],
+    "hours": ["market_hours", "trading_hours", "trading_session", "session"],
+    "list_id": ["list_id", "watchlist_id"],
+    "order_id": ["order_id"],
+    "cursor": ["cursor"],
+    "ext": ["extended_hours", "extended", "allow_extended_hours"],
+}
+# What to send for each session, in order of preference, matched against the schema's allowed values.
+HOURS_VALUES = {
+    "regular": ["regular_hours", "regular", "market_hours", "core"],
+    "premarket": ["extended_hours", "extended", "pre_market", "premarket"],
+    "afterhours": ["extended_hours", "extended", "after_hours", "afterhours", "post_market"],
+    "overnight": ["all_day_hours", "24_hour_market", "24_hour", "overnight", "all_day"],
+}
+PREFERRED = {"type": ["limit"], "tif": ["gfd", "day", "good_for_day"]}
+PRICE_KEYS = ["last_trade_price", "last_price", "price", "mark_price", "last"]
+# Robinhood pairs each price with its own trade time; the newer pair is the current price.
+PRICE_TIME_PAIRS = [("last_trade_price", "venue_last_trade_time"),
+                    ("last_non_reg_trade_price", "venue_last_non_reg_trade_time")]
+TIME_KEYS = ["venue_last_trade_time", "updated_at", "last_trade_time", "last_trade_at", "timestamp", "quote_time", "as_of", "time"]
+OLD_PRICE_HINTS = ("previous", "prior", "close", "historical", "history", "yesterday", "adjusted")
+QTY_KEYS = ["quantity", "qty", "shares"]
+COST_KEYS = ["average_buy_price", "average_cost", "avg_cost", "cost_basis_per_share"]
+CASH_KEYS = ["buying_power", "cash", "cash_available", "available_cash", "cash_balance"]
+
+TOOL_RULES = {  # role: (name must contain one of, must contain none of, nice to contain)
+    "quote": (["quote"], ["option", "crypto", "histor"], ["equity", "stock", "get"]),
+    "portfolio": (["portfolio", "position", "holding"], ["option", "crypto"], ["portfolio", "get"]),
+    "order": (["order"], ["option", "crypto", "cancel", "get", "list", "status", "histor", "replace"],
+              ["place", "equity", "stock", "submit", "create"]),
+    "accounts": (["account"], ["order", "transfer", "option", "crypto"], ["get", "list"]),
+}
+
+
+def _norm(s: str) -> str:
+    return s.lower().replace("_", "").replace("-", "")
+
+
+def _walk(obj):
+    if isinstance(obj, dict):
+        yield obj
+        for v in obj.values():
+            yield from _walk(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _walk(v)
+
+
+def _walk_ctx(obj, sym=None, path=""):
+    """Like _walk, but remembers the symbol of the nearest parent and the key path."""
+    if isinstance(obj, dict):
+        own = _get(obj, FIELD_NAMES["symbol"])
+        sym = str(own).upper() if isinstance(own, str) else sym
+        yield obj, sym, path
+        for k, v in obj.items():
+            yield from _walk_ctx(v, sym, f"{path}/{k}")
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _walk_ctx(v, sym, path)
+
+
+def _timestamp(d: dict):
+    """Epoch seconds from the first known time field in the quote, if present."""
+    return _parse_time(_get(d, TIME_KEYS))
+
+
+def _parse_time(v):
+    """Epoch seconds from an ISO string (with or without nanoseconds) or an epoch number."""
+    import datetime as _dt
+    if v is None:
+        return None
+    try:
+        if isinstance(v, (int, float)) or str(v).replace(".", "", 1).isdigit():
+            v = float(v)
+            return v / 1000 if v > 1e12 else v
+        import re as _re
+        iso = _re.sub(r"(\.\d{6})\d+", r"\1", str(v).replace("Z", "+00:00"))   # trim nanoseconds
+        return _dt.datetime.fromisoformat(iso).timestamp()
+    except ValueError:
+        return None
+
+
+def _get(d: dict, names: list):
+    """Value of the first key in d matching any of names (ignoring case/underscores)."""
+    wanted = {_norm(n) for n in names}
+    for k, v in d.items():
+        if _norm(k) in wanted and v not in (None, ""):
+            return v
+    return None
+
+
+def _num(d, names):
+    try:
+        v = _get(d, names)
+        return float(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def mask(acct) -> str:
+    s = str(acct)
+    return "****" + s[-4:] if len(s) > 4 else s
+
+
+# ---------- schema-driven argument building ----------
+class SchemaError(Exception):
+    pass
+
+
+class Throttled(Exception):
+    """Robinhood asked us to slow down; the call was not made (or was refused)."""
+
+
+def _field_for(prop: str):
+    n = _norm(prop)
+    for field, names in FIELD_NAMES.items():
+        if n in {_norm(x) for x in names}:
+            return field
+    return None
+
+
+def _types(spec: dict) -> list:
+    """Allowed JSON types, handling "type": "x", "type": ["null", "x"], and anyOf/oneOf forms."""
+    t = spec.get("type")
+    out = list(t) if isinstance(t, list) else ([t] if t else [])
+    for alt in spec.get("anyOf", []) + spec.get("oneOf", []):
+        out += _types(alt)
+    return [x for x in out if x != "null"]
+
+
+def _enum(spec: dict) -> list:
+    out = list(spec.get("enum") or [])
+    for alt in spec.get("anyOf", []) + spec.get("oneOf", []):
+        out += _enum(alt)
+    return [e for e in out if e is not None]
+
+
+def _pick_enum(spec: dict, preferred: list):
+    """First preferred value that the schema allows (case-insensitive), or None."""
+    allowed = _enum(spec)
+    if not allowed:
+        return None
+    for want in preferred:
+        for a in allowed:
+            if str(a).lower() == str(want).lower():
+                return a
+    return None
+
+
+def session_key(ts: str) -> str:
+    """Session key for a bar timestamp (New York time): 'YYYY-MM-DD' regular, '... pre', '... post',
+    or '... night' (8 pm-4 am, keyed to the evening it started)."""
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    try:
+        t = _dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00")).astimezone(ZoneInfo("America/New_York"))
+    except ValueError:
+        return str(ts)[:10]
+    hm = t.hour * 60 + t.minute
+    if hm >= 20 * 60:
+        return f"{t.date()} night"
+    if hm < 4 * 60:
+        return f"{(t - _dt.timedelta(days=1)).date()} night"
+    if hm < 9 * 60 + 30:
+        return f"{t.date()} pre"
+    if hm >= 16 * 60:
+        return f"{t.date()} post"
+    return str(t.date())
+
+
+def _coerce(value, spec: dict, field: str):
+    enum = _enum(spec)
+    if enum:
+        wanted = value if isinstance(value, list) and field == "hours" else [str(value)]
+        for w in wanted + PREFERRED.get(field, []):
+            for e in enum:
+                if str(e).lower() == str(w).lower():
+                    return e
+        raise SchemaError(f"no allowed value for '{field}' among {enum}")
+    if field == "hours" and isinstance(value, list):
+        value = value[0]                                   # free-text field: use the standard name
+    types_ = _types(spec)
+    if "array" in types_:
+        return value if isinstance(value, list) else [value]
+    if isinstance(value, list):
+        value = ",".join(map(str, value)) if "string" in types_ else value[0]
+    if "string" in types_:
+        return str(value)
+    if "integer" in types_:
+        return int(value)
+    if "number" in types_:
+        return float(value)
+    return value
+
+
+def build_args(schema: dict | None, values: dict, tool: str, order: bool = False) -> dict:
+    """Fill a tool's arguments from its JSON schema. Required fields we can't fill => SchemaError.
+    Order type / time-in-force defaults (limit, good-for-day) are only applied to the order tool."""
+    schema = schema or {}
+    props, required = schema.get("properties", {}), set(schema.get("required", []))
+    out = {}
+    for prop, spec in props.items():
+        field = _field_for(prop)
+        if "object" in _types(spec) and spec.get("properties") and field is None:
+            if prop in required:
+                out[prop] = build_args(spec, values, f"{tool}.{prop}", order)
+            continue
+        val = values.get(field) if field else None
+        if order and field in PREFERRED and val is None:
+            val = PREFERRED[field][0]
+        if val is None:
+            if prop in required:
+                raise SchemaError(f"{tool} requires '{prop}', which this program doesn't know how to fill")
+            continue
+        try:
+            out[prop] = _coerce(val, spec, field)
+        except SchemaError:
+            if prop in required:
+                raise
+    if order and not any(_field_for(p) == "limit" for p in out):
+        raise SchemaError(f"{tool} has no limit-price field; refusing to send market orders")
+    session = values.get("session")
+    if order and session and session != "regular":
+        fields = {_field_for(p) for p in out}
+        if "hours" not in fields and not ("ext" in fields and session != "overnight"):
+            raise SchemaError(f"{tool} has no way to mark a {session} order; not sending it")
+    return out
+
+
+# ---------- MCP connection (persistent session on a background thread) ----------
+def _wait_for_login(port: int) -> dict:
+    got = {}
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            got.update({k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()})
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"Robinhood login received. You can close this tab.")
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", port), H)
+    while "code" not in got and "error" not in got:
+        srv.handle_request()
+    srv.server_close()
+    return got
+
+
+class _TokenFile:
+    async def get_tokens(self):
+        from mcp.shared.auth import OAuthToken
+        d = read_json(TOKEN_FILE, {}) or {}
+        return OAuthToken(**d["tokens"]) if "tokens" in d else None
+
+    async def set_tokens(self, tokens):
+        d = read_json(TOKEN_FILE, {}) or {}
+        d["tokens"] = tokens.model_dump(mode="json")
+        write_json(TOKEN_FILE, d)
+
+    async def get_client_info(self):
+        from mcp.shared.auth import OAuthClientInformationFull
+        d = read_json(TOKEN_FILE, {}) or {}
+        return OAuthClientInformationFull(**d["client"]) if "client" in d else None
+
+    async def set_client_info(self, info):
+        d = read_json(TOKEN_FILE, {}) or {}
+        d["client"] = info.model_dump(mode="json")
+        write_json(TOKEN_FILE, d)
+
+
+class Connection:
+    def __init__(self, url: str, port: int):
+        self.url, self.port = url, port
+        self.loop = asyncio.new_event_loop()
+        self.ready, self.session, self.error = threading.Event(), None, None
+        threading.Thread(target=lambda: self.loop.run_until_complete(self._hold()), daemon=True).start()
+        if not self.ready.wait(300):
+            raise SystemExit("Timed out logging in to Robinhood.")
+        if self.error:
+            raise SystemExit(f"Could not connect to Robinhood: {self.error!r}")
+
+    async def _hold(self):
+        from mcp import ClientSession
+        from mcp.client.auth import OAuthClientProvider
+        from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
+        from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata
+
+        async def open_browser(url):
+            print("\nOpening your browser to log in to Robinhood. If it doesn't open, visit:\n" + url + "\n")
+            webbrowser.open(url)
+
+        async def receive_code():
+            r = await asyncio.to_thread(_wait_for_login, self.port)
+            if "error" in r:
+                raise RuntimeError(f"Robinhood login refused: {r}")
+            return AuthorizationCodeResult(code=r["code"], state=r.get("state"), iss=r.get("iss"))
+
+        try:
+            auth = OAuthClientProvider(
+                server_url=self.url,
+                client_metadata=OAuthClientMetadata(
+                    client_name="two-layer-trader", redirect_uris=[f"http://localhost:{self.port}/callback"],
+                    grant_types=["authorization_code", "refresh_token"], response_types=["code"],
+                    token_endpoint_auth_method="none"),
+                storage=_TokenFile(), redirect_handler=open_browser, callback_handler=receive_code)
+            async with streamable_http_client(self.url, http_client=create_mcp_http_client(auth=auth)) as (r, w):
+                async with ClientSession(r, w) as session:
+                    await session.initialize()
+                    self.session = session
+                    self.ready.set()
+                    await asyncio.Event().wait()
+        except Exception as e:
+            self.error = e
+            self.ready.set()
+
+    def _run(self, coro, timeout=30):
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout)
+
+    def list_tools(self):
+        return self._run(self.session.list_tools()).tools
+
+    def call(self, name: str, args: dict):
+        res = self._run(self.session.call_tool(name, args))
+        if getattr(res, "is_error", False) or getattr(res, "isError", False):
+            raise RuntimeError(f"{name}: " + "".join(getattr(c, "text", "") for c in res.content)[:300])
+        data = getattr(res, "structured_content", None) or getattr(res, "structuredContent", None)
+        if data is None:
+            text = "".join(getattr(c, "text", "") for c in res.content)
+            try:
+                data = json.loads(text)
+            except json.JSONDecodeError:
+                data = {"text": text}
+        return data
+
+
+# ---------- the broker ----------
+class RobinhoodBroker(Broker):
+    def __init__(self, cfg: dict, conn=None):
+        adv = cfg["advanced"]
+        self.conn = conn or Connection(adv["mcp_url"], adv["login_port"])
+        tools = {t.name: (getattr(t, "input_schema", None) or getattr(t, "inputSchema", None) or {})
+                 for t in self.conn.list_tools()}
+        self.schemas = tools
+        self.tool = self._pick_tools(tools, adv.get("tool_names") or {})
+        self.account = str(adv["robinhood_account"]) if adv.get("robinhood_account") else self._find_account()
+        self.max_quote_age = adv.get("max_quote_age_seconds", 300)
+        self.portfolio_ttl = adv.get("portfolio_refresh_seconds", 30)   # Robinhood throttles frequent reads
+        self._pf_time, self.throttled_until, self._last_throttle_log = 0.0, 0.0, 0.0
+        self._stale_logged = {}
+        self._pos_cache, self._pos_time = None, 0.0
+        self.quote_info = {}
+        self._portfolio = None
+
+    # -- discovery --
+    @staticmethod
+    def _pick_tools(tools: dict, overrides: dict) -> dict:
+        chosen = {}
+        for role, (must, never, nice) in TOOL_RULES.items():
+            if role in overrides:
+                chosen[role] = overrides[role]
+                continue
+            cands = [n for n in tools if any(m in n.lower() for m in must)
+                     and not any(x in n.lower() for x in never)]
+            if cands:
+                chosen[role] = max(cands, key=lambda n: (sum(w in n.lower() for w in nice), -len(n)))
+        missing = [r for r in ("quote", "portfolio", "order") if r not in chosen]
+        if missing:
+            raise SystemExit(f"Couldn't find Robinhood tools for: {missing}. Tools available: {sorted(tools)}")
+        return chosen
+
+    def _needs_account(self) -> bool:
+        return any(_field_for(p) == "account" for r in ("quote", "portfolio", "order")
+                   for p in self.schemas[self.tool[r]].get("properties", {}))
+
+    def _find_account(self):
+        """Pick the agentic account automatically, never by asking. Never picks an account Robinhood
+        marks as not allowed for agentic trading. If it can't be sure, it stops instead of guessing."""
+        if not self._needs_account():
+            return None
+        saved = (read_json(ACCOUNT_FILE) or {}).get("account_number")
+        if saved:
+            return saved
+        if "accounts" not in self.tool:
+            raise SystemExit("Robinhood needs an account number but has no accounts tool.")
+        name = self.tool["accounts"]
+        data = self.conn.call(name, build_args(self.schemas[name], {}, name))
+        accts = [d for d in _walk(data) if _get(d, FIELD_NAMES["account"])]
+        accts = list({str(_get(d, FIELD_NAMES["account"])): d for d in accts}.values())
+        flag = lambda d: str(_get(d, ["agentic_allowed", "is_agentic", "agentic"])).lower()
+        candidates = [d for d in accts if flag(d) != "false"]          # never the main account
+
+        rules = [
+            ("marked agentic by Robinhood", lambda d: flag(d) == "true"),
+            ("named MCP / agentic", lambda d: any(w in str(_get(d, ["nickname", "type", "name"]) or "").lower()
+                                                 for w in ("mcp", "agent"))),
+            ("the only one this connection can read",
+             lambda d: self._can_access(str(_get(d, FIELD_NAMES["account"])))),
+        ]
+        if len(candidates) == 1:
+            return self._save_account(candidates[0], "the only eligible account")
+        for why, rule in rules:
+            hits = [d for d in candidates if rule(d)]
+            if len(hits) == 1:
+                return self._save_account(hits[0], why)
+        raise SystemExit(f"Couldn't identify the agentic account automatically among "
+                         f"{[mask(_get(d, FIELD_NAMES['account'])) for d in accts]}. Nothing was traded.")
+
+    def _can_access(self, acct: str) -> bool:
+        """Read-only probe: does Robinhood let this connection read this account's portfolio?"""
+        name = self.tool["portfolio"]
+        try:
+            self.conn.call(name, build_args(self.schemas[name], {"account": acct}, name))
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def _save_account(d, why: str) -> str:
+        acct = str(_get(d, FIELD_NAMES["account"]))
+        write_json(ACCOUNT_FILE, {"account_number": acct})
+        print(f"Connected to agentic account {mask(acct)} ({why}).")
+        return acct
+
+    def _args(self, role, **values):
+        name = self.tool[role]
+        session = values.get("session")
+        if role == "order" and session:
+            values["hours"] = HOURS_VALUES[session]
+            values["ext"] = session in ("premarket", "afterhours")
+        return name, build_args(self.schemas[name], {"account": self.account, **values}, name,
+                                order=(role == "order"))
+
+    def order_args_preview(self, ticker, price, session="regular"):
+        return self._args("order", symbol=ticker, side="buy", qty=1, limit=price, session=session)[1]
+
+    # -- Broker interface --
+    def _rh(self, name, args):
+        """One Robinhood call, respecting its rate limit: after a 429 ("throttled ... available in N
+        seconds") no calls are made until then."""
+        import re
+        import time as _t
+        from .common import log
+        if _t.time() < self.throttled_until:
+            raise Throttled(f"waiting for Robinhood rate limit ({self.throttled_until - _t.time():.0f}s)")
+        try:
+            return self.conn.call(name, args)
+        except Exception as e:
+            text = str(e)
+            if "429" in text or "throttl" in text.lower():
+                m = re.search(r"available in (\d+)", text)
+                wait = int(m.group(1)) + 1 if m else 15
+                self.throttled_until = _t.time() + wait
+                if _t.time() - self._last_throttle_log > 60:
+                    log("throttled", by="Robinhood", wait_seconds=wait, effect="pausing reads; cached data used")
+                    self._last_throttle_log = _t.time()
+                raise Throttled(text[:120]) from e
+            raise
+
+    # ---------- account-level tools (lists, tradability, approvals) ----------
+    def rh_tool(self, name: str, **values):
+        """Call any Robinhood tool by name, filling its arguments from its schema."""
+        if name not in self.schemas:
+            raise RuntimeError(f"Robinhood has no tool {name}")
+        args = build_args(self.schemas[name], {"account": self.account, **values}, name)
+        return self._rh(name, args)
+
+    def watchlist_symbols(self, names: list | None = None) -> dict:
+        """{list name: [symbols]} for your Robinhood lists (stocks/ETFs only). names: only these lists."""
+        out = {}
+        lists = []
+        for d in _walk(self.rh_tool("get_watchlists")):
+            lid = _get(d, ["list_id", "id"])
+            name = _get(d, ["display_name", "name", "title"])
+            if lid and name:
+                lists.append((str(lid), str(name)))
+        for lid, name in lists:
+            if names and name.lower() not in {n.lower() for n in names}:
+                continue
+            try:
+                items = self.rh_tool("get_watchlist_items", list_id=lid)
+            except Exception as e:
+                out[name] = []
+                continue
+            syms = []
+            for d in _walk(items):
+                sym = _get(d, ["symbol"])
+                kind = str(_get(d, ["object_type", "type", "asset_type"]) or "").lower()
+                if isinstance(sym, str) and sym and not any(k in kind for k in ("crypto", "currency", "index", "option", "future")):
+                    syms.append(sym.upper())
+            out[name] = list(dict.fromkeys(syms))
+        return out
+
+    def tradability(self, symbols: list) -> dict:
+        """{symbol: {"tradable": bool|None, "overnight": bool|None, "raw": {...}}} via
+        get_equity_tradability (per-session eligibility), 10 symbols per call."""
+        out = {}
+        for k in range(0, len(symbols), 10):
+            chunk = symbols[k:k + 10]
+            try:
+                data = self.rh_tool("get_equity_tradability", symbol=chunk)
+            except Exception as e:
+                for s_ in chunk:
+                    out[s_] = {"tradable": None, "overnight": None, "error": str(e)[:80]}
+                continue
+            for d, sym, path in _walk_ctx(data):
+                if not sym or sym not in chunk:
+                    continue
+                rec = out.setdefault(sym, {"tradable": None, "overnight": None, "raw": {}})
+                for key, v in d.items():
+                    lk = str(key).lower()
+                    val = v if isinstance(v, bool) else (str(v).lower() in ("true", "tradable", "eligible", "enabled")
+                                                        if isinstance(v, str) and str(v).lower() in
+                                                        ("true", "false", "tradable", "untradable", "eligible",
+                                                         "ineligible", "enabled", "disabled") else None)
+                    if val is None:
+                        continue
+                    ctx = (path + "/" + lk).lower()
+                    if any(w in ctx for w in ("overnight", "24_hour", "24hour", "all_day", "allday", "24h")):
+                        rec["overnight"] = val if rec["overnight"] is None else (rec["overnight"] or val)
+                    elif lk in ("tradable", "tradeable", "is_tradable", "tradability"):
+                        rec["tradable"] = val
+                    rec["raw"][ctx[-60:]] = v
+        return out
+
+    def order_fill(self, order_id: str, wait_seconds: float = 12.0) -> float | None:
+        """Actual average fill price of one order (polls briefly while it fills)."""
+        import time as _t
+        if not order_id:
+            return None
+        deadline = _t.time() + wait_seconds
+        while True:
+            try:
+                data = self.rh_tool("get_equity_orders", order_id=order_id)
+                for d in _walk(data):
+                    state = str(_get(d, ["state", "status"]) or "").lower()
+                    px = _num(d, ["average_price", "executed_price"])
+                    if px and state in ("filled", "partially_filled", ""):
+                        return px
+            except Exception:
+                pass
+            if _t.time() >= deadline:
+                return None
+            _t.sleep(2)
+
+    def cancel_order(self, order_id: str) -> bool:
+        if not order_id:
+            return False
+        try:
+            self.rh_tool("cancel_equity_order", order_id=order_id)
+            self._pf_time = 0.0
+            return True
+        except Exception:
+            return False
+
+    def last_buy_fill(self, symbol: str) -> dict | None:
+        """{'time': ISO timestamp, 'price': float} of the most recent filled buy of `symbol`."""
+        try:
+            data = self.rh_tool("get_equity_orders", symbol=symbol)
+        except Exception:
+            return None
+        best = None
+        for d in _walk(data):
+            side = str(_get(d, ["side"]) or "").lower()
+            state = str(_get(d, ["state", "status"]) or "").lower()
+            sym = str(_get(d, ["symbol"]) or symbol).upper()
+            if side != "buy" or state not in ("filled", "partially_filled") or sym != symbol.upper():
+                continue
+            ts = _get(d, ["last_transaction_at", "filled_at", "updated_at", "created_at"])
+            px = _num(d, ["average_price", "price", "executed_price"])
+            if ts and (best is None or str(ts) > best["time"]):
+                best = {"time": str(ts), "price": px}
+        return best
+
+    def historicals(self, symbols: list, days: int = 5, interval: str = "5minute") -> dict:
+        """5-minute OHLCV bars from Robinhood (get_equity_historicals), including extended/overnight
+        trading when Robinhood provides it. {symbol: [(o, h, l, c, v, session_key), ...]}"""
+        import datetime as _dt
+        name = "get_equity_historicals"
+        if name not in self.schemas:
+            return {}
+        props = (self.schemas[name] or {}).get("properties", {})
+        end = _dt.datetime.now(_dt.timezone.utc)
+        start = end - _dt.timedelta(days=days + 2)
+        out = {}
+        for k in range(0, len(symbols), 10):
+            chunk = symbols[k:k + 10]
+            args = {}
+            for prop, spec in props.items():
+                lp = prop.lower()
+                if lp in ("symbols", "symbol"):
+                    args[prop] = chunk if "array" in _types(spec) else ",".join(chunk)
+                elif lp in ("start_time", "start"):
+                    args[prop] = start.isoformat(timespec="seconds").replace("+00:00", "Z")
+                elif lp in ("end_time", "end"):
+                    args[prop] = end.isoformat(timespec="seconds").replace("+00:00", "Z")
+                elif lp == "interval":
+                    args[prop] = _pick_enum(spec, [interval, "5minute", "5min", "5m", "five_minute"]) or interval
+                elif lp == "bounds":
+                    # Robinhood lists the options in the description: regular, extended, trading, 24_5, ...
+                    args[prop] = _pick_enum(spec, ["24_5", "24_7", "extended"]) or "24_5"
+            data = None
+            bound_key = next((p_ for p_ in props if p_.lower() == "bounds"), None)
+            for bounds in ([args.get(bound_key)] + ["extended"] if bound_key else [None]):
+                if bound_key:
+                    args[bound_key] = bounds
+                try:
+                    data = self._rh(name, args)
+                except Exception:
+                    data = None
+                if data and any(_get(d, ["begins_at", "timestamp"]) for d in _walk(data)):
+                    break                                # got bars; otherwise try the next bounds
+            for d, sym, path in _walk_ctx(data):
+                ts = _get(d, ["begins_at", "timestamp", "time", "start_time"])
+                o, h = _num(d, ["open_price", "open"]), _num(d, ["high_price", "high"])
+                l, c = _num(d, ["low_price", "low"]), _num(d, ["close_price", "close"])
+                if not (sym and ts and o and h and l and c):
+                    continue
+                v = _num(d, ["volume"]) or 0.0
+                out.setdefault(sym, []).append((str(ts), (o, h, l, c, v)))
+        bars = {}
+        for sym, rows in out.items():
+            rows.sort()
+            bars[sym] = [b + (session_key(ts),) for ts, b in rows]
+        return bars
+
+    def approvals_required(self) -> bool | None:
+        """True if Robinhood requires your manual approval before agent orders execute."""
+        try:
+            data = self.rh_tool("get_trade_approval_setting")
+        except Exception:
+            return None
+        for d in _walk(data):
+            for key, v in d.items():
+                lk = str(key).lower()
+                if "approv" in lk or "required" in lk or "enabled" in lk:
+                    if isinstance(v, bool):
+                        return v
+                    if str(v).lower() in ("true", "on", "enabled", "required"):
+                        return True
+                    if str(v).lower() in ("false", "off", "disabled", "not_required"):
+                        return False
+        return None
+
+    def raw_quote(self, tickers):
+        return self._rh(*self._args("quote", symbol=tickers))
+
+    def quotes(self, tickers):
+        """Current prices. A quote whose timestamp is older than max_quote_age_seconds while the
+        market is open is treated as missing, so no order is ever based on a stale price."""
+        from .common import current_session, log
+        try:
+            data = self.raw_quote(tickers)
+        except Throttled:
+            return {}                                  # no fresh prices this moment: no orders
+        self.quote_info = {}
+        cands = {}
+        for d, sym, path in _walk_ctx(data):
+            if any(h in path.lower() for h in OLD_PRICE_HINTS):
+                continue                               # skip previous-close style sub-objects
+            sym = sym or (tickers[0] if len(tickers) == 1 else None)
+            if sym not in tickers:
+                continue
+            if d.get("has_traded") is False or str(d.get("state", "active")).lower() != "active":
+                self.quote_info[sym] = {"price": None, "field": f"state={d.get('state')}, "
+                                        f"has_traded={d.get('has_traded')}", "age_seconds": None}
+                cands.setdefault(sym, [])
+                continue
+            pairs = [(k, t) for k, t in PRICE_TIME_PAIRS if k in d]
+            if pairs:                                  # Robinhood's quote format
+                for rank, (key, tkey) in enumerate(pairs):
+                    v = _num(d, [key])
+                    if v:
+                        ts = _parse_time(d.get(tkey)) if d.get(tkey) else _timestamp(d)
+                        cands.setdefault(sym, []).append((rank, ts, key, v))
+                continue
+            for rank, key in enumerate(PRICE_KEYS):
+                v = _num(d, [key])
+                if v:
+                    cands.setdefault(sym, []).append((rank, _timestamp(d), key, v))
+                    break
+        bids, asks = {}, {}
+        for d, sym, path in _walk_ctx(data):
+            if sym in tickers and not any(h in path.lower() for h in OLD_PRICE_HINTS):
+                b, a = _num(d, ["bid_price"]), _num(d, ["ask_price"])
+                if b and a:
+                    bids[sym], asks[sym] = b, a
+        out = {}
+        session_open = current_session() is not None
+        for sym, lst in cands.items():
+            if not lst:
+                log("no_price", ticker=sym, reason=self.quote_info.get(sym, {}).get("field"),
+                    effect="no orders")
+                continue
+            # freshest timestamped quote first, then the most specific price field
+            lst.sort(key=lambda c: (c[1] is None, -(c[1] or 0), c[0]))
+            rank, ts, key, px = lst[0]
+            age = None if ts is None else max(0.0, __import__("time").time() - ts)
+            self.quote_info[sym] = {"price": px, "field": key, "age_seconds": age,
+                                    "bid": bids.get(sym), "ask": asks.get(sym)}
+            if age is not None and session_open and age > self.max_quote_age:
+                import time as _t
+                last = self._stale_logged.get(sym, 0)
+                if _t.time() - last > 1800:              # once per stock per 30 min, not every loop
+                    log("stale_quote", ticker=sym, price=px, age_min=round(age / 60, 1),
+                        effect="ignored; no orders on this price (logged at most every 30 min)")
+                    self._stale_logged[sym] = _t.time()
+                continue
+            out[sym] = px
+        return out
+
+    def spread_pct(self, t):
+        q = getattr(self, "quote_info", {}).get(t) or {}
+        b, a = q.get("bid"), q.get("ask")
+        return (a - b) / ((a + b) / 2) if b and a and a >= b else None
+
+    def _pf(self):
+        """Portfolio (cash, positions), refreshed at most every 30 s or right after an order."""
+        import time as _t
+        if self._portfolio is not None and _t.time() - self._pf_time < self.portfolio_ttl:
+            return self._portfolio
+        try:
+            self._portfolio = self._rh(*self._args("portfolio"))
+            self._pf_time = _t.time()
+        except Throttled:
+            if self._portfolio is None:
+                raise
+        return self._portfolio
+
+    def cash(self):
+        sources = [self._pf]
+        if "accounts" in self.tool:
+            sources.append(lambda: self._rh(*self._args("accounts")))
+        for src in sources:
+            for d in _walk(src()):
+                v = _num(d, CASH_KEYS)
+                if v is not None:
+                    return v
+        raise RuntimeError("Couldn't find cash / buying power in Robinhood's response")
+
+    def _positions_data(self):
+        """Holdings from get_equity_positions (the portfolio tool only has totals), cached like the
+        portfolio: at most every 30 s, and fresh right after an order."""
+        import time as _t
+        if "get_equity_positions" not in self.schemas:
+            return self._pf()
+        if self._pos_cache is not None and _t.time() - self._pos_time < self.portfolio_ttl and self._pf_time:
+            return self._pos_cache
+        try:
+            pages, cursor = [], None
+            for _ in range(20):                          # Robinhood returns positions in pages
+                page = self.rh_tool("get_equity_positions", cursor=cursor) if cursor else self.rh_tool("get_equity_positions")
+                pages.append(page)
+                nxt = next((_get(d, ["next_cursor", "cursor", "next"]) for d in _walk(page)
+                            if _get(d, ["next_cursor", "cursor", "next"])), None)
+                if not nxt or nxt == cursor:
+                    break
+                cursor = str(nxt)
+            self._pos_cache = {"pages": pages}
+            self._pos_time = _t.time()
+            self._pf_time = self._pf_time or _t.time()
+        except Throttled:
+            if self._pos_cache is None:
+                raise
+        return self._pos_cache
+
+    def positions(self):
+        out = {}
+        for d in _walk(self._positions_data()):
+            sym = _get(d, FIELD_NAMES["symbol"])
+            q = _num(d, QTY_KEYS)
+            if isinstance(sym, str) and q:
+                out[sym.upper()] = Position(q, _num(d, COST_KEYS) or 0.0)
+        return out
+
+    def place_order(self, t, side, qty, limit, session="regular"):
+        try:
+            data = self._rh(*self._args("order", symbol=t, side=side, qty=qty, limit=limit,
+                                        session=session))
+        except Throttled as e:
+            return Result(False, message=f"throttled, will retry: {e}")
+        except Exception as e:
+            return Result(False, message=str(e))
+        self._pf_time = 0.0                            # re-read positions on the next loop
+        oid = None
+        for d, _sym, path in _walk_ctx(data):
+            if "order" in path.lower() or _get(d, ["side", "state"]):
+                v = _get(d, ["id", "order_id"])
+                if isinstance(v, str) and len(v) >= 8:
+                    oid = v
+                    break
+        return Result(True, None, "submitted: " + json.dumps(data, default=str)[:150], oid)

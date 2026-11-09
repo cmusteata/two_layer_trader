@@ -1,0 +1,34 @@
+# Changelog
+
+## r58 (2026-11-09)
+Safeguards against doubled positions: positions read across all pages; a position must be missing on 3 fresh reads before it counts as gone; fresh account check before every buy.
+
+## r57 (2026-11-09)
+Minimum trading activity per session ($50k/5 min regular, $10k pre/after, $5k overnight; 9 of 12 bars), at pick and at buy.
+
+## r54-r56 (2026-11-09)
+Bars from Robinhood `get_equity_historicals` (5minute, bounds 24_5, fallback extended, then Yahoo); overnight bars as their own session; Windows file-lock retries; `bars` command.
+
+## r53 (2026-11-09)
+API backup for trade explanations when Claude Code hits its 5-hour limit (no web search, $1/day cap).
+
+## r51-r52 (2026-11-09)
+Robinhood lists re-read every 30 min. Sells recorded only with real fills; unfilled sells cancelled and resent after 5 min. Learning-mode `why`.
+
+## r49-r50 (2026-11-09)
+Friday rule (no buys after 2:30 pm, flatten from 3:50 pm). Overnight-ineligible stocks kept for day sessions; pick scans the whole universe.
+
+## r47-r48 (2026-11-06)
+Momentum trading in learning mode (buy pullbacks in momentum, exit when momentum is gone/stalls/never starts). Whole-share integer quantities; rejection reasons logged.
+
+## r40-r46 (2026-11-06)
+Positions from `get_equity_positions`; adoption of untracked shares; entry context rebuilt at the real fill time; real fills for entry/exit; batched quotes; share size grows with a profitable record.
+
+## r37-r39 (2026-11-06)
+Learning mode: one share per stock, context (ranges, POCs, VWAPs, SMAs, HVN/LVN), feature-weight learning, context profit-taking, loose and trailing stops.
+
+## r23-r36 (2026-11-05/06)
+Dynamic universe (Yahoo screens, then the user's Robinhood lists with 24-hour eligibility), per-stock limits, approval check, engine selection fixes, heartbeat/startup diagnostics, session keys for premarket/after-hours bars.
+
+## r1-r22 (2026-11-01..05)
+Two-layer design (Claude plans, code executes), Robinhood MCP adapter, risk limits, self-learning, backtests, evolution, champion/challenger, usage governor, `go` one-command autopilot.

@@ -1,0 +1,25 @@
+# Instructions for Claude Code in this repository
+
+This is a LIVE trading system (Robinhood agentic account, real money). Read HANDOFF.md first.
+
+## Working agreement
+- Keep replies short. Don't fix things that weren't asked: propose, then wait for a go-ahead.
+- Batch requested changes into one build.
+- Never place, cancel, or modify orders, and never call Robinhood write tools yourself.
+- Never start, stop, or restart the trader. The user restarts it after reviewing the build.
+- Never commit secrets or records: .robinhood_*.json, config.yaml, data/ (see .gitignore).
+
+## Build routine (every change)
+1. Make the change; add or update self-tests in trader/selftest.py for it.
+2. Run the related tests while working, then the full suite once:
+   `python -m trader test --price 25` - all checks must pass.
+3. Bump `__version__` in trader/__init__.py (format `YYYY.MM.DD-rNN`, NN = previous + 1).
+4. Add a short entry at the top of CHANGELOG.md (version, date, what changed and why).
+5. Update HANDOFF.md so it describes the system as it now is (current version, rules,
+   open decisions). Keep it concise; it is used to start new conversations.
+6. Commit with message `rNN: <summary>` and tag `rNN`; push (`git push --follow-tags`).
+7. Tell the user: what changed, test result, and to restart with
+   `python -m trader stop` then `python -m trader go --live --code`.
+
+## Rollback
+`git checkout rNN -- trader/` restores an earlier version's code (then restart).

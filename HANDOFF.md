@@ -1,0 +1,72 @@
+# Two-Layer Trader: Handoff (version 2026.11.09-r58)
+
+Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
+
+## Working agreement
+See CLAUDE.md (short replies, no unasked fixes, batched builds, tests before every commit, never restart the trader).
+Updating: Claude Code edits the repository in place; the user restarts the trader:
+`python -m trader stop` then `python -m trader go --live --code`.
+
+## Environment
+- Windows, PowerShell, project at `C:\Users\muste\robin\two_layer_trader`, Python venv `.venv` (trader re-runs itself with `.venv` if not activated).
+- Broker: Robinhood agentic account ****0001 via MCP (`https://agent.robinhood.com/mcp/trading`), ~$2,000; buying power ~$1,890.
+- Claude: Pro plan (prepaid yearly) via Claude Code (`--code`); API key set (`ANTHROPIC_API_KEY`), balance auto-reloads under $5.
+- `config.yaml` (user's):
+  ```yaml
+  management:
+    robinhood_lists: ["Swing"]   # user's Robinhood list (was "Crash" earlier)
+  analyst: {model: claude-sonnet-5-5, every_minutes: 60, notes: "..."}
+  limits: {max_trades_per_day: 10, stop_distance_pct: [0.02, 0.15]}
+  paper_cash: 5000
+  ```
+  Missing settings get defaults in `common.load_config`.
+
+## Everyday commands
+`go --live --code` (start/restart; always live), `python -m trader` (status), `watch` (live feed),
+`why` (today: picks, buys by kind, exits by reason, failed orders), `stop`, `report`, `lessons`, `bars --live` (read-only Robinhood bars check).
+
+## What runs now: momentum learning mode (`trader/learnmode.py`)
+- **Universe:** the user's Robinhood list(s) (`get_watchlists`, `get_watchlist_items`), stocks/ETFs only; generic filters (price >= $2, one share fits, >= $20M/day, daily range 1.5-8%; no top-N cut for user lists). Re-read every 30 min (`universe.refresh`); new day rebuilds. Stocks not eligible overnight (`get_equity_tradability`) stay in the universe but are skipped 8 pm-7 am.
+- **Bars:** Robinhood `get_equity_historicals` (interval `5minute`, `bounds` = `24_5`, fallback `extended`, then Yahoo). Session keys: `YYYY-MM-DD`, `... pre`, `... post`, `... night` (8 pm-4 am).
+- **Pick:** scans the whole universe (one batch of bars, cached 5 min), drops stocks below the liquidity minimum, ranks by momentum, fully scores the top 20 with learned weights; one share (or current size) must fit buying power.
+- **Liquidity minimum** (last hour of current-session 5-min bars): $50k/5 min regular, $10k pre/after-hours, $5k overnight; trades in >= 9 of 12 bars. Checked at pick and at buy.
+- **Entry (buy weakness):** momentum on (9-EMA > rising 20-EMA, price > rising VWAP) + pullback (below recent high, near 20-EMA). If momentum but no pullback after 60 min: exploration buy. No momentum after 60 min: re-pick another stock.
+- **Exits:** momentum gone (2 closes below 20-EMA, trend/VWAP lost); in profit with no new high for 60 min (stalled); no follow-through within 90 min; bad entry location (support broken + context bearish); loose stop ~3 daily ranges below entry; trailing stop 1.5 daily ranges behind the high once up > 1 daily range. Checked every minute.
+- **After an exit:** no re-entry in that stock for 6 hours.
+- **Friday:** no buys after 2:30 pm ET; sell everything from 3:50 pm ET.
+- **Size:** `shares_per_position()`: 1 until 20 closed trades with net profit and >= half in profit; then 2 (3 at 40, 4 at 60, 5 max at 80), capped by buying power. Never adds to a position. Currently **2 shares** (rule triggered at 20 closed, net +$2.17, 11 wins).
+- **Max positions:** `learn_max_stocks` (default 15).
+- **Orders:** limit only (buy +0.2%, sell -0.2%), session-marked; one batched quote request per loop; whole shares as integers; entry = Robinhood avg cost once filled (`entry_corrected`); exit = order's real fill (`order_fill` via `get_equity_orders`); unfilled sell -> position stays "selling", cancelled (`cancel_equity_order`) and resent after 5 min; never sells unheld shares; never buys a stock already held; a position must be missing on 3 fresh reads before it counts as gone.
+- **Adoption:** any shares in the account not tracked are adopted; entry context rebuilt at the real fill time (`get_equity_orders` last buy) or marked approximate (half learning weight).
+- **Learning:** at entry, ~14 features are recorded (yesterday/premarket/overnight range+POC, VWAP vs yesterday's, SMA 20/50/150/200, support, HVN/LVN, momentum_on, pullback_to_trend, volume_rising). On close, each feature's weight moves with the % result (tanh, lr 0.5; 0.25 if approximate). Weights are used only to score picks. Entry/exit rules are fixed.
+- **Claude's role:** only (1) a plain-words explanation + one lesson per closed trade, (2) review into up to 5 lessons. Lessons are informational (not fed into decisions). Claude Code first; on the 5-hour limit, API backup without web search, max $1/day (`api_backup_daily_usd`); back to Claude Code after the reset.
+
+## Robinhood MCP facts (learned the hard way)
+- Positions come from `get_equity_positions` (paginated via `cursor`); `get_portfolio` has totals/buying power only.
+- `place_equity_order` returns "submitted" with the order id (no fill price). Quantities must be `1`, not `1.0`.
+- `get_equity_historicals`: `bounds` options are listed only in the description (`regular`, `extended`, `trading`, `24_5`, `24_7`, `hyper_trading`); up to 10 symbols per call.
+- Rate limits (429 "throttled ... available in N seconds") are honored; portfolio/positions cached 30 s.
+- Trade approvals: not required on this account (`get_trade_approval_setting`).
+- Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
+
+## Current state (2026-11-09)
+- ~21 closed trades, net about +$1.9 (AFRM was recorded +$0.05 but was really -$0.21). Expenses ~$1.4.
+- Open: SWKS x1, VKTX x1, UAL x2 (plus whatever opened since).
+- Trusted features so far: above_y_poc, above_vwap, near_support; inside_lvn negative.
+
+## Risk controls NOT active in learning mode
+Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (they belong to the paused strategy mode in `executor.py`/`risk.py`).
+
+## Open decisions / next steps (user to confirm before building)
+1. **Scale-up rule based on portfolio gains, not trade counts** (user's direction). Proposal: net gains = realized P&L from the trader's closed trades minus its own costs (API + Pro share). Step up one share only when net gains >= cushion = open positions (up to 15) x average price x **3%** (bad day) x extra shares; ~$36 for 2 shares at ~$80 average. Step back down when gains fall below the current size's cushion. Also require buying power for the new size. User was choosing between 3% (option 1) and another percentage (option 2). Under this rule, the trader would currently go back to 1 share.
+2. Consider daily loss and drawdown limits for learning mode before any scale-up.
+3. Strategy layer (written strategy, daily plan, champion/challenger evolution) once ~50 closed trades exist.
+4. Cosmetics: `started` line still says "1 share per stock"; `status` shows strategy-mode leftovers in learning mode.
+5. Watch whether the 60-min stall rule cuts winners too early (many exits are +/- a few cents).
+
+## Code map (`trader/`)
+`__main__.py` CLI, go/start/run loop, status/why/watch/report; `learnmode.py` learning-mode trader; `robinhood.py` MCP adapter;
+`universe.py` lists/filters/refresh; `usage.py` Claude budget/backup; `analyst.py` Claude calls (plans, reviews, explanations);
+`common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
+`executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
+`selftest.py` ~249 checks (`python -m trader test`).

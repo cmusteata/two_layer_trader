@@ -1,0 +1,33 @@
+# --- secrets: never commit ---
+.robinhood_login.json
+.robinhood_account.json
+.env
+*.key
+
+# --- your settings and trading records ---
+config.yaml
+data/
+symbol.json
+run_info.json
+heartbeat.json
+run.lock
+STOP
+PAUSED
+*.log
+*.tmp
+
+# --- Python ---
+.venv/
+__pycache__/
+*.pyc
+
+# --- also never commit ---
+.robinhood_tokens.json
+*token*.json
+logs/
+state.json
+# old files from earlier versions (not used)
+/robinhood.py
+/selftest.py
+/test_safety.py
+trader/robinhood_mcp.py

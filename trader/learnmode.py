@@ -1,0 +1,760 @@
+"""Learning mode: trade like a beginner and learn from every position.
+
+- One stock per run: from your Robinhood lists, one share must fit the buying power; the stock with
+  the best context score is picked.
+- Buy ONE share when price sits at a support (VWAP, POC, HVN, yesterday's value) in a bullish
+  context, or after 60 minutes anyway (an "exploration" entry: no trade = nothing to learn).
+- No stop, no adding. Every 30 minutes the context is recorded (no action).
+- Momentum trading: buy a pullback in a stock with momentum (9-EMA over a rising 20-EMA, above a
+  rising VWAP); hold while momentum lasts; sell when it's gone (2 closes below the 20-EMA with the
+  trend lost), when it stalls in profit (no new high for 60 min), or when there's no follow-through
+  within 90 min. After an exit, that stock is left alone for 6 hours: look for momentum elsewhere.
+- Learning: each closed trade nudges the weight of every context feature up or down depending on
+  whether it helped (simple online learning); picks and entries use these weights.
+- Growth: 5+ closed trades with net profit -> 2 stocks; every further 5 profitable trades -> +1 (max 5).
+"""
+from __future__ import annotations
+
+import json
+import math
+import time
+
+from .common import DATA, log, now, read_json, round_px, write_json
+
+STATE_FILE = DATA / "learn_state.json"
+TRADES_FILE = DATA / "learn_trades.jsonl"
+WEIGHTS_FILE = DATA / "learn_weights.json"
+FEATURES = ["above_y_poc", "above_vwap", "vwap_above_y_vwap", "pre_poc_above_y_poc", "above_sma20",
+            "sma20_above_sma50", "sma50_above_sma150", "above_sma200", "near_support", "room_to_hvn_above",
+            "inside_lvn", "momentum_on", "pullback_to_trend", "volume_rising"]
+DEFAULT_WEIGHTS = {f: 1.0 for f in FEATURES} | {"inside_lvn": -0.5, "momentum_on": 2.0, "pullback_to_trend": 1.5}
+EXPLORE_AFTER_MIN = 60
+ASSESS_EVERY_MIN = 30
+REENTRY_COOLDOWN_MIN = 360        # momentum gone in that stock: look elsewhere for the rest of the day
+STALL_MIN = 60                    # in profit but no new high for 60 min: momentum stalled -> take profit
+NO_FOLLOW_THROUGH_MIN = 90        # no follow-through within 90 min of entry: free the slot
+
+
+# ---------------------------------------------------------------- context
+def profile(bars, bins: int = 40) -> dict:
+    """Volume profile of bars: POC, value range, HVNs and LVNs (local peaks / valleys)."""
+    if not bars:
+        return {}
+    lo, hi = min(b[2] for b in bars), max(b[1] for b in bars)
+    if hi <= lo:
+        return {"poc": bars[-1][3], "low": lo, "high": hi, "hvn": [], "lvn": []}
+    step = (hi - lo) / bins
+    vol = [0.0] * bins
+    for b in bars:
+        price = (b[1] + b[2] + b[3]) / 3
+        vol[min(bins - 1, int((price - lo) / step))] += b[4]
+    mid = lambda k: lo + (k + 0.5) * step
+    poc = mid(max(range(bins), key=lambda k: vol[k]))
+    avg = sum(vol) / bins or 1
+    hvn = [mid(k) for k in range(1, bins - 1) if vol[k] > vol[k - 1] and vol[k] >= vol[k + 1] and vol[k] > 1.2 * avg]
+    lvn = [mid(k) for k in range(1, bins - 1) if vol[k] < vol[k - 1] and vol[k] <= vol[k + 1] and vol[k] < 0.5 * avg]
+    return {"poc": poc, "low": lo, "high": hi, "hvn": hvn, "lvn": lvn, "step": step}
+
+
+def vwap(bars) -> float | None:
+    v = sum(b[4] for b in bars)
+    return sum((b[1] + b[2] + b[3]) / 3 * b[4] for b in bars) / v if v else None
+
+
+def sma(closes, n) -> float | None:
+    return sum(closes[-n:]) / n if len(closes) >= n else None
+
+
+def context(intraday: list, daily: list, px: float | None = None) -> dict:
+    """Where price stands. intraday: 5-min bars (with 'YYYY-MM-DD pre'/'post' session keys);
+    daily: daily (o, h, l, c, v) bars, ~1 year."""
+    if not intraday:
+        return {}
+    px = px or intraday[-1][3]
+    reg_days = sorted({b[5] for b in intraday if " " not in str(b[5])})
+    today = str(intraday[-1][5]).split(" ")[0]
+    y_day = next((d for d in reversed(reg_days) if d < today), None)
+    y_bars = [b for b in intraday if b[5] == y_day]
+    on_bars = [b for b in intraday if b[5] == f"{y_day} post"] if y_day else []
+    pre_bars = [b for b in intraday if b[5] == f"{today} pre"]
+    on_bars = on_bars + pre_bars                                    # evening + early-morning trading
+    t_bars = [b for b in intraday if b[5] == today]
+    yp, onp, prp = profile(y_bars), profile(on_bars), profile(pre_bars)
+    multi = profile([b for b in intraday if " " not in str(b[5])][-78 * 5:])
+    vw_t, vw_y = vwap(t_bars) or vwap(pre_bars), vwap(y_bars)
+    closes = [d[3] for d in daily]
+    s20, s50, s150, s200 = (sma(closes, n) for n in (20, 50, 150, 200))
+    rng_d = sum((d[1] - d[2]) / d[3] for d in daily[-10:] if d[3]) / max(1, len(daily[-10:])) if daily else 0.03
+    supports = [x for x in (yp.get("poc"), vw_t, prp.get("poc"), onp.get("poc"), yp.get("high")) if x and x <= px]
+    supports += [h for h in multi.get("hvn", []) if h <= px]
+    near = max(supports) if supports else None
+    dist = (px - near) / px if near else None
+    hvn_above = [h for h in multi.get("hvn", []) if h > px * 1.002]
+    overhead = [x for x in (yp.get("high"), onp.get("high"), prp.get("high"), s20, s50, s150, s200) if x and x > px * 1.002]
+    resistance = min(overhead + hvn_above) if (overhead or hvn_above) else None
+    in_lvn = any(abs(px - l) <= (multi.get("step") or 0) for l in multi.get("lvn", []))
+    f = {
+        "above_y_poc": px > yp["poc"] if yp else None,
+        "above_vwap": px > vw_t if vw_t else None,
+        "vwap_above_y_vwap": vw_t > vw_y if vw_t and vw_y else None,
+        "pre_poc_above_y_poc": prp["poc"] > yp["poc"] if prp and yp else None,
+        "above_sma20": px > s20 if s20 else None,
+        "sma20_above_sma50": s20 > s50 if s20 and s50 else None,
+        "sma50_above_sma150": s50 > s150 if s50 and s150 else None,
+        "above_sma200": px > s200 if s200 else None,
+        "near_support": dist is not None and dist <= 0.25 * rng_d,
+        "room_to_hvn_above": (not hvn_above) or (min(hvn_above) - px) / px >= 0.3 * rng_d,
+        "inside_lvn": in_lvn,
+    }
+    r = lambda x: round(x, 4) if isinstance(x, float) else x
+    levels = {"price": r(px), "y_high": r(yp.get("high")), "y_low": r(yp.get("low")), "y_poc": r(yp.get("poc")),
+              "y_vwap": r(vw_y), "on_high": r(onp.get("high")), "on_low": r(onp.get("low")),
+              "on_poc": r(onp.get("poc")), "pre_high": r(prp.get("high")), "pre_low": r(prp.get("low")),
+              "pre_poc": r(prp.get("poc")), "vwap": r(vw_t), "sma20": r(s20), "sma50": r(s50),
+              "sma150": r(s150), "sma200": r(s200), "support": r(near), "resistance": r(resistance),
+              "daily_range": r(rng_d),
+              "hvn": [r(x) for x in multi.get("hvn", [])][:6], "lvn": [r(x) for x in multi.get("lvn", [])][:6]}
+    m = momentum(intraday)
+    f.update({"momentum_on": m.get("on"), "pullback_to_trend": m.get("pullback"),
+              "volume_rising": (m["rel_volume"] >= 1.0) if m.get("rel_volume") is not None else None})
+    return {"features": f, "levels": levels, "momentum": {k: (round(v, 4) if isinstance(v, float) else v)
+                                                         for k, v in m.items()}}
+
+
+def _bar_times(bars):
+    """Approximate New York start time of each 5-min bar from its session key and position."""
+    import datetime as dt
+    out, count = [], {}
+    for b in bars:
+        key = str(b[5])
+        day, _, sess = key.partition(" ")
+        k = count.get(key, 0)
+        count[key] = k + 1
+        start = {"pre": (4, 0), "post": (16, 0)}.get(sess, (9, 30))
+        try:
+            base = dt.datetime.fromisoformat(day).replace(hour=start[0], minute=start[1])
+        except ValueError:
+            base = None
+        out.append(base + dt.timedelta(minutes=5 * k) if base else None)
+    return out
+
+
+def context_at(intraday: list, daily: list, when, px: float) -> dict:
+    """The context as it was at time `when` (New York time): bars after it are left out."""
+    import datetime as dt
+    times = _bar_times(intraday)
+    cut = [b for b, t in zip(intraday, times) if t is not None and t + dt.timedelta(minutes=5) <= when]
+    if len(cut) < 20:
+        return {}
+    later_days = {str(b[5]) for b, t in zip(intraday, times) if t is not None and " " not in str(b[5])
+                  and t.date() >= when.date()}
+    d_cut = daily[:-len(later_days)] if later_days and len(daily) > len(later_days) else daily
+    return context(cut, d_cut, px)
+
+
+def _ema(vals, n):
+    if not vals:
+        return None
+    k, e = 2 / (n + 1), vals[0]
+    for v in vals[1:]:
+        e = v * k + e * (1 - k)
+    return e
+
+
+def momentum(bars) -> dict:
+    """Momentum on 5-minute bars: 9/20 EMA trend, VWAP and its slope, volatility (ATR), and how many
+    of the latest closes are below the 20-EMA."""
+    b = [x for x in bars if x[4] is not None][-150:]
+    if len(b) < 30:
+        return {}
+    closes = [x[3] for x in b]
+    e9, e20 = _ema(closes, 9), _ema(closes, 20)
+    e20_prev = _ema(closes[:-6], 20)
+    key = b[-1][5]
+    sess = [x for x in b if x[5] == key] or b[-30:]
+    vw_now = vwap(sess)
+    vw_prev = vwap(sess[:-6]) if len(sess) > 8 else vw_now
+    trs = [max(b[k][1] - b[k][2], abs(b[k][1] - b[k - 1][3]), abs(b[k][2] - b[k - 1][3])) for k in range(len(b) - 14, len(b))]
+    atr = sum(trs) / len(trs)
+    below = 0
+    for c_ in reversed(closes):
+        e20_c = e20                                      # approximate: current 20-EMA as the trend line
+        if c_ < e20_c:
+            below += 1
+        else:
+            break
+    px = closes[-1]
+    recent_high = max(x[1] for x in b[-12:])
+    vol_now = sum(x[4] for x in b[-12:]) / 12
+    vol_base = sum(x[4] for x in b[-60:-12]) / max(1, len(b[-60:-12]))
+    on = bool(e9 > e20 and e20 > (e20_prev or e20) and vw_now and px > vw_now and (vw_prev is None or vw_now >= vw_prev))
+    pullback = bool(on and px <= recent_high - 0.5 * atr and px >= e20 - 0.5 * atr)
+    return {"on": on, "pullback": pullback, "ema9": e9, "ema20": e20, "vwap": vw_now, "atr": atr,
+            "closes_below_ema20": below, "recent_high": recent_high,
+            "rel_volume": (vol_now / vol_base) if vol_base else None}
+
+
+MIN_5M_DOLLAR_VOLUME = {"regular": 50_000, "premarket": 10_000, "afterhours": 10_000, "overnight": 5_000}
+
+
+def liquidity_ok(bars, session: str | None, cfg: dict | None = None) -> tuple[bool, str]:
+    """Enough trading right now? Over the last hour of the CURRENT session's 5-minute bars: average
+    dollars traded per bar above the session's minimum, and trades in at least 9 of 12 bars."""
+    mins = {**MIN_5M_DOLLAR_VOLUME, **((cfg or {}).get("management") or {}).get("min_5m_dollar_volume", {})}
+    need = mins.get(session or "regular", mins["regular"])
+    if not bars:
+        return False, "no bars"
+    key = bars[-1][5]
+    recent = [b for b in bars if b[5] == key][-12:]
+    if len(recent) < 6:
+        return False, f"only {len(recent)} bars in this session so far"
+    active = sum(1 for b in recent if b[4] > 0)
+    dollars = sum(b[3] * b[4] for b in recent) / len(recent)
+    if active < min(9, len(recent) - 1):
+        return False, f"trades in only {active} of the last {len(recent)} bars"
+    if dollars < need:
+        return False, f"${dollars:,.0f} per 5 min (needs ${need:,.0f} in {session or 'regular'})"
+    return True, f"${dollars:,.0f} per 5 min"
+
+
+def score(features: dict, weights: dict) -> float:
+    s = 0.0
+    for k, v in features.items():
+        if v is None:
+            continue
+        s += weights.get(k, 0.0) * (1 if v else -1)
+    return s
+
+
+def bullish(features: dict) -> int:
+    keys = ["above_y_poc", "above_vwap", "vwap_above_y_vwap", "pre_poc_above_y_poc", "sma20_above_sma50"]
+    return sum(1 if features.get(k) else -1 for k in keys if features.get(k) is not None)
+
+
+# ---------------------------------------------------------------- learning
+def weights() -> dict:
+    return {**DEFAULT_WEIGHTS, **(read_json(WEIGHTS_FILE) or {}).get("w", {})}
+
+
+def learn_from(trade: dict) -> dict:
+    """After a closed trade: features present at entry gain weight if the trade made money, lose
+    weight if it lost (scaled by the % result). Small steps, never more than +-3."""
+    w = weights()
+    ret = trade.get("return_pct", 0.0)
+    lr = 0.25 if trade.get("approx_context") else 0.5
+    for k, v in (trade.get("entry_context", {}).get("features") or {}).items():
+        if v is None or k not in w:
+            continue
+        w[k] = max(-3.0, min(3.0, w[k] + lr * (1 if v else -1) * math.tanh(ret / 2.0)))
+    d = read_json(WEIGHTS_FILE) or {}
+    write_json(WEIGHTS_FILE, {"w": w, "updates": d.get("updates", 0) + 1, "updated": now().isoformat()})
+    return w
+
+
+def trades() -> list:
+    if not TRADES_FILE.exists():
+        return []
+    out = []
+    for line in TRADES_FILE.read_text(errors="replace").splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
+
+
+def shares_per_position() -> tuple[int, str]:
+    """1 share until a track record exists. Then: 20+ closed trades with net profit and at least
+    half of them closed in profit -> 2 shares; 40+ -> 3; 60+ -> 4; 80+ -> 5 (max)."""
+    closed = [t for t in trades() if t.get("status") == "closed" and t.get("exit")]
+    n = len(closed)
+    net = sum(t.get("pnl", 0) for t in closed)
+    wins = sum(1 for t in closed if t.get("pnl", 0) > 0)
+    if n < 20 or net <= 0 or wins < n / 2:
+        return 1, f"{n} closed, net ${net:+.2f}, {wins} in profit: 1 share (needs 20+ closed, net profit, half in profit)"
+    k = min(5, 1 + n // 20)
+    return k, f"{n} closed, net ${net:+.2f}, {wins} in profit: {k} shares per new position"
+
+
+def allowed_stocks(cfg: dict | None = None) -> int:
+    """How many stocks at once: management.learn_max_stocks (default 15; buying power is the
+    natural limit at one share each)."""
+    if cfg is not None:
+        return int((cfg.get("management") or {}).get("learn_max_stocks", 15))
+    closed = [t for t in trades() if t.get("status") == "closed"]
+    net = sum(t.get("pnl", 0) for t in closed)
+    if len(closed) < 5 or net <= 0:
+        return 1
+    wins = sum(1 for t in closed if t.get("pnl", 0) > 0)
+    return min(5, 1 + wins // 5 + 1)
+
+
+# ---------------------------------------------------------------- the trader
+def _et_now():
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    return dt.datetime.now(ZoneInfo("America/New_York"))
+
+
+def friday_rule(at=None) -> str | None:
+    """'no_buys' on Fridays from 2:30 pm ET; 'flatten' from 3:50 pm ET Friday until the weekend."""
+    t = at or _et_now()
+    if t.weekday() != 4:
+        return None
+    hm = t.hour * 60 + t.minute
+    if hm >= 15 * 60 + 50:
+        return "flatten"
+    if hm >= 14 * 60 + 30:
+        return "no_buys"
+    return None
+
+
+class LearnTrader:
+    def __init__(self, cfg, broker, intraday_loader=None, daily_loader=None, clock=time.time, explain=None,
+                 et_now=None):
+        self.cfg, self.broker, self.clock, self.explain = cfg, broker, clock, explain
+        self.et_now = et_now or _et_now
+        self.intraday = intraday_loader or _default_intraday
+        self._custom_intraday = intraday_loader is not None
+        self._batch_cache = None
+        self.daily = daily_loader or _default_daily
+        self.state = read_json(STATE_FILE) or {"positions": {}, "pick": None}
+        self._bars_cache: dict = {}
+
+    def _save(self):
+        write_json(STATE_FILE, self.state)
+
+    def _ctx(self, sym, px=None):
+        """Market context for one stock; bars are re-downloaded at most once a minute per stock."""
+        c = self._bars_cache.get(sym)
+        try:
+            if not c or self.clock() - c[0] > 60:
+                bc = self._batch_cache
+                fresh = bc and self.clock() - bc[0] < 60 and sym in bc[1]
+                if fresh:
+                    bars_ = bc[1][sym]
+                elif not self._custom_intraday and hasattr(self.broker, "historicals"):
+                    bars_ = (self.broker.historicals([sym]).get(sym) or [])
+                    if len(bars_) < 30:
+                        bars_ = self.intraday(sym)            # fallback: Yahoo
+                else:
+                    bars_ = self.intraday(sym)
+                c = (self.clock(), bars_, self.daily(sym))
+                self._bars_cache[sym] = c
+            return context(c[1], c[2], px)
+        except Exception as e:
+            log("context_error", ticker=sym, error=repr(e)[:120])
+            return {}
+
+    def _batch_bars(self, syms: list) -> dict:
+        """5-minute bars for many stocks: one batch download, reused for 5 minutes."""
+        c = self._batch_cache
+        if c and self.clock() - c[0] < 300 and set(syms) <= set(c[1]):
+            return c[1]
+        if self._custom_intraday:
+            data = {s_: self.intraday(s_) for s_ in syms}
+        else:
+            data = {}
+            if hasattr(self.broker, "historicals"):          # Robinhood: includes overnight trading
+                try:
+                    data = self.broker.historicals(syms)
+                except Exception as e:
+                    log("bars_error", source="Robinhood", error=repr(e)[:120])
+            missing = [s_ for s_ in syms if len(data.get(s_) or []) < 30]
+            if missing:                                       # fallback: Yahoo (no overnight data)
+                from .backtest import load_intraday_many
+                for k in range(0, len(missing), 100):
+                    data.update(load_intraday_many(missing[k:k + 100], period="5d", prepost=True))
+            self._bars_source = "Robinhood" if len(missing) < len(syms) else "Yahoo"
+        self._batch_cache = (self.clock(), data)
+        return data
+
+    def pick(self, candidates: list, session: str | None = None) -> str | None:
+        """Scan the WHOLE universe for momentum (one batch download), then score the best 20 fully
+        (context + momentum, with the learned weights) among stocks where one share fits the budget."""
+        cash = self.broker.cash()
+        held = set(self.state["positions"])
+        cool = self.state.get("cooldown", {})
+        cands = [c for c in dict.fromkeys(candidates) if c not in held
+                 and self.clock() - cool.get(c, 0) >= REENTRY_COOLDOWN_MIN * 60]
+        if session == "overnight":
+            from .universe import overnight_ineligible
+            bad = overnight_ineligible()
+            cands = [c for c in cands if c not in bad]
+        if not cands:
+            return None
+        bars = self._batch_bars(cands)
+        thin = [sym for sym in cands if not liquidity_ok(bars.get(sym) or [], session, self.cfg)[0]]
+        cands = [sym for sym in cands if sym not in thin]
+        if not cands:
+            log("learn_pick", result=f"no stock trading actively enough now ({len(thin)} too thin)", session=session)
+            return None
+        pre = []
+        for sym in cands:
+            m = momentum(bars.get(sym) or [])
+            if m:
+                pre.append(((bool(m.get("on")), bool(m.get("pullback")), m.get("rel_volume") or 0), sym))
+        pre.sort(reverse=True)
+        top = [sym for _, sym in pre[:20]] or cands[:20]
+        q = self.broker.quotes(top)
+        w, best = weights(), None
+        for sym in top:
+            px = q.get(sym)
+            if not px or px * 1.003 > cash:
+                continue
+            c = self._ctx(sym, px)
+            if not c:
+                continue
+            sc = score(c["features"], w)
+            if best is None or sc > best[1]:
+                best = (sym, sc, c)
+        if not best:
+            log("learn_pick", result="no stock fits the buying power right now", cash=round(cash, 2),
+                scanned=len(cands))
+            return None
+        sym, sc, c = best
+        self.state["pick"] = {"symbol": sym, "at": self.clock(), "score": round(sc, 2), "context": c}
+        self._save()
+        log("learn_pick", ticker=sym, score=round(sc, 2), scanned=len(cands) + len(thin), too_thin=len(thin),
+            momentum=c["features"].get("momentum_on"),
+            pullback=c["features"].get("pullback_to_trend"),
+            levels={k: c["levels"].get(k) for k in ("price", "y_poc", "vwap", "y_vwap", "support")})
+        return sym
+
+    def tick(self, session: str | None, candidates: list) -> None:
+        if session not in self.cfg["sessions"]:
+            return
+        positions = self.broker.positions()
+        # adopt shares in the account that the trader isn't tracking (e.g. bought before a restart)
+        for sym, pos in positions.items():
+            if sym not in self.state["positions"] and pos.qty >= 1:
+                c = self._ctx(sym, pos.avg_cost)
+                self.state["positions"][sym] = {"entry": pos.avg_cost, "at": self.clock(), "kind": "adopted",
+                                                "qty": pos.qty,
+                                                "entry_context": c or {"features": {}, "levels": {}},
+                                                "last_assess": 0, "id": f"{sym}-{int(self.clock())}",
+                                                "filled": True}
+                log("learn_adopt", ticker=sym, qty=pos.qty, avg_cost=pos.avg_cost,
+                    note="managed from now on (profit-taking, trailing stop)")
+                self._save()
+        self._check_pending_sells(positions)
+        # a position missing from the account: still filling (wait up to 10 min), or sold outside
+        for sym, p in list(self.state["positions"].items()):
+            if p.get("selling"):
+                continue
+            if sym in positions:
+                p["missing"] = 0
+                real = positions[sym].avg_cost
+                if not p.get("cost_confirmed") and real:
+                    if abs(real - p["entry"]) > 1e-9:
+                        log("entry_corrected", ticker=sym, recorded=p["entry"], robinhood_avg_cost=real)
+                    p["entry"], p["cost_confirmed"] = real, True
+                    self._save()
+                p["filled"] = True
+                continue
+            if not p.get("filled") and self.clock() - p.get("at", 0) < 600:
+                continue                              # order still filling: don't treat it as closed
+            p["missing"] = p.get("missing", 0) + 1
+            if p["missing"] < 3:                      # confirm on several fresh reads before believing it
+                if hasattr(self.broker, "_pf_time"):
+                    self.broker._pf_time = 0.0
+                self._save()
+                continue
+            self._closed(sym, None, "no longer in the account (closed outside the trader, or never filled)")
+        if any(not p.get("filled") for p in self.state["positions"].values()):
+            return                                    # wait for the fill before anything new
+        n_before = len(self.state["positions"])
+        for sym, p in list(self.state["positions"].items()):
+            if p.get("kind") == "adopted" and not p.get("rebuild_tried"):
+                self._rebuild(sym, p)
+        wanted = list(self.state["positions"]) + ([self.state["pick"]["symbol"]] if self.state.get("pick") else [])
+        self._px = self.broker.quotes(list(dict.fromkeys(wanted))) if wanted else {}   # ONE request per loop
+        rule = friday_rule(self.et_now())
+        if rule == "flatten":                          # never hold over the weekend
+            for sym in list(self.state["positions"]):
+                px = self._px.get(sym)
+                if px and not self.state["positions"].get(sym, {}).get("selling"):
+                    self._sell(sym, px, "Friday close: no positions over the weekend", session)
+            return
+        for sym, p in list(self.state["positions"].items()):
+            self._hold(sym, p, session)
+        if rule == "no_buys":
+            return                                     # Friday afternoon: too late for new trades
+        if len(self.state["positions"]) < n_before:
+            return                                   # just closed a trade: no re-entry in the same moment
+        if len(self.state["positions"]) >= allowed_stocks(self.cfg):
+            return
+        pk = self.state.get("pick")
+        if not pk or pk["symbol"] in self.state["positions"]:
+            if not self.pick(candidates, session):
+                return
+            pk = self.state["pick"]
+        self._maybe_enter(pk, session)
+
+    def _maybe_enter(self, pk, session=None):
+        sym = pk["symbol"]
+        px = (getattr(self, "_px", {}) or {}).get(sym)
+        if px is None:
+            px = self.broker.quotes([sym]).get(sym)           # a new pick, not in this loop's batch
+        if not px:
+            return
+        c = self._ctx(sym, px)
+        if not c:
+            return
+        f = c["features"]
+        waited = (self.clock() - pk["at"]) / 60
+        good = f.get("momentum_on") and f.get("pullback_to_trend") and not f.get("inside_lvn")
+        if not good and waited < EXPLORE_AFTER_MIN:
+            return
+        if not good and not f.get("momentum_on"):
+            log("learn_repick", ticker=sym, why="no momentum after 60 min: looking at other stocks")
+            self.state["pick"] = None                    # don't buy a stock without momentum; pick another
+            self.state.setdefault("cooldown", {})[sym] = self.clock()
+            self._save()
+            return
+        if px * 1.003 > self.broker.cash():
+            return
+        if hasattr(self.broker, "_pf_time"):
+            self.broker._pf_time = 0.0                    # fresh account read right before buying
+        if sym in self.broker.positions():
+            log("buy_skipped", ticker=sym, why="already held in the account: adopting it instead of buying more")
+            self.state["pick"] = None
+            self._save()
+            return
+        bars_now = (self._bars_cache.get(sym) or (None, None))[1] or []
+        liq_ok, liq_why = liquidity_ok(bars_now, session, self.cfg) if bars_now else (True, "")
+        if not liq_ok:
+            log("buy_skipped", ticker=sym, why=f"trading too thin right now: {liq_why}")
+            self.state["pick"] = None                      # pick a more active stock
+            self._save()
+            return
+        kind = "pullback in momentum" if good else "momentum, no pullback (exploration)"
+        limit = round_px(px * 1.002)
+        want, why_q = shares_per_position()
+        qty = max(1, min(want, int(self.broker.cash() // (px * 1.003))))     # never more than buying power allows
+        r = self.broker.place_order(sym, "buy", qty, limit, session or "regular")
+        log("ORDER " + ("sent" if r.ok else "FAILED"), ticker=sym, side="buy", qty=qty, limit=limit, size=why_q,
+            session=session,
+            why=f"learning mode: {kind} entry (bullish {bullish(f)}, support {c['levels'].get('support')})",
+            note=r.message[:100])
+        if not r.ok:
+            return
+        self.state["positions"][sym] = {"entry": r.fill_price or px, "at": self.clock(), "kind": kind, "qty": qty,
+                                        "filled": bool(r.fill_price), "buy_order": r.order_id,
+                                        "entry_context": c, "last_assess": self.clock(), "id": f"{sym}-{int(self.clock())}"}
+        self.state["pick"] = None
+        self._save()
+
+    def _hold(self, sym, p, session=None):
+        if p.get("selling"):
+            return                                       # a sell is in flight: wait for it
+        """No stop, no adding. Every 30 min (every 5 min while in profit): record the context; take
+        profit when the context says the move is likely done; exit if the entry location proves bad."""
+        px = (getattr(self, "_px", {}) or {}).get(sym)          # from the loop's single batched request
+        if not px:
+            return
+        # Loose stop (bad news only), then trailing at a fair distance once price moves up.
+        rng0 = (p["entry_context"].get("levels") or {}).get("daily_range") or 0.03
+        if "stop" not in p:
+            p["stop"] = round_px(p["entry"] * (1 - 3 * rng0))         # ~3 daily ranges below entry
+            p["high"] = p["entry"]
+        p["high"] = max(p.get("high", p["entry"]), px)
+        if p["high"] > p["entry"] * (1 + rng0):                       # up more than a daily range
+            trail = round_px(p["high"] * (1 - 1.5 * rng0))            # 1.5 daily ranges behind the high
+            if trail > p["stop"]:
+                p["stop"] = trail
+                log("stop_moved", ticker=sym, to=trail, why="trailing 1.5 daily ranges below the high")
+                self._save()
+        if px <= p["stop"]:
+            why = (f"loose stop {p['stop']} hit" if p["stop"] < p["entry"]
+                   else f"trailing stop {p['stop']} hit (locks a gain)")
+            self._sell(sym, px, why, session)
+            return
+        in_profit = px > p["entry"]
+        if px > p.get("high_px", 0):
+            p["high_px"], p["high_time"] = px, self.clock()   # new high since entry
+        if (self.clock() - p.get("last_assess", 0)) / 60 < 1:  # momentum checked every minute
+            return
+        c = self._ctx(sym, px)
+        p["last_assess"] = self.clock()
+        if not c:
+            self._save()
+            return
+        ret = (px / p["entry"] - 1) * 100
+        lv = c.get("levels") or {}
+        sup = (p["entry_context"].get("levels") or {}).get("support")
+        rng = lv.get("daily_range") or 0.03
+        b_now, b_entry = bullish(c["features"]), bullish(p["entry_context"]["features"])
+        if (self.clock() - p.get("last_log", 0)) / 60 >= ASSESS_EVERY_MIN:
+            log("learn_assess", ticker=sym, return_pct=round(ret, 2), bullish_now=b_now, bullish_at_entry=b_entry,
+                entry_support=sup, levels={k: lv.get(k) for k in ("price", "vwap", "y_poc", "support", "resistance")})
+            p["last_log"] = self.clock()
+            p.setdefault("assessments", []).append({"t": round(self.clock()), "ret": round(ret, 2), "bullish": b_now})
+            p["assessments"] = p["assessments"][-48:]
+        self._save()
+        why = None
+        m = c.get("momentum") or {}
+        held_min = (self.clock() - p.get("at", self.clock())) / 60
+        since_high = (self.clock() - p.get("high_time", p.get("at", self.clock()))) / 60
+        atr_pct = (m.get("atr") or 0) / px if px else 0
+        if m and not m.get("on") and m.get("closes_below_ema20", 0) >= 2:
+            why = (("take profit: " if in_profit else "") +
+                   f"momentum gone ({m['closes_below_ema20']} closes below the 20-EMA, trend/VWAP lost)")
+        elif in_profit and since_high >= STALL_MIN:
+            why = f"take profit: momentum stalled (no new high for {since_high:.0f} min)"
+        elif (not in_profit and held_min >= NO_FOLLOW_THROUGH_MIN
+              and p.get("high_px", p["entry"]) < p["entry"] * (1 + 0.5 * max(atr_pct, 0.001))):
+            why = f"no follow-through in {held_min:.0f} min: freeing the slot"
+        elif sup is not None and px < sup * (1 - 0.5 * rng) and b_now <= -1:
+            why = f"bad entry location: price {px} broke below the entry support {sup} and context turned bearish"
+        if why:
+            self._sell(sym, px, why, session)
+
+    def _rebuild(self, sym, p):
+        """Replace an adopted position's 'as of adoption' context with the context at its real fill
+        time (from Robinhood's order history). If that's not possible, it learns at half weight."""
+        import datetime as dt
+        from zoneinfo import ZoneInfo
+        p["rebuild_tried"] = True
+        fill = self.broker.last_buy_fill(sym) if hasattr(self.broker, "last_buy_fill") else None
+        ctx = {}
+        if fill and fill.get("time"):
+            try:
+                when = dt.datetime.fromisoformat(fill["time"].replace("Z", "+00:00"))
+                when = when.astimezone(ZoneInfo("America/New_York")).replace(tzinfo=None)
+                ctx = context_at(self.intraday(sym), self.daily(sym), when, fill.get("price") or p["entry"])
+            except Exception as e:
+                log("context_error", ticker=sym, error=repr(e)[:120])
+        if ctx:
+            p["entry_context"], p["rebuilt"] = ctx, True
+            p["entry"] = fill.get("price") or p["entry"]
+            log("entry_context_rebuilt", ticker=sym, filled_at=fill["time"],
+                bullish_at_entry=bullish(ctx["features"]), support=ctx["levels"].get("support"))
+        else:
+            log("entry_context_approx", ticker=sym,
+                why="fill time or price history not available; this trade will teach at half weight")
+        self._save()
+
+    def _sell(self, sym, px, why, session):
+        """Sell 1 share only after confirming, with a fresh account read, that the share is held."""
+        if hasattr(self.broker, "_pf_time"):
+            self.broker._pf_time = 0.0                # force a fresh portfolio read
+        held = self.broker.positions().get(sym)
+        if not held or held.qty < 1:
+            log("sell_skipped", ticker=sym, why="share no longer in the account (closed outside?); nothing sold")
+            self._closed(sym, None, "closed outside the trader")
+            return
+        pos_ = self.state["positions"].get(sym, {})
+        if self.clock() < pos_.get("retry_sell_at", 0):
+            return                                        # a sell just failed: retry in a few minutes
+        qty = min(held.qty, pos_.get("qty", held.qty)) or held.qty
+        qty = int(qty) if float(qty).is_integer() else qty   # whole shares as integers ("1", not "1.0")
+        self._sold_qty = qty
+        r = self.broker.place_order(sym, "sell", qty, round_px(px * 0.998), session or "regular")
+        log("ORDER " + ("sent" if r.ok else "FAILED"), ticker=sym, side="sell", qty=qty, session=session,
+            why=why, note=(r.message or "")[:200])
+        if not r.ok:
+            pos_["retry_sell_at"] = self.clock() + 300
+            self._save()
+        if r.ok:
+            fill = r.fill_price
+            if fill is None and hasattr(self.broker, "order_fill"):
+                fill = self.broker.order_fill(r.order_id, wait_seconds=6)   # usually fills in seconds
+            if fill is not None:
+                self._closed(sym, fill, why)
+                return
+            # Not filled yet (e.g. thin after-hours): the trade is NOT recorded until the share really
+            # leaves the account; if it hasn't within 5 minutes, the order is cancelled and resent.
+            pos_["selling"] = {"order_id": r.order_id, "since": self.clock(), "why": why, "qty": qty, "px": px}
+            log("sell_pending", ticker=sym, order=r.order_id, why="waiting for the fill before recording the trade")
+            self._save()
+
+    def _check_pending_sells(self, positions):
+        """Positions with a submitted sell: record when filled; cancel and retry if stuck > 5 min."""
+        for sym, p in list(self.state["positions"].items()):
+            pend = p.get("selling")
+            if not pend:
+                continue
+            if sym not in positions:                         # the share left the account: filled
+                fill = None
+                if hasattr(self.broker, "order_fill"):
+                    fill = self.broker.order_fill(pend.get("order_id"), wait_seconds=0)
+                if fill is None:
+                    log("exit_price_estimated", ticker=sym, used=pend["px"], why="sold, but the fill price was not returned")
+                self._sold_qty = pend.get("qty")
+                self._closed(sym, fill or pend["px"], pend["why"])
+            elif self.clock() - pend["since"] > 300:         # stuck: cancel, then a new sell is decided fresh
+                ok = self.broker.cancel_order(pend.get("order_id")) if hasattr(self.broker, "cancel_order") else False
+                log("sell_cancelled", ticker=sym, order=pend.get("order_id"), cancelled=ok,
+                    why="not filled within 5 min; will resend at the current price")
+                p.pop("selling", None)
+                p["retry_sell_at"] = 0
+                self._save()
+
+    def _closed(self, sym, exit_px, why):
+        p = self.state["positions"].pop(sym, None)
+        self.state.setdefault("cooldown", {})[sym] = self.clock()   # no immediate re-entry in this stock
+        self._save()
+        if not p:
+            return
+        qty = getattr(self, "_sold_qty", None) or p.get("qty", 1)
+        self._sold_qty = None
+        pnl = (exit_px - p["entry"]) * qty if exit_px else 0.0
+        t = {"status": "closed", "ticker": sym, "id": p["id"], "kind": p["kind"], "entry": p["entry"], "qty": qty,
+             "exit": exit_px, "pnl": round(pnl, 2), "return_pct": round((exit_px / p["entry"] - 1) * 100, 2) if exit_px else 0.0,
+             "why": why, "entry_context": p["entry_context"], "assessments": p.get("assessments", [])[-10:],
+             "approx_context": bool(p.get("kind") == "adopted" and not p.get("rebuilt")),
+             "closed": now().isoformat(timespec="minutes")}
+        TRADES_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with open(TRADES_FILE, "a") as f:
+            f.write(json.dumps(t) + "\n")
+        if exit_px:
+            if self.explain:
+                try:
+                    self.explain(t)
+                except Exception as e:
+                    log("explain_error", error=repr(e)[:120])
+            w = learn_from(t)
+            log("TRADE closed", ticker=sym, trade=p["id"], qty=qty, entry=p["entry"], exit=exit_px, pnl=t["pnl"],
+                why=why, lesson="feature weights updated",
+                strongest=", ".join(k for k, _ in sorted(w.items(), key=lambda kv: -kv[1])[:3]))
+
+
+def _default_intraday(sym):
+    from .backtest import load_intraday
+    return load_intraday(sym, period="5d", prepost=True)
+
+
+_daily_cache: dict = {}
+
+
+def _default_daily(sym):
+    import yfinance as yf
+    from .universe import quiet
+    c = _daily_cache.get(sym)
+    if c and time.time() - c[0] < 6 * 3600:
+        return c[1]
+    try:
+        with quiet():
+            df = yf.download(sym, period="1y", interval="1d", progress=False, auto_adjust=False)
+        cols = {k[0] if isinstance(k, tuple) else k: k for k in df.columns}
+        rows = [(o, h, l, c_, v) for o, h, l, c_, v in zip(df[cols["Open"]], df[cols["High"]], df[cols["Low"]],
+                                                            df[cols["Close"]], df[cols["Volume"]])
+                if not any(map(math.isnan, (o, h, l, c_)))]
+    except Exception:
+        rows = []
+    _daily_cache[sym] = (time.time(), rows)
+    return rows
+
+
+def summary() -> str:
+    ts = trades()
+    closed = [t for t in ts if t.get("status") == "closed" and t.get("exit")]
+    st = read_json(STATE_FILE) or {}
+    w = weights()
+    top = sorted(w.items(), key=lambda kv: -kv[1])
+    return (f"open: {', '.join(st.get('positions', {})) or 'none'}; size: {shares_per_position()[0]} share(s); "
+            f"closed: {len(closed)}, net "
+            f"${sum(t['pnl'] for t in closed):+.2f}; most trusted signals: "
+            + ", ".join(f"{k} {v:+.2f}" for k, v in top[:3]) + "; least: "
+            + ", ".join(f"{k} {v:+.2f}" for k, v in top[-2:]))
