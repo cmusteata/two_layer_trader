@@ -236,16 +236,22 @@ def weights() -> dict:
     return {**DEFAULT_WEIGHTS, **(read_json(WEIGHTS_FILE) or {}).get("w", {})}
 
 
-def learn_from(trade: dict) -> dict:
-    """After a closed trade: features present at entry gain weight if the trade made money, lose
-    weight if it lost (scaled by the % result). Small steps, never more than +-3."""
-    w = weights()
+def _update(w: dict, trade: dict) -> dict:
+    """One learning step (pure): used live and to replay the weights' history for `show`."""
+    w = dict(w)
     ret = trade.get("return_pct", 0.0)
     lr = 0.25 if trade.get("approx_context") else 0.5
     for k, v in (trade.get("entry_context", {}).get("features") or {}).items():
         if v is None or k not in w:
             continue
         w[k] = max(-3.0, min(3.0, w[k] + lr * (1 if v else -1) * math.tanh(ret / 2.0)))
+    return w
+
+
+def learn_from(trade: dict) -> dict:
+    """After a closed trade: features present at entry gain weight if the trade made money, lose
+    weight if it lost (scaled by the % result). Small steps, never more than +-3."""
+    w = _update(weights(), trade)
     d = read_json(WEIGHTS_FILE) or {}
     write_json(WEIGHTS_FILE, {"w": w, "updates": d.get("updates", 0) + 1, "updated": now().isoformat()})
     return w
@@ -758,3 +764,191 @@ def summary() -> str:
             f"${sum(t['pnl'] for t in closed):+.2f}; most trusted signals: "
             + ", ".join(f"{k} {v:+.2f}" for k, v in top[:3]) + "; least: "
             + ", ".join(f"{k} {v:+.2f}" for k, v in top[-2:]))
+
+
+# ---------------------------------------------------------------- `show`: what changed since the previous cycle
+def cycle_of(when) -> str:
+    """Trading cycle (New York date) of a time: the overnight session (8 pm-4 am) and the evening
+    before belong to the NEXT trading day, so 'Sunday 9 pm' counts toward Monday."""
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    if isinstance(when, (int, float)):
+        t = dt.datetime.fromtimestamp(when, dt.timezone.utc)
+    else:
+        t = dt.datetime.fromisoformat(str(when).replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=dt.timezone.utc)
+    return (t.astimezone(ZoneInfo("America/New_York")) + dt.timedelta(hours=4)).strftime("%Y-%m-%d")
+
+
+def opened_at(t: dict) -> float | None:
+    """Entry time of a trade (epoch seconds), from its id 'SYM-<epoch>'."""
+    try:
+        return float(str(t.get("id", "")).rsplit("-", 1)[1])
+    except (IndexError, ValueError):
+        return None
+
+
+def closed_at(t: dict) -> float | None:
+    import datetime as dt
+    try:
+        c = dt.datetime.fromisoformat(str(t.get("closed")).replace("Z", "+00:00"))
+        return (c if c.tzinfo else c.replace(tzinfo=dt.timezone.utc)).timestamp()
+    except ValueError:
+        return None
+
+
+def replay_weights(ts: list) -> dict:
+    """Weights after learning from these trades, in order, starting from the defaults."""
+    w = dict(DEFAULT_WEIGHTS)
+    for t in ts:
+        if t.get("status") == "closed" and t.get("exit"):
+            w = _update(w, t)
+    return w
+
+
+def _exit_kind(why: str) -> str:
+    why = why or ""
+    return ("momentum stalled" if "stalled" in why else "momentum gone" if "momentum gone" in why else
+            "no follow-through" if "follow-through" in why else "Friday close" if "Friday" in why else
+            "trailing stop" if "trailing" in why else "loose stop" if "loose stop" in why else
+            "bad entry location" if "bad entry" in why else "take profit (context)" if "take profit" in why
+            else "other")
+
+
+def cycle_stats(ts: list) -> dict:
+    """Results of one cycle's closed trades, incl. the realized high-water mark and what was given back."""
+    ts = sorted([t for t in ts if t.get("exit")], key=lambda t: closed_at(t) or 0)
+    pnls = [float(t.get("pnl") or 0) for t in ts]
+    wins = [p for p in pnls if p > 0.005]
+    losses = [p for p in pnls if p < -0.005]
+    run, peak, peak_at = 0.0, 0.0, None
+    for t, p in zip(ts, pnls):
+        run += p
+        if run > peak:
+            peak, peak_at = run, closed_at(t)
+    exits: dict = {}
+    for t in ts:
+        e = exits.setdefault(_exit_kind(t.get("why")), [0, 0.0])
+        e[0] += 1
+        e[1] += float(t.get("pnl") or 0)
+    return {"n": len(ts), "net": round(sum(pnls), 2), "wins": len(wins), "losses": len(losses),
+            "avg_win": round(sum(wins) / len(wins), 2) if wins else 0.0,
+            "avg_loss": round(sum(losses) / len(losses), 2) if losses else 0.0,
+            "best": max(ts, key=lambda t: t.get("pnl") or 0) if ts else None,
+            "worst": min(ts, key=lambda t: t.get("pnl") or 0) if ts else None,
+            "peak": round(peak, 2), "peak_at": peak_at, "end": round(run, 2),
+            "gave_back": round(peak - run, 2), "exits": exits}
+
+
+def signal_results(ts: list, min_n: int = 3) -> list:
+    """For each feature: how trades did when it was present at entry vs absent (this cycle only)."""
+    out = []
+    feat = lambda t, f: (t.get("entry_context", {}).get("features") or {}).get(f)
+    avg = lambda g: sum(float(t.get("return_pct") or 0) for t in g) / len(g)
+    win = lambda g: sum(1 for t in g if (t.get("pnl") or 0) > 0.005) / len(g)
+    for f in FEATURES:
+        on = [t for t in ts if t.get("exit") and feat(t, f) is True]
+        off = [t for t in ts if t.get("exit") and feat(t, f) is False]
+        if len(on) < min_n or len(off) < min_n:
+            continue
+        out.append({"feature": f, "n_on": len(on), "win_on": win(on), "avg_on": avg(on),
+                    "n_off": len(off), "win_off": win(off), "avg_off": avg(off), "edge": avg(on) - avg(off)})
+    return sorted(out, key=lambda r: -abs(r["edge"]))
+
+
+FRIDAY_RULE_SINCE = "2026-11-09"       # r49: trades opened before this weren't under the Friday rule
+
+
+def plan_check(all_trades: list, cycle: str, events: list, max_stocks: int) -> list:
+    """Did the trader follow its own rules during this cycle? Returns (ok, text) pairs."""
+    import datetime as dt
+    import re
+    from zoneinfo import ZoneInfo
+    et = ZoneInfo("America/New_York")
+    mine = [t for t in all_trades if t.get("closed") and cycle_of(t["closed"]) == cycle]
+    out = []
+    # 1. re-entry cooldown: no buy within 6 h after closing the same stock
+    bad = []
+    for t in mine:
+        o = opened_at(t)
+        if o is None or t.get("kind") == "adopted":
+            continue
+        prev = [closed_at(x) for x in all_trades if x is not t and x.get("ticker") == t.get("ticker")
+                and x.get("exit") and (closed_at(x) or 0) <= o]
+        if prev and o - max(prev) < REENTRY_COOLDOWN_MIN * 60:
+            bad.append(f"{t['ticker']} {(o - max(prev)) / 3600:.1f} h after its exit")
+    out.append((not bad, "re-entry cooldown (6 h) respected" if not bad else "re-entered too soon: " + ", ".join(bad)))
+    # 2. never more positions than allowed
+    ev = []
+    for t in all_trades:
+        o, c = opened_at(t), closed_at(t)
+        if o and c and t.get("exit") is not None and (cycle_of(o) == cycle or cycle_of(c) == cycle):
+            ev += [(o, 1), (c, -1)]
+    n = top = 0
+    for _, d in sorted(ev):
+        n += d
+        top = max(top, n)
+    out.append((top <= max_stocks, f"at most {top} positions at once (limit {max_stocks})"))
+    # 3. Friday: no buys after 2:30 pm, nothing held over the weekend (rule exists since FRIDAY_RULE_SINCE)
+    late, kept, friday = [], [], False
+    for t in mine:
+        o, c = opened_at(t), closed_at(t)
+        if not o or not c or dt.datetime.fromtimestamp(o, et).strftime("%Y-%m-%d") < FRIDAY_RULE_SINCE:
+            continue
+        ot, ct = dt.datetime.fromtimestamp(o, et), dt.datetime.fromtimestamp(c, et)
+        friday = friday or ot.weekday() == 4
+        if ot.weekday() == 4 and ot.hour * 60 + ot.minute >= 14 * 60 + 30 and t.get("kind") != "adopted":
+            late.append(t["ticker"])
+        if any((ot.date() + dt.timedelta(days=k)).weekday() == 5 for k in range((ct.date() - ot.date()).days + 1)):
+            kept.append(t["ticker"])
+    if friday or late or kept:
+        parts = ([f"bought after 2:30 pm: {', '.join(late)}"] if late else []) + \
+                ([f"held over the weekend: {', '.join(kept)}"] if kept else [])
+        out.append((not parts, "Friday rule respected" if not parts else "Friday rule broken: " + "; ".join(parts)))
+    # 4. 'momentum gone' should fire at 2 closes below the 20-EMA: late exits
+    slow = []
+    for t in mine:
+        m = re.search(r"momentum gone \((\d+) closes", t.get("why") or "")
+        if m and int(m.group(1)) > 3:
+            slow.append(f"{t['ticker']} {m.group(1)} closes {float(t.get('pnl') or 0):+.2f}")
+    out.append((not slow, "momentum exits on time (2-3 closes below the 20-EMA)" if not slow else
+                f"{len(slow)} momentum exit(s) came late: " + ", ".join(slow[:6])))
+    # 5. the same order failing again and again
+    fails: dict = {}
+    for r in events:
+        if r.get("event") == "ORDER FAILED" and r.get("ts") and cycle_of(r["ts"]) == cycle:
+            k = f"{r.get('ticker')} {r.get('side')}"
+            fails[k] = fails.get(k, 0) + 1
+    rep = {k: v for k, v in fails.items() if v >= 3}
+    out.append((not rep, "no order retried over and over" if not rep else
+                "orders retried over and over: " + ", ".join(f"{k} x{v}" for k, v in rep.items())))
+    return out
+
+
+def compare(cycle: str | None = None, events: list | None = None, max_stocks: int = 15) -> dict | None:
+    """Everything `python -m trader show` prints: one cycle vs the one before it."""
+    ts = [t for t in trades() if t.get("status") == "closed" and t.get("closed")]
+    ts.sort(key=lambda t: closed_at(t) or 0)
+    days = sorted({cycle_of(t["closed"]) for t in ts if t.get("exit")})
+    if not days:
+        return None
+    cycle = cycle or days[-1]
+    if cycle not in days:
+        return {"error": f"no closed trades in cycle {cycle}; cycles with trades: {', '.join(days)}"}
+    prev = ([d for d in days if d < cycle] or [None])[-1]
+    w0 = replay_weights([t for t in ts if cycle_of(t["closed"]) < cycle])
+    w1 = replay_weights([t for t in ts if cycle_of(t["closed"]) <= cycle])
+    stored = (read_json(WEIGHTS_FILE) or {}).get("w", {})
+    in_cycle = [t for t in ts if cycle_of(t["closed"]) == cycle]
+    prev_ts = [t for t in ts if prev and cycle_of(t["closed"]) == prev]
+    events = events or []
+    lesson = lambda r: r.get("event") == "lesson" and r.get("ts") and r.get("text")
+    seen = {r["text"] for r in events if lesson(r) and cycle_of(r["ts"]) < cycle}
+    new_lessons = list(dict.fromkeys(r["text"] for r in events if lesson(r) and cycle_of(r["ts"]) == cycle
+                                     and r["text"] not in seen))
+    return {"cycle": cycle, "previous": prev, "this": cycle_stats(in_cycle), "prev": cycle_stats(prev_ts),
+            "w_before": w0, "w_after": w1,
+            "replay_matches": cycle != days[-1] or all(abs(w1.get(k, 0) - v) < 1e-6 for k, v in stored.items()),
+            "signals": signal_results(in_cycle), "lessons": new_lessons,
+            "plan": plan_check(ts, cycle, events, max_stocks), "cycles": days}

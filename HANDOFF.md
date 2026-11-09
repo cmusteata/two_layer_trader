@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.09-r58)
+# Two-Layer Trader: Handoff (version 2026.11.09-r59)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -23,7 +23,7 @@ Updating: Claude Code edits the repository in place; the user restarts the trade
 
 ## Everyday commands
 `go --live --code` (start/restart; always live), `python -m trader` (status), `watch` (live feed),
-`why` (today: picks, buys by kind, exits by reason, failed orders), `stop`, `report`, `lessons`, `bars --live` (read-only Robinhood bars check).
+`why` (today: picks, buys by kind, exits by reason, failed orders), `show [YYYY-MM-DD]` (what was learned this cycle vs the previous one: results, weight changes, signal results, new lessons, plan check), `stop`, `report`, `lessons`, `bars --live` (read-only Robinhood bars check).
 
 ## What runs now: momentum learning mode (`trader/learnmode.py`)
 - **Universe:** the user's Robinhood list(s) (`get_watchlists`, `get_watchlist_items`), stocks/ETFs only; generic filters (price >= $2, one share fits, >= $20M/day, daily range 1.5-8%; no top-N cut for user lists). Re-read every 30 min (`universe.refresh`); new day rebuilds. Stocks not eligible overnight (`get_equity_tradability`) stay in the universe but are skipped 8 pm-7 am.
@@ -34,7 +34,7 @@ Updating: Claude Code edits the repository in place; the user restarts the trade
 - **Exits:** momentum gone (2 closes below 20-EMA, trend/VWAP lost); in profit with no new high for 60 min (stalled); no follow-through within 90 min; bad entry location (support broken + context bearish); loose stop ~3 daily ranges below entry; trailing stop 1.5 daily ranges behind the high once up > 1 daily range. Checked every minute.
 - **After an exit:** no re-entry in that stock for 6 hours.
 - **Friday:** no buys after 2:30 pm ET; sell everything from 3:50 pm ET.
-- **Size:** `shares_per_position()`: 1 until 20 closed trades with net profit and >= half in profit; then 2 (3 at 40, 4 at 60, 5 max at 80), capped by buying power. Never adds to a position. Currently **2 shares** (rule triggered at 20 closed, net +$2.17, 11 wins).
+- **Size:** `shares_per_position()`: 1 until 20 closed trades with net profit and >= half in profit; then 2 (3 at 40, 4 at 60, 5 max at 80), capped by buying power. Never adds to a position. Currently **1 share** again (83 closed, 35 in profit: fewer than half).
 - **Max positions:** `learn_max_stocks` (default 15).
 - **Orders:** limit only (buy +0.2%, sell -0.2%), session-marked; one batched quote request per loop; whole shares as integers; entry = Robinhood avg cost once filled (`entry_corrected`); exit = order's real fill (`order_fill` via `get_equity_orders`); unfilled sell -> position stays "selling", cancelled (`cancel_equity_order`) and resent after 5 min; never sells unheld shares; never buys a stock already held; a position must be missing on 3 fresh reads before it counts as gone.
 - **Adoption:** any shares in the account not tracked are adopted; entry context rebuilt at the real fill time (`get_equity_orders` last buy) or marked approximate (half learning weight).
@@ -49,10 +49,12 @@ Updating: Claude Code edits the repository in place; the user restarts the trade
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-09)
-- ~21 closed trades, net about +$1.9 (AFRM was recorded +$0.05 but was really -$0.21). Expenses ~$1.4.
-- Open: SWKS x1, VKTX x1, UAL x2 (plus whatever opened since).
-- Trusted features so far: above_y_poc, above_vwap, near_support; inside_lvn negative.
+## Current state (end of 2026-11-09)
+- 83 closed trades, net +$2.20; expenses ~$4.1. No open positions.
+- Fri 11-06: 19 trades +$2.81 (best total incl. open positions ~+$8 at 3:05 pm). Mon 11-09: 64 trades -$0.61; best total incl. open ~+$10.6 at 10:50 am, realized best +$3.14 at 2:06 pm. Entries 9:30-11 am: 11 trades +$10.21; 11 am-1 pm: 23 trades -$2.20; after 1 pm: 26 trades -$7.57.
+- Exits Mon: "momentum gone" 43 (-$17.43), "stalled" 20 (+$18.99). Trailing stop never activated (needs +1 daily range). Sum of best prices reached during trades: +$42; realized +$0.44.
+- Plan check Mon: rules followed (cooldown, max 15); late momentum exits on EL, SWKS, RKLB, FIG, GM; RH buy retried 33 times ("can only purchase 0 shares").
+- Most trusted features now: pre_poc_above_y_poc, near_support, above_sma200; volume_rising and above_sma20 negative.
 
 ## Risk controls NOT active in learning mode
 Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (they belong to the paused strategy mode in `executor.py`/`risk.py`).
@@ -61,12 +63,12 @@ Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (t
 1. **Scale-up rule based on portfolio gains, not trade counts** (user's direction). Proposal: net gains = realized P&L from the trader's closed trades minus its own costs (API + Pro share). Step up one share only when net gains >= cushion = open positions (up to 15) x average price x **3%** (bad day) x extra shares; ~$36 for 2 shares at ~$80 average. Step back down when gains fall below the current size's cushion. Also require buying power for the new size. User was choosing between 3% (option 1) and another percentage (option 2). Under this rule, the trader would currently go back to 1 share.
 2. Consider daily loss and drawdown limits for learning mode before any scale-up.
 3. Strategy layer (written strategy, daily plan, champion/challenger evolution) once ~50 closed trades exist.
-4. Cosmetics: `started` line still says "1 share per stock"; `status` shows strategy-mode leftovers in learning mode.
-5. Watch whether the 60-min stall rule cuts winners too early (many exits are +/- a few cents).
+4. Watch whether the 60-min stall rule cuts winners too early (many exits are +/- a few cents).
+5. Proposed after the 11-06/11-09 review (awaiting go-ahead): protect the day's gains (stop new buys once the day's total falls back a set share from its best); break-even stop after a small gain (trailing stop needs +1 daily range and never activated); no immediate refill of all 15 slots in the afternoon (or entry time as a learned feature); back off after a failed buy (RH x33); log equity (incl. open positions) in learning mode so `show` can report the true best/end.
 
 ## Code map (`trader/`)
 `__main__.py` CLI, go/start/run loop, status/why/watch/report; `learnmode.py` learning-mode trader; `robinhood.py` MCP adapter;
 `universe.py` lists/filters/refresh; `usage.py` Claude budget/backup; `analyst.py` Claude calls (plans, reviews, explanations);
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
-`selftest.py` ~249 checks (`python -m trader test`).
+`selftest.py` ~262 checks (`python -m trader test`).

@@ -1,5 +1,9 @@
 # Changelog
 
+## r59 (2026-11-09)
+New `python -m trader show [YYYY-MM-DD]`: what the trader learned in a cycle (trading day, overnight before it included) vs the previous one: results side by side (incl. best running total and how much was given back), signal-weight changes (replayed from the trade history), win/loss by signal at entry, new lessons, and a plan check (6 h re-entry, max positions, Friday rule, late momentum exits, orders retried over and over).
+Cosmetics: `status` and the dashboard show learning-mode facts (positions, size, cooldown, today's closed trades) instead of strategy-mode leftovers; the `started` record states the current size and stock limit instead of "1 share per stock".
+
 ## r58 (2026-11-09)
 Safeguards against doubled positions: positions read across all pages; a position must be missing on 3 fresh reads before it counts as gone; fresh account check before every buy.
 

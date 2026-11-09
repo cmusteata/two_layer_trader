@@ -1487,6 +1487,93 @@ def learnmode_tests(base):
         _learnmode_tests(base, LM)
     finally:
         LM._et_now = _real_et
+    show_tests(base)
+
+
+def show_tests(base):
+    """`show` (what changed since the previous cycle), learning-mode status, the `started` line."""
+    import contextlib
+    import io
+    from zoneinfo import ZoneInfo
+    from . import learnmode as LM, __main__ as M
+    from .common import JOURNAL
+    ny = ZoneInfo("America/New_York")
+    at = lambda d, h, m=0: dt.datetime(2026, 11, d, h, m, tzinfo=ny).timestamp()
+    for f in (LM.STATE_FILE, LM.TRADES_FILE, LM.WEIGHTS_FILE):
+        f.unlink(missing_ok=True)
+    print("\n`show`, learning-mode status and startup line:")
+    check("cycles: Sunday 9 pm counts toward Monday; Monday 3 pm is Monday; Friday 7 pm is Friday",
+          LM.cycle_of(at(15, 21)) == "2026-11-16" and LM.cycle_of(at(16, 15)) == "2026-11-16"
+          and LM.cycle_of(at(13, 19)) == "2026-11-13")
+
+    def tr(sym, o, c, pnl, why="take profit: momentum stalled (no new high for 60 min)", near=True):
+        return {"status": "closed", "ticker": sym, "id": f"{sym}-{int(o)}", "kind": "pullback in momentum",
+                "entry": 10.0, "qty": 1, "exit": 10.0 + pnl, "pnl": pnl, "return_pct": pnl * 10, "why": why,
+                "entry_context": {"features": {"near_support": near, "above_vwap": not near, "momentum_on": True}},
+                "closed": dt.datetime.fromtimestamp(c, dt.timezone.utc).isoformat(timespec="minutes")}
+    gone = "momentum gone (7 closes below the 20-EMA, trend/VWAP lost)"
+    ts = [tr("F1", at(13, 10), at(13, 11), 1.0), tr("LATE", at(13, 14, 45), at(13, 15, 0), 0.2),
+          tr("SUN", at(15, 21), at(15, 21, 30), -0.5, near=False),
+          tr("A", at(16, 10), at(16, 10, 30), 2.0), tr("B", at(16, 10, 15), at(16, 11, 30), -0.5, near=False),
+          tr("A", at(16, 12), at(16, 12, 30), -1.0, why=gone, near=False)]
+    for t in ts:
+        with open(LM.TRADES_FILE, "a") as f_:
+            f_.write(json.dumps(t) + "\n")
+        LM.learn_from(t)
+    iso = lambda x: dt.datetime.fromtimestamp(x, dt.timezone.utc).isoformat()
+    ev = ([{"event": "ORDER FAILED", "ticker": "RH", "side": "buy", "ts": iso(at(16, 9, 50))}] * 4
+          + [{"event": "lesson", "text": "L1", "ts": iso(at(13, 12))}, {"event": "lesson", "text": "L1", "ts": iso(at(16, 12))},
+             {"event": "lesson", "text": "L2", "ts": iso(at(16, 12))}])
+    r = LM.compare(None, ev, max_stocks=1)
+    check("show: latest cycle (Mon) vs the previous one (Fri)", r["cycle"] == "2026-11-16" and r["previous"] == "2026-11-13",
+          f"{r['cycle']} {r['previous']}")
+    check("show: weights before = learned from Friday only; after = the saved weights (replay matches)",
+          r["w_before"] == LM.replay_weights(ts[:2]) and r["replay_matches"]
+          and all(abs(r["w_after"][k] - v) < 1e-9 for k, v in LM.weights().items()))
+    a = r["this"]
+    check("show: results incl. the Sunday-evening trade; best running total +1.50, given back 1.50",
+          a["n"] == 4 and abs(a["net"] + 0.0) < 1e-9 and a["peak"] == 1.5 and a["gave_back"] == 1.5, str(a)[:200])
+    check("show: only lessons not seen in earlier cycles are new", r["lessons"] == ["L2"], str(r["lessons"]))
+    txt = " | ".join(t_ for _, t_ in r["plan"])
+    check("plan check: re-entry within 6 h, too many positions, late momentum exit and repeated failed "
+          "orders are flagged", "re-entered too soon: A" in txt
+          and "at most 2 positions at once (limit 1)" in txt and "came late: A 7 closes" in txt
+          and "RH buy x4" in txt, txt)
+    rf = LM.compare("2026-11-13", ev, max_stocks=15)
+    check("plan check: Friday buy after 2:30 pm flagged; earlier cycle compared with none before it",
+          any((not ok) and "bought after 2:30 pm: LATE" in t_ for ok, t_ in rf["plan"]) and rf["previous"] is None,
+          str(rf["plan"]))
+    check("plan check: a clean cycle passes every check",
+          all(ok for ok, _ in LM.plan_check([ts[0]], "2026-11-13", [], 15)), str(LM.plan_check([ts[0]], "2026-11-13", [], 15)))
+    check("show: unknown cycle gives a clear message", "no closed trades in cycle" in LM.compare("2026-01-01", ev)["error"])
+    JOURNAL.parent.mkdir(parents=True, exist_ok=True)
+    with open(JOURNAL, "a") as f_:
+        for e in ev:
+            f_.write(json.dumps(e) + "\n")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        M.cmd_show()
+    out = buf.getvalue()
+    check("`python -m trader show` prints results, weight changes, lessons and the plan check",
+          all(s_ in out for s_ in ("cycle Mon Nov 16 vs previous Fri Nov 13", "Signal weights", "near_support",
+                                   "Plan check", "!!", "L2")), out[-400:])
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        M.cmd_status_learning()
+    out = buf.getvalue()
+    check("learning-mode status: positions, size, cooldown; no strategy leftovers (plans/challenger/activity/shadow)",
+          "Positions:" in out and "Size:" in out and not any(s_ in out for s_ in ("Challenger", "Activity", "Shadow", "Plans")),
+          out[:300])
+    check("startup line states the CURRENT size (1 share now), not a fixed '1 share per stock'",
+          M.entries_text(base, True, True) == f"learning mode (1 share per new position, up to {LM.allowed_stocks(base)} stocks)",
+          M.entries_text(base, True, True))
+    for k in range(20):
+        with open(LM.TRADES_FILE, "a") as f_:
+            f_.write(json.dumps(tr(f"W{k}", at(17, 10), at(17, 11), 0.5)) + "\n")
+    check("...and 2 shares once the record allows it", M.entries_text(base, True, True).startswith("learning mode (2 shares"),
+          M.entries_text(base, True, True))
+    for f in (LM.STATE_FILE, LM.TRADES_FILE, LM.WEIGHTS_FILE):
+        f.unlink(missing_ok=True)
 
 
 def _learnmode_tests(base, LM):
