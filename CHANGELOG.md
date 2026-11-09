@@ -1,5 +1,9 @@
 # Changelog
 
+## r60 (2026-11-09)
+Premarket and the open were blind: Robinhood rejects bar answers over 1 MB, and every 10-stock x 7-day request was over it, so the scan silently used Yahoo bars, which have zero premarket/overnight volume -> "too thin" all morning. Requests are now sized to fit (one stock per call for 7 days, ~6 per call for the 30-hour scan), halved and retried if still too big; failures and Yahoo fallbacks are logged. The regular session needs 2 bars (not 6) to pass the activity check, so entries can start ~9:40 instead of 10:00.
+Approved rules: break-even stop once up max(0.5%, 1/4 daily range); day's gains protected (best total incl. open positions >= $2, half given back -> no new buys that day); time windows with 20+ trades and a net loss allow at most 3 open positions; a rejected buy rests that stock for an hour; day total (realized + open) logged every 5 min and shown by `show`/`status`, plus results by time window of entry.
+
 ## r59 (2026-11-09)
 New `python -m trader show [YYYY-MM-DD]`: what the trader learned in a cycle (trading day, overnight before it included) vs the previous one: results side by side (incl. best running total and how much was given back), signal-weight changes (replayed from the trade history), win/loss by signal at entry, new lessons, and a plan check (6 h re-entry, max positions, Friday rule, late momentum exits, orders retried over and over).
 Cosmetics: `status` and the dashboard show learning-mode facts (positions, size, cooldown, today's closed trades) instead of strategy-mode leftovers; the `started` record states the current size and stock limit instead of "1 share per stock".

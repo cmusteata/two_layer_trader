@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time as _time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -601,19 +602,30 @@ class RobinhoodBroker(Broker):
                 best = {"time": str(ts), "price": px}
         return best
 
-    def historicals(self, symbols: list, days: int = 5, interval: str = "5minute") -> dict:
+    MAX_BARS_PER_CALL = 2400        # Robinhood rejects answers over 1 MB (~5,000 bars); stay well under
+
+    def historicals(self, symbols: list, days: int = 5, interval: str = "5minute",
+                    lookback_hours: float | None = None) -> dict:
         """5-minute OHLCV bars from Robinhood (get_equity_historicals), including extended/overnight
-        trading when Robinhood provides it. {symbol: [(o, h, l, c, v, session_key), ...]}"""
+        trading when Robinhood provides it. {symbol: [(o, h, l, c, v, session_key), ...]}
+        Requests are split so each answer stays under Robinhood's 1 MB limit (10 symbols x 7 days of
+        24/5 bars is ~4x too big: before r60 every batch failed silently and Yahoo was used instead,
+        which has no premarket/overnight volume). A chunk that is still too big is halved and retried."""
         import datetime as _dt
+        from .common import log
         name = "get_equity_historicals"
         if name not in self.schemas:
             return {}
         props = (self.schemas[name] or {}).get("properties", {})
         end = _dt.datetime.now(_dt.timezone.utc)
-        start = end - _dt.timedelta(days=days + 2)
-        out = {}
-        for k in range(0, len(symbols), 10):
-            chunk = symbols[k:k + 10]
+        hours = lookback_hours if lookback_hours else (days + 2) * 24
+        start = end - _dt.timedelta(hours=hours)
+        per_call = max(1, min(10, self.MAX_BARS_PER_CALL // max(1, int(hours * 12))))
+        bound_key = next((p_ for p_ in props if p_.lower() == "bounds"), None)
+        out, failed = {}, []
+        queue = [symbols[k:k + per_call] for k in range(0, len(symbols), per_call)]
+        while queue:
+            chunk = queue.pop(0)
             args = {}
             for prop, spec in props.items():
                 lp = prop.lower()
@@ -628,17 +640,25 @@ class RobinhoodBroker(Broker):
                 elif lp == "bounds":
                     # Robinhood lists the options in the description: regular, extended, trading, 24_5, ...
                     args[prop] = _pick_enum(spec, ["24_5", "24_7", "extended"]) or "24_5"
-            data = None
-            bound_key = next((p_ for p_ in props if p_.lower() == "bounds"), None)
+            data, too_big, err = None, False, ""
             for bounds in ([args.get(bound_key)] + ["extended"] if bound_key else [None]):
                 if bound_key:
                     args[bound_key] = bounds
                 try:
                     data = self._rh(name, args)
-                except Exception:
-                    data = None
+                except Exception as e:
+                    data, err = None, str(e)
+                    if "exceeded" in err or "byte limit" in err:
+                        too_big = True
+                        break
                 if data and any(_get(d, ["begins_at", "timestamp"]) for d in _walk(data)):
                     break                                # got bars; otherwise try the next bounds
+            if too_big and len(chunk) > 1:
+                h = len(chunk) // 2
+                queue[:0] = [chunk[:h], chunk[h:]]
+                continue
+            if data is None:
+                failed += chunk
             for d, sym, path in _walk_ctx(data):
                 ts = _get(d, ["begins_at", "timestamp", "time", "start_time"])
                 o, h = _num(d, ["open_price", "open"]), _num(d, ["high_price", "high"])
@@ -647,6 +667,12 @@ class RobinhoodBroker(Broker):
                     continue
                 v = _num(d, ["volume"]) or 0.0
                 out.setdefault(sym, []).append((str(ts), (o, h, l, c, v)))
+            if data is None and err:
+                self._last_bars_error = err[:120]
+        if failed and _time.time() - getattr(self, "_last_bars_log", 0) > 1800:
+            log("bars_error", source="Robinhood", symbols=len(failed), error=getattr(self, "_last_bars_error", "")[:120],
+                effect="those stocks use Yahoo bars (no premarket/overnight volume) until Robinhood answers")
+            self._last_bars_log = _time.time()
         bars = {}
         for sym, rows in out.items():
             rows.sort()

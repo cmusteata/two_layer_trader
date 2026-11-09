@@ -752,7 +752,8 @@ def _why_learning(jpath, info):
             why_ = str(r.get("why", ""))
             key = ("momentum stalled" if "stalled" in why_ else "momentum gone" if "momentum gone" in why_ else
                    "no follow-through" if "follow-through" in why_ else "Friday close" if "Friday" in why_ else
-                   "trailing stop" if "trailing" in why_ else "loose stop" if "loose stop" in why_ else
+                   "trailing stop" if "trailing" in why_ else "break-even stop" if "break-even" in why_ else
+                   "loose stop" if "loose stop" in why_ else
                    "bad entry location" if "bad entry" in why_ else "closed outside" if "outside" in why_ else "other")
             exits[key] += 1
             p_ = float(r.get("pnl") or 0)
@@ -802,7 +803,7 @@ def cmd_show(cycle: str | None = None):
     events = []
     if JOURNAL.exists():
         for line in JOURNAL.read_text(errors="replace").splitlines():
-            if '"lesson"' in line or '"ORDER FAILED"' in line:
+            if '"lesson"' in line or '"ORDER FAILED"' in line or '"learn_equity"' in line:
                 try:
                     events.append(_json.loads(line))
                 except ValueError:
@@ -829,6 +830,13 @@ def cmd_show(cycle: str | None = None):
         print(f"  {label:<27}{(f.format(pv) if r['previous'] else '-'):>12}{f.format(tv):>14}")
     if a["peak_at"]:
         print(f"  best running total this cycle reached at {hm(a['peak_at'])} New York time (realized trades only)")
+    eq = r.get("equity")
+    if eq:
+        bt = _dt.datetime.fromisoformat(eq["best_ts"]).astimezone(et).strftime("%H:%M")
+        print(f"  incl. open positions: best ${eq['best']:+.2f} at {bt}, latest ${eq['last']:+.2f} "
+              f"(gave back ${eq['best'] - eq['last']:.2f})")
+    else:
+        print("  incl. open positions: not recorded for this cycle (recorded from r60 on)")
     if a["best"] and a["worst"]:
         print(f"  best trade {a['best']['ticker']} {a['best']['pnl']:+.2f}, worst {a['worst']['ticker']} "
               f"{a['worst']['pnl']:+.2f}")
@@ -863,6 +871,17 @@ def cmd_show(cycle: str | None = None):
     else:
         for x in r["lessons"][-5:]:
             print(f"  - {x}")
+    wa, wc = r.get("windows_all") or {}, r.get("windows") or {}
+    if wa:
+        print("\nBy time of entry (New York time)        this cycle        all cycles")
+        for name, a_, b_ in LM.WINDOWS:
+            if name == "overnight" and a_ == 0:
+                continue
+            x, y = wc.get(name), wa.get(name)
+            lim = (y and y["n"] >= LM.WINDOW_MIN_TRADES and y["net"] < 0)
+            f = lambda z: f"{z['n']:>3} trades {z['net']:+7.2f}" if z else f"{'-':>18}"
+            print(f"  {name:<11} {a_ // 60:02d}:{a_ % 60:02d}-{b_ // 60 % 24:02d}:{b_ % 60:02d}       {f(x)}    {f(y)}"
+                  + (f"   limited to {LM.WINDOW_LOSING_MAX} positions" if lim else ""))
     print("\nPlan check (did the trader follow its own rules?)")
     for ok, text in r["plan"]:
         print(f"  {'ok' if ok else '!!'}  {text}")
@@ -908,6 +927,16 @@ def cmd_status_learning():
     ts = [t for t in LM.trades() if t.get("exit") and t.get("closed") and LM.cycle_of(t["closed"]) == today]
     print(f"Today:       {len(ts)} closed, net ${sum(t.get('pnl') or 0 for t in ts):+.2f}"
           f"   (details: python -m trader why / show)")
+    d = st.get("day") or {}
+    if d.get("cycle") == today:
+        print(f"Day total:   ${d.get('total', 0):+.2f} incl. open positions (best ${d.get('best', 0):+.2f})"
+              + (f"   NEW BUYS STOPPED: {d['stopped']}" if d.get("stopped") else ""))
+    win = LM.window_of(time.time())
+    rec = LM.window_record().get(win)
+    if rec:
+        lim = rec["n"] >= LM.WINDOW_MIN_TRADES and rec["net"] < 0
+        print(f"Time window: {win}: {rec['n']} trades so far, net ${rec['net']:+.2f}"
+              + (f" -> at most {LM.WINDOW_LOSING_MAX} positions while in it" if lim else ""))
     print(f"Learning:    {LM.summary()}")
     print(f"Claude use:  ${usage.spent_today(cfg):.2f} of ${usage.budget(cfg):.2f} today")
 

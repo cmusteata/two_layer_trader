@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.09-r59)
+# Two-Layer Trader: Handoff (version 2026.11.09-r60)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -27,17 +27,20 @@ Updating: Claude Code edits the repository in place; the user restarts the trade
 
 ## What runs now: momentum learning mode (`trader/learnmode.py`)
 - **Universe:** the user's Robinhood list(s) (`get_watchlists`, `get_watchlist_items`), stocks/ETFs only; generic filters (price >= $2, one share fits, >= $20M/day, daily range 1.5-8%; no top-N cut for user lists). Re-read every 30 min (`universe.refresh`); new day rebuilds. Stocks not eligible overnight (`get_equity_tradability`) stay in the universe but are skipped 8 pm-7 am.
-- **Bars:** Robinhood `get_equity_historicals` (interval `5minute`, `bounds` = `24_5`, fallback `extended`, then Yahoo). Session keys: `YYYY-MM-DD`, `... pre`, `... post`, `... night` (8 pm-4 am).
+- **Bars:** Robinhood `get_equity_historicals` (interval `5minute`, `bounds` = `24_5`, fallback `extended`, then Yahoo). Answers must stay under 1 MB (~5,000 bars): requests are sized (`MAX_BARS_PER_CALL` 2400; scan uses a 30-hour lookback, ~6 stocks per call; 7-day context 1 stock per call) and halved if rejected. Yahoo has NO premarket/overnight volume, so a Yahoo fallback makes every stock "too thin" outside 9:30-4 (logged as `bars_fallback`/`bars_error`). Before r60 the scan always fell back to Yahoo: no premarket entries and none before 10:00. Session keys: `YYYY-MM-DD`, `... pre`, `... post`, `... night` (8 pm-4 am).
 - **Pick:** scans the whole universe (one batch of bars, cached 5 min), drops stocks below the liquidity minimum, ranks by momentum, fully scores the top 20 with learned weights; one share (or current size) must fit buying power.
-- **Liquidity minimum** (last hour of current-session 5-min bars): $50k/5 min regular, $10k pre/after-hours, $5k overnight; trades in >= 9 of 12 bars. Checked at pick and at buy.
+- **Liquidity minimum** (last hour of current-session 5-min bars): $50k/5 min regular, $10k pre/after-hours, $5k overnight; trades in >= 9 of 12 bars; at least 2 bars into the regular session (6 in others). Checked at pick and at buy.
 - **Entry (buy weakness):** momentum on (9-EMA > rising 20-EMA, price > rising VWAP) + pullback (below recent high, near 20-EMA). If momentum but no pullback after 60 min: exploration buy. No momentum after 60 min: re-pick another stock.
-- **Exits:** momentum gone (2 closes below 20-EMA, trend/VWAP lost); in profit with no new high for 60 min (stalled); no follow-through within 90 min; bad entry location (support broken + context bearish); loose stop ~3 daily ranges below entry; trailing stop 1.5 daily ranges behind the high once up > 1 daily range. Checked every minute.
-- **After an exit:** no re-entry in that stock for 6 hours.
+- **Exits:** momentum gone (2 closes below 20-EMA, trend/VWAP lost); in profit with no new high for 60 min (stalled); no follow-through within 90 min; bad entry location (support broken + context bearish); loose stop ~3 daily ranges below entry; break-even stop (entry +0.1%) once up >= max(0.5%, 1/4 daily range); trailing stop 1.5 daily ranges behind the high once up > 1 daily range. Checked every minute.
+- **After an exit:** no re-entry in that stock for 6 hours. A rejected buy: that stock rests 1 hour.
+- **Day's gains protected:** day total = realized this cycle + open positions (logged `learn_equity` every 5 min). Best >= $2 and half given back -> no new buys until the next cycle (`buys_stopped`); config `management.learn_protect_min_usd` / `learn_protect_giveback`.
+- **Time windows** (entry time, NY): premarket 4-9:30, open 9:30-10, morning 10-11:30, midday 11:30-1:30, afternoon 1:30-4, afterhours 4-8, overnight 8-4. A window with >= 20 trades and a net loss allows new buys only while < 3 positions are open (`buys_limited`). Currently only the afternoon is limited.
 - **Friday:** no buys after 2:30 pm ET; sell everything from 3:50 pm ET.
 - **Size:** `shares_per_position()`: 1 until 20 closed trades with net profit and >= half in profit; then 2 (3 at 40, 4 at 60, 5 max at 80), capped by buying power. Never adds to a position. Currently **1 share** again (83 closed, 35 in profit: fewer than half).
 - **Max positions:** `learn_max_stocks` (default 15).
 - **Orders:** limit only (buy +0.2%, sell -0.2%), session-marked; one batched quote request per loop; whole shares as integers; entry = Robinhood avg cost once filled (`entry_corrected`); exit = order's real fill (`order_fill` via `get_equity_orders`); unfilled sell -> position stays "selling", cancelled (`cancel_equity_order`) and resent after 5 min; never sells unheld shares; never buys a stock already held; a position must be missing on 3 fresh reads before it counts as gone.
 - **Adoption:** any shares in the account not tracked are adopted; entry context rebuilt at the real fill time (`get_equity_orders` last buy) or marked approximate (half learning weight).
+- **Cycle:** one trading day; the evening/overnight session before it counts toward it (`cycle_of`).
 - **Learning:** at entry, ~14 features are recorded (yesterday/premarket/overnight range+POC, VWAP vs yesterday's, SMA 20/50/150/200, support, HVN/LVN, momentum_on, pullback_to_trend, volume_rising). On close, each feature's weight moves with the % result (tanh, lr 0.5; 0.25 if approximate). Weights are used only to score picks. Entry/exit rules are fixed.
 - **Claude's role:** only (1) a plain-words explanation + one lesson per closed trade, (2) review into up to 5 lessons. Lessons are informational (not fed into decisions). Claude Code first; on the 5-hour limit, API backup without web search, max $1/day (`api_backup_daily_usd`); back to Claude Code after the reset.
 
@@ -64,11 +67,12 @@ Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (t
 2. Consider daily loss and drawdown limits for learning mode before any scale-up.
 3. Strategy layer (written strategy, daily plan, champion/challenger evolution) once ~50 closed trades exist.
 4. Watch whether the 60-min stall rule cuts winners too early (many exits are +/- a few cents).
-5. Proposed after the 11-06/11-09 review (awaiting go-ahead): protect the day's gains (stop new buys once the day's total falls back a set share from its best); break-even stop after a small gain (trailing stop needs +1 daily range and never activated); no immediate refill of all 15 slots in the afternoon (or entry time as a learned feature); back off after a failed buy (RH x33); log equity (incl. open positions) in learning mode so `show` can report the true best/end.
+5. Built in r60 (approved): break-even stop, day-gain protection, losing-window limit, failed-buy back-off, day-total logging. Watch next sessions: premarket/open entries now possible (first real data for those windows); whether break-even exits cut winners.
+6. Not built (noticed): one pick at a time waits up to 60 min for its pullback, so only one candidate is in play while many have momentum; the 5-hour-limit API backup switched engines ~75 times in an hour on 11-09 00:00 and spent the $1/day cap (79 review errors).
 
 ## Code map (`trader/`)
 `__main__.py` CLI, go/start/run loop, status/why/watch/report; `learnmode.py` learning-mode trader; `robinhood.py` MCP adapter;
 `universe.py` lists/filters/refresh; `usage.py` Claude budget/backup; `analyst.py` Claude calls (plans, reviews, explanations);
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
-`selftest.py` ~262 checks (`python -m trader test`).
+`selftest.py` ~273 checks (`python -m trader test`).

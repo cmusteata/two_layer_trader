@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import types
+from zoneinfo import ZoneInfo as _ZoneInfo
 
 from . import plan as P
 from .brokers import PaperBroker
@@ -1384,6 +1385,23 @@ def robinhood_list_tests(base):
     check("overnight bars (8 pm-4 am ET) are recognized as their own session",
           keys.count("night") == 3 and "pre" in keys and "regular" in keys, str(keys))
 
+    class FRBig(FRH):                         # Robinhood's 1 MB answer limit (the r59 premarket blackout)
+        calls = []
+        def call(self, name, args):
+            if name == "get_equity_historicals":
+                FRBig.calls.append(len(args["symbols"]))
+                if len(args["symbols"]) > 2:
+                    raise RuntimeError("SSE stream failed: Server-sent event exceeded the 1048576 byte limit.")
+            return super().call(name, args)
+    bb = RobinhoodBroker(base, conn=FRBig())
+    six = ["A1", "A2", "A3", "A4", "A5", "A6"]
+    got = bb.historicals(six, lookback_hours=30)
+    check("bars: an answer over Robinhood's 1 MB limit is split and retried; every stock still gets Robinhood bars",
+          sorted(got) == six and FRBig.calls[0] == 6, f"{sorted(got)} {FRBig.calls}")
+    FRBig.calls = []
+    bb.historicals(["A1", "A2", "A3"])
+    check("bars: 7 days of 24/5 bars are asked one stock per call (fits the limit)", FRBig.calls == [1, 1, 1], str(FRBig.calls))
+
     class FRP(FR):
         def __init__(self):
             super().__init__(False)
@@ -1523,7 +1541,9 @@ def show_tests(base):
     iso = lambda x: dt.datetime.fromtimestamp(x, dt.timezone.utc).isoformat()
     ev = ([{"event": "ORDER FAILED", "ticker": "RH", "side": "buy", "ts": iso(at(16, 9, 50))}] * 4
           + [{"event": "lesson", "text": "L1", "ts": iso(at(13, 12))}, {"event": "lesson", "text": "L1", "ts": iso(at(16, 12))},
-             {"event": "lesson", "text": "L2", "ts": iso(at(16, 12))}])
+             {"event": "lesson", "text": "L2", "ts": iso(at(16, 12))}]
+          + [{"event": "learn_equity", "cycle": "2026-11-16", "total": v_, "ts": iso(at(16, 10 + k))}
+             for k, v_ in enumerate((1.0, 5.0, 2.0))])
     r = LM.compare(None, ev, max_stocks=1)
     check("show: latest cycle (Mon) vs the previous one (Fri)", r["cycle"] == "2026-11-16" and r["previous"] == "2026-11-13",
           f"{r['cycle']} {r['previous']}")
@@ -1534,6 +1554,10 @@ def show_tests(base):
     check("show: results incl. the Sunday-evening trade; best running total +1.50, given back 1.50",
           a["n"] == 4 and abs(a["net"] + 0.0) < 1e-9 and a["peak"] == 1.5 and a["gave_back"] == 1.5, str(a)[:200])
     check("show: only lessons not seen in earlier cycles are new", r["lessons"] == ["L2"], str(r["lessons"]))
+    check("show: best and latest day total incl. open positions (from the 5-minute records)",
+          r["equity"] and r["equity"]["best"] == 5.0 and r["equity"]["last"] == 2.0, str(r.get("equity")))
+    check("show: results by time window of entry (open / morning / ...)",
+          r["windows"].get("morning", {}).get("n") == 2 and r["windows"].get("midday", {}).get("n") == 1, str(r["windows"]))
     txt = " | ".join(t_ for _, t_ in r["plan"])
     check("plan check: re-entry within 6 h, too many positions, late momentum exit and repeated failed "
           "orders are flagged", "re-entered too soon: A" in txt
@@ -1619,6 +1643,10 @@ def _learnmode_tests(base, LM):
     gap_n = LM.liquidity_ok(gaps, "overnight")[0]                       # trades in only half the bars
     check("minimum trading activity per session: $50k/5min regular, $5k overnight; most bars must trade",
           (ok_r, thin_r, ok_n, gap_n) == (True, False, True, False), f"{ok_r},{thin_r},{ok_n},{gap_n}")
+    open2 = LM.liquidity_ok(act(20, 3000, n=2), "regular")[0]
+    pre3 = LM.liquidity_ok(act(20, 3000, n=3, key="2026-11-04 pre"), "premarket")[0]
+    check("the open: 2 regular-session bars are enough (no wait until 10:00); premarket needs 6",
+          open2 and not pre3, f"{open2},{pre3}")
     # the whole universe is scanned (not just the first 30), and overnight-ineligible stocks skip overnight
     many = {f"S{k:02d}": 20.0 for k in range(45)}
     mb = PaperBroker(5000.0, Prices(many))
@@ -1741,6 +1769,77 @@ def _learnmode_tests(base, LM):
     check("price up: stop trails 1.5 daily ranges below the high", abs(pos_["stop"] - round(22.0 * (1 - 0.045), 2)) < 0.01, str(pos_["stop"]))
     pb.prices.px["CHEAP"] = 20.9; clock["t"] += 60; t_.tick("regular", ["CHEAP"])
     check("trailing stop hit: sells and locks the gain", "CHEAP" not in pb.positions() and LM.trades()[-1]["pnl"] > 0)
+    # r60: break-even stop after a small gain
+    pb, t_ = opened(strong)
+    pos_ = t_.state["positions"]["CHEAP"]
+    e_ = pos_["entry"]
+    pb.prices.px["CHEAP"] = round(e_ * 1.006, 2); clock["t"] += 60; t_.tick("regular", ["CHEAP"])
+    be_wait = pos_["stop"] < e_                                   # +0.6% < 1/4 daily range (0.75%): not yet
+    pb.prices.px["CHEAP"] = round(e_ * 1.01, 2); clock["t"] += 60; t_.tick("regular", ["CHEAP"])
+    be_set = abs(pos_["stop"] - round(e_ * 1.001, 2)) < 0.011
+    pb.prices.px["CHEAP"] = round(e_ * 0.999, 2); clock["t"] += 60; t_.tick("regular", ["CHEAP"])
+    check("break-even: up >= max(0.5%, 1/4 daily range) -> stop at entry +0.1%; a gain turning back is sold",
+          be_wait and be_set and "CHEAP" not in pb.positions() and "break-even" in LM.trades()[-1]["why"],
+          f"{be_wait},{be_set},{pos_['stop']},{LM.trades()[-1]['why'] if LM.trades() else ''}")
+    # r60: protect the day's gains (best total incl. open positions, half given back -> no new buys)
+    def fresh(px_, held, rej=False):
+        for f in (LM.STATE_FILE, LM.TRADES_FILE):
+            f.unlink(missing_ok=True)
+        class RB(PaperBroker):
+            tries = 0
+            def place_order(self, t, side, qty, limit, session="regular"):
+                if side == "buy" and rej:
+                    RB.tries += 1
+                    from .brokers import Result
+                    return Result(False, message='API error 400: {"detail":"You can only purchase 0 shares of NEW."}')
+                return super().place_order(t, side, qty, limit, session)
+        b_ = RB(5000.0, Prices(px_))
+        b_.acct["positions"] = {s_: {"qty": q_, "avg_cost": px_[s_]} for s_, q_ in held.items()}
+        t2 = LM.LearnTrader(cfg, b_, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: clock["t"])
+        t2._ctx = lambda s_, px=None: strong
+        t2.state["pick"] = {"symbol": "NEW", "at": clock["t"] - 3600, "score": 1, "context": strong}
+        return b_, t2, RB
+    iso_now = lambda: dt.datetime.fromtimestamp(clock["t"], dt.timezone.utc).isoformat(timespec="minutes")
+    b_, t2, _ = fresh({"HELD": 20.0, "NEW": 10.0}, {"HELD": 2})
+    with open(LM.TRADES_FILE, "a") as f_:
+        f_.write(json.dumps({"status": "closed", "ticker": "WIN", "id": f"WIN-{int(clock['t']) - 600}", "kind": "pullback in momentum",
+                             "entry": 10, "qty": 1, "exit": 14, "pnl": 4.0, "return_pct": 40, "why": "t", "closed": iso_now()}) + "\n")
+    t2.state["pick"] = None
+    t2.tick("regular", [])                                          # adopts HELD; day total +4.00 (best)
+    b_.prices.px["HELD"] = 19.0; clock["t"] += 60
+    t2.state["pick"] = {"symbol": "NEW", "at": clock["t"] - 3600, "score": 1, "context": strong}
+    t2.tick("regular", ["NEW"])                                     # +4 realized - 2 open = +2.00: half given back
+    d_ = t2.state.get("day") or {}
+    check("day's gains protected: best +$4.00, back to +$2.00 (realized + open) -> no new buys today",
+          d_.get("best") == 4.0 and d_.get("total") == 2.0 and d_.get("stopped") and "NEW" not in b_.positions(), str(d_))
+    b_.prices.px["HELD"] = 21.0; clock["t"] += 60
+    t2.tick("regular", ["NEW"])
+    check("...still no new buys after a bounce the same day; open positions still managed", "NEW" not in b_.positions()
+          and "HELD" in t2.state["positions"])
+    # r60: a time window with a losing record of its own allows at most 3 open positions
+    b_, t2, _ = fresh({"H1": 20.0, "H2": 20.0, "H3": 20.0, "NEW": 10.0}, {"H1": 1, "H2": 1, "H3": 1})
+    with open(LM.TRADES_FILE, "a") as f_:
+        for k in range(LM.WINDOW_MIN_TRADES):
+            f_.write(json.dumps({"status": "closed", "ticker": f"L{k}", "id": f"L{k}-{int(clock['t']) - 1}", "kind": "pullback in momentum",
+                                 "entry": 10, "qty": 1, "exit": 9.9, "pnl": -0.1, "return_pct": -1, "why": "t", "closed": iso_now()}) + "\n")
+    t2.tick("regular", ["NEW"])
+    no_buy = "NEW" not in b_.positions()
+    b_.acct["positions"].pop("H3"); t2.state["positions"].pop("H3")
+    clock["t"] += 60
+    t2.state["pick"] = {"symbol": "NEW", "at": clock["t"] - 3600, "score": 1, "context": strong}
+    t2.tick("regular", ["NEW"])
+    check(f"losing time window ({LM.WINDOW_MIN_TRADES}+ trades, net loss): no buy with 3 open, buys again with 2 open",
+          no_buy and "NEW" in b_.positions(), f"{no_buy},{list(b_.positions())}")
+    check("time windows: 9:45 am = open, 3 pm = afternoon, 9 pm = overnight",
+          [LM.window_of(dt.datetime(2026, 11, 16, h, m, tzinfo=_ZoneInfo("America/New_York")).timestamp())
+           for h, m in ((9, 45), (15, 0), (21, 0))] == ["open", "afternoon", "overnight"])
+    # r60: a rejected buy is not retried every few seconds (the RH x33 case)
+    b_, t2, RB = fresh({"NEW": 10.0}, {}, rej=True)
+    for _ in range(5):
+        clock["t"] += 6
+        t2.tick("regular", ["NEW"])
+    check("a rejected buy: that stock rests for an hour (one attempt, not 33)",
+          RB.tries == 1 and t2.state["pick"] is None and "NEW" in t2.state.get("cooldown", {}), str(RB.tries))
     # live fills take a moment: no extra buys meanwhile; untracked shares adopted; never sell what isn't held
     for f in (LM.STATE_FILE, LM.TRADES_FILE):
         f.unlink(missing_ok=True)

@@ -33,6 +33,16 @@ ASSESS_EVERY_MIN = 30
 REENTRY_COOLDOWN_MIN = 360        # momentum gone in that stock: look elsewhere for the rest of the day
 STALL_MIN = 60                    # in profit but no new high for 60 min: momentum stalled -> take profit
 NO_FOLLOW_THROUGH_MIN = 90        # no follow-through within 90 min of entry: free the slot
+BREAKEVEN_MIN_PCT = 0.5           # up >= max(0.5%, 1/4 daily range): stop moves to entry +0.1% (r60)
+BATCH_LOOKBACK_HOURS = 30         # scan bars: enough for momentum (150 bars) and the liquidity hour
+PROTECT_MIN_BEST_USD = 2.0        # day's best total (realized + open) at least this ...
+PROTECT_GIVEBACK = 0.5            # ... and half of it given back: no new buys for the rest of the day
+WINDOW_MIN_TRADES = 20            # a time window with >= 20 trades and a net loss ...
+WINDOW_LOSING_MAX = 3             # ... allows new buys only while fewer than 3 positions are open
+FAILED_BUY_BACKOFF_MIN = 60       # a rejected buy: leave that stock alone for an hour
+WINDOWS = [("overnight", 0, 4 * 60), ("premarket", 4 * 60, 9 * 60 + 30), ("open", 9 * 60 + 30, 10 * 60),
+           ("morning", 10 * 60, 11 * 60 + 30), ("midday", 11 * 60 + 30, 13 * 60 + 30),
+           ("afternoon", 13 * 60 + 30, 16 * 60), ("afterhours", 16 * 60, 20 * 60), ("overnight", 20 * 60, 24 * 60)]
 
 
 # ---------------------------------------------------------------- context
@@ -206,7 +216,9 @@ def liquidity_ok(bars, session: str | None, cfg: dict | None = None) -> tuple[bo
         return False, "no bars"
     key = bars[-1][5]
     recent = [b for b in bars if b[5] == key][-12:]
-    if len(recent) < 6:
+    # the open: 2 bars are enough in the regular session (huge volume; waiting for 6 bars meant no
+    # entries before 10:00); other sessions need half an hour of bars
+    if len(recent) < (2 if (session or "regular") == "regular" else 6):
         return False, f"only {len(recent)} bars in this session so far"
     active = sum(1 for b in recent if b[4] > 0)
     dollars = sum(b[3] * b[4] for b in recent) / len(recent)
@@ -295,6 +307,29 @@ def allowed_stocks(cfg: dict | None = None) -> int:
     return min(5, 1 + wins // 5 + 1)
 
 
+def window_of(when) -> str:
+    """Time-of-day window (New York time) of an epoch time."""
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    t = dt.datetime.fromtimestamp(when, ZoneInfo("America/New_York"))
+    hm = t.hour * 60 + t.minute
+    return next(n for n, a, b in WINDOWS if a <= hm < b)
+
+
+def window_record(ts: list | None = None) -> dict:
+    """Closed trades by the time window of their ENTRY: {window: {"n", "net", "wins"}}."""
+    out: dict = {}
+    for t in (ts if ts is not None else trades()):
+        o = opened_at(t)
+        if not t.get("exit") or not o or t.get("kind") == "adopted":
+            continue
+        r = out.setdefault(window_of(o), {"n": 0, "net": 0.0, "wins": 0})
+        r["n"] += 1
+        r["net"] = round(r["net"] + float(t.get("pnl") or 0), 2)
+        r["wins"] += (t.get("pnl") or 0) > 0.005
+    return out
+
+
 # ---------------------------------------------------------------- the trader
 def _et_now():
     import datetime as dt
@@ -363,7 +398,10 @@ class LearnTrader:
             data = {}
             if hasattr(self.broker, "historicals"):          # Robinhood: includes overnight trading
                 try:
-                    data = self.broker.historicals(syms)
+                    try:
+                        data = self.broker.historicals(syms, lookback_hours=BATCH_LOOKBACK_HOURS)
+                    except TypeError:                         # a broker without the lookback option
+                        data = self.broker.historicals(syms)
                 except Exception as e:
                     log("bars_error", source="Robinhood", error=repr(e)[:120])
             missing = [s_ for s_ in syms if len(data.get(s_) or []) < 30]
@@ -372,6 +410,10 @@ class LearnTrader:
                 for k in range(0, len(missing), 100):
                     data.update(load_intraday_many(missing[k:k + 100], period="5d", prepost=True))
             self._bars_source = "Robinhood" if len(missing) < len(syms) else "Yahoo"
+            if missing and self.clock() - getattr(self, "_fallback_logged", 0) > 1800:
+                log("bars_fallback", source="Yahoo", symbols=len(missing), of=len(syms),
+                    note="Yahoo has no premarket/overnight volume: these stocks look too thin outside 9:30-4")
+                self._fallback_logged = self.clock()
         self._batch_cache = (self.clock(), data)
         return data
 
@@ -484,8 +526,13 @@ class LearnTrader:
             return
         for sym, p in list(self.state["positions"].items()):
             self._hold(sym, p, session)
+        protected = self._day_guard()                  # day's total (realized + open), logged every 5 min
         if rule == "no_buys":
             return                                     # Friday afternoon: too late for new trades
+        if protected:
+            return                                     # the day's gains are protected: no new buys
+        if self._window_guard():
+            return                                     # this time of day has a losing record
         if len(self.state["positions"]) < n_before:
             return                                   # just closed a trade: no re-entry in the same moment
         if len(self.state["positions"]) >= allowed_stocks(self.cfg):
@@ -496,6 +543,57 @@ class LearnTrader:
                 return
             pk = self.state["pick"]
         self._maybe_enter(pk, session)
+
+    def _day_guard(self) -> bool:
+        """Day's total = realized (this cycle) + open positions at current prices. Logged every 5 min.
+        Once the best total reached PROTECT_MIN_BEST_USD and half of it is given back: no new buys
+        until the next cycle (open positions are still managed)."""
+        cyc = cycle_of(self.clock())
+        d = self.state.get("day") or {}
+        if d.get("cycle") != cyc:
+            d = {"cycle": cyc, "best": 0.0, "best_at": None, "stopped": None}
+        if self.clock() - d.get("realized_at", 0) > 60:
+            d["realized"] = round(sum(float(t.get("pnl") or 0) for t in trades()
+                                      if t.get("exit") and t.get("closed") and cycle_of(t["closed"]) == cyc), 2)
+            d["realized_at"] = self.clock()
+        px = getattr(self, "_px", {}) or {}
+        open_ = sum((px[s_] - p["entry"]) * float(p.get("qty", 1)) for s_, p in self.state["positions"].items()
+                    if px.get(s_) and p.get("filled"))
+        total = round(d["realized"] + open_, 2)
+        if total > d["best"]:
+            d["best"], d["best_at"] = total, self.clock()
+        d["total"], d["open"] = total, round(open_, 2)
+        if self.clock() - d.get("logged", 0) >= 300:
+            log("learn_equity", cycle=cyc, realized=d["realized"], open=round(open_, 2), total=total, best=d["best"],
+                positions=len(self.state["positions"]))
+            d["logged"] = self.clock()
+        mn = float((self.cfg.get("management") or {}).get("learn_protect_min_usd", PROTECT_MIN_BEST_USD))
+        gb = float((self.cfg.get("management") or {}).get("learn_protect_giveback", PROTECT_GIVEBACK))
+        if not d.get("stopped") and d["best"] >= mn and total <= d["best"] * (1 - gb):
+            d["stopped"] = f"best ${d['best']:+.2f}, now ${total:+.2f}: gave back {gb:.0%}"
+            log("buys_stopped", why=f"protecting the day's gains ({d['stopped']})",
+                effect="no new buys until the next trading day; open positions still managed")
+        self.state["day"] = d
+        return bool(d.get("stopped"))
+
+    def _window_guard(self) -> bool:
+        """Time windows (open, morning, midday, ...) with a losing record of their own: at most
+        WINDOW_LOSING_MAX positions open while in that window, so it still learns there, but little."""
+        name = window_of(self.clock())
+        if self.clock() - getattr(self, "_win_at", -1e9) > 60:
+            self._win, self._win_at = window_record(), self.clock()
+        rec = self._win.get(name)
+        if not rec or rec["n"] < WINDOW_MIN_TRADES or rec["net"] >= 0:
+            return False
+        if len(self.state["positions"]) < WINDOW_LOSING_MAX:
+            return False
+        key = f"{cycle_of(self.clock())} {name}"
+        if self.state.get("window_logged") != key:
+            log("buys_limited", window=name, record=f"{rec['n']} trades, net ${rec['net']:+.2f}",
+                why=f"this time of day loses so far: at most {WINDOW_LOSING_MAX} positions while in it")
+            self.state["window_logged"] = key
+            self._save()
+        return True
 
     def _maybe_enter(self, pk, session=None):
         sym = pk["symbol"]
@@ -544,6 +642,10 @@ class LearnTrader:
             why=f"learning mode: {kind} entry (bullish {bullish(f)}, support {c['levels'].get('support')})",
             note=r.message[:100])
         if not r.ok:
+            self.state.setdefault("cooldown", {})[sym] = self.clock() - (REENTRY_COOLDOWN_MIN - FAILED_BUY_BACKOFF_MIN) * 60
+            self.state["pick"] = None                     # try another stock; this one rests for an hour
+            self._save()
+            log("buy_backoff", ticker=sym, minutes=FAILED_BUY_BACKOFF_MIN, why=(r.message or "")[:100])
             return
         self.state["positions"][sym] = {"entry": r.fill_price or px, "at": self.clock(), "kind": kind, "qty": qty,
                                         "filled": bool(r.fill_price), "buy_order": r.order_id,
@@ -565,6 +667,11 @@ class LearnTrader:
             p["stop"] = round_px(p["entry"] * (1 - 3 * rng0))         # ~3 daily ranges below entry
             p["high"] = p["entry"]
         p["high"] = max(p.get("high", p["entry"]), px)
+        be = max(BREAKEVEN_MIN_PCT / 100, 0.25 * rng0)
+        if p["high"] >= p["entry"] * (1 + be) and p["stop"] < p["entry"]:   # a small gain: no more losing trade
+            p["stop"], p["breakeven"] = round_px(p["entry"] * 1.001), True
+            log("stop_moved", ticker=sym, to=p["stop"], why=f"break-even: was up {be:.1%}")
+            self._save()
         if p["high"] > p["entry"] * (1 + rng0):                       # up more than a daily range
             trail = round_px(p["high"] * (1 - 1.5 * rng0))            # 1.5 daily ranges behind the high
             if trail > p["stop"]:
@@ -573,7 +680,8 @@ class LearnTrader:
                 self._save()
         if px <= p["stop"]:
             why = (f"loose stop {p['stop']} hit" if p["stop"] < p["entry"]
-                   else f"trailing stop {p['stop']} hit (locks a gain)")
+                   else f"trailing stop {p['stop']} hit (locks a gain)" if p["stop"] > p["entry"] * 1.0011
+                   else f"break-even stop {p['stop']} hit (a gain turned back)")
             self._sell(sym, px, why, session)
             return
         in_profit = px > p["entry"]
@@ -811,7 +919,8 @@ def _exit_kind(why: str) -> str:
     why = why or ""
     return ("momentum stalled" if "stalled" in why else "momentum gone" if "momentum gone" in why else
             "no follow-through" if "follow-through" in why else "Friday close" if "Friday" in why else
-            "trailing stop" if "trailing" in why else "loose stop" if "loose stop" in why else
+            "trailing stop" if "trailing" in why else "break-even stop" if "break-even" in why else
+            "loose stop" if "loose stop" in why else
             "bad entry location" if "bad entry" in why else "take profit (context)" if "take profit" in why
             else "other")
 
@@ -947,7 +1056,11 @@ def compare(cycle: str | None = None, events: list | None = None, max_stocks: in
     seen = {r["text"] for r in events if lesson(r) and cycle_of(r["ts"]) < cycle}
     new_lessons = list(dict.fromkeys(r["text"] for r in events if lesson(r) and cycle_of(r["ts"]) == cycle
                                      and r["text"] not in seen))
+    eq = [r for r in events if r.get("event") == "learn_equity" and r.get("cycle") == cycle and r.get("total") is not None]
+    equity = ({"best": max(r["total"] for r in eq), "best_ts": max(eq, key=lambda r: r["total"])["ts"],
+               "last": eq[-1]["total"]} if eq else None)
     return {"cycle": cycle, "previous": prev, "this": cycle_stats(in_cycle), "prev": cycle_stats(prev_ts),
+            "equity": equity, "windows": window_record(in_cycle), "windows_all": window_record(ts),
             "w_before": w0, "w_after": w1,
             "replay_matches": cycle != days[-1] or all(abs(w1.get(k, 0) - v) < 1e-6 for k, v in stored.items()),
             "signals": signal_results(in_cycle), "lessons": new_lessons,
