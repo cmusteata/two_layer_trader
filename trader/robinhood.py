@@ -364,11 +364,27 @@ class Connection:
         return data
 
 
+RECONNECT_AFTER = 2                # consecutive dead-session errors before a new session
+RECONNECT_MIN_SECONDS = 60
+_DEAD_NAMES = ("ClosedResourceError", "BrokenResourceError", "EndOfStream", "RemoteProtocolError",
+               "ConnectError", "ReadError", "ReadTimeout", "ConnectTimeout")
+
+
+def _connection_dead(e: BaseException) -> bool:
+    """A timeout or a broken stream: the session itself is gone (not a rejected request)."""
+    import concurrent.futures as _cf
+    return isinstance(e, (TimeoutError, _cf.TimeoutError)) or type(e).__name__ in _DEAD_NAMES
+
+
 # ---------- the broker ----------
 class RobinhoodBroker(Broker):
     def __init__(self, cfg: dict, conn=None):
         adv = cfg["advanced"]
         self.conn = conn or Connection(adv["mcp_url"], adv["login_port"])
+        # a dead session (every call times out) is replaced by a fresh one (r65); 11-10 04:09 the session
+        # died and every loop failed for 2+ hours until a restart
+        self._conn_factory = (lambda: Connection(adv["mcp_url"], adv["login_port"])) if conn is None else None
+        self._dead_calls, self._last_reconnect = 0, 0.0
         tools = {t.name: (getattr(t, "input_schema", None) or getattr(t, "inputSchema", None) or {})
                  for t in self.conn.list_tools()}
         self.schemas = tools
@@ -474,9 +490,16 @@ class RobinhoodBroker(Broker):
         if _t.time() < self.throttled_until:
             raise Throttled(f"waiting for Robinhood rate limit ({self.throttled_until - _t.time():.0f}s)")
         try:
-            return self.conn.call(name, args)
+            out = self.conn.call(name, args)
+            self._dead_calls = 0
+            return out
         except Exception as e:
             text = str(e)
+            if _connection_dead(e):
+                self._dead_calls = getattr(self, "_dead_calls", 0) + 1
+                if self._dead_calls >= RECONNECT_AFTER:
+                    self._reconnect(repr(e)[:120])
+                raise
             if "429" in text or "throttl" in text.lower():
                 m = re.search(r"available in (\d+)", text)
                 wait = int(m.group(1)) + 1 if m else 15
@@ -486,6 +509,25 @@ class RobinhoodBroker(Broker):
                     self._last_throttle_log = _t.time()
                 raise Throttled(text[:120]) from e
             raise
+
+    def _reconnect(self, why: str) -> bool:
+        """Replace a dead Robinhood session with a new one (saved login; at most once a minute)."""
+        import time as _t
+        from .common import log
+        factory = getattr(self, "_conn_factory", None)
+        if factory is None or _t.time() - getattr(self, "_last_reconnect", 0.0) < RECONNECT_MIN_SECONDS:
+            return False
+        self._last_reconnect = _t.time()
+        log("connection_lost", by="Robinhood", calls_failed=self._dead_calls, error=why,
+            effect="opening a new session")
+        try:
+            self.conn = factory()
+        except BaseException as e:                     # Connection raises SystemExit when login fails
+            log("reconnect_failed", error=repr(e)[:150], effect="trying again in a minute; no orders meanwhile")
+            return False
+        self._dead_calls = 0
+        log("reconnected", by="Robinhood", effect="trading continues")
+        return True
 
     # ---------- account-level tools (lists, tradability, approvals) ----------
     def rh_tool(self, name: str, **values):

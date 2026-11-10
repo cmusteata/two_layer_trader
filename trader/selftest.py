@@ -1404,6 +1404,46 @@ def robinhood_list_tests(base):
     check("overnight bars (8 pm-4 am ET) are recognized as their own session",
           keys.count("night") == 3 and "pre" in keys and "regular" in keys, str(keys))
 
+    # r65: a dead session (every call times out) is replaced by a new one
+    class FRDead(FR):
+        def call(self, name, args):
+            if name in ("get_equity_quotes", "get_quotes", "get_quote", "quote"):
+                raise TimeoutError()
+            return super().call(name, args)
+    from . import robinhood as _R
+    bd = RobinhoodBroker(base, conn=FRDead(False))
+    fresh_conns = []
+    def _factory():
+        c_ = FR(False)
+        fresh_conns.append(c_)
+        return c_
+    bd._conn_factory = _factory
+    errs = 0
+    for _ in range(2):
+        try:
+            bd._rh("get_equity_quotes", {"symbols": ["NVDA"]})
+        except TimeoutError:
+            errs += 1
+    swapped = len(fresh_conns) == 1 and bd.conn is fresh_conns[0]
+    bd._last_reconnect = 0.0
+    try:
+        ok_after = bd._rh("get_portfolio", {}) is not None
+    except Exception:
+        ok_after = False
+    check("dead Robinhood session (2 timeouts in a row): a new session is opened and calls work again",
+          errs == 2 and swapped and ok_after and bd._dead_calls == 0, f"{errs},{swapped},{ok_after}")
+    once = []
+    bd2 = RobinhoodBroker(base, conn=FRDead(False))
+    bd2._conn_factory = lambda: (once.append(1), FRDead(False))[1]
+    for _ in range(6):
+        try:
+            bd2._rh("get_equity_quotes", {"symbols": ["NVDA"]})
+        except TimeoutError:
+            pass
+    check("...at most one new session per minute (no reconnect storm)", len(once) == 1, str(len(once)))
+    check("a rejected request is not mistaken for a dead session",
+          not _R._connection_dead(RuntimeError("get_quote: invalid symbol")) and _R._connection_dead(TimeoutError()))
+
     class FRBig(FRH):                         # Robinhood's 1 MB answer limit (the r59 premarket blackout)
         calls = []
         def call(self, name, args):

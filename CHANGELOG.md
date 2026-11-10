@@ -1,5 +1,8 @@
 # Changelog
 
+## r65 (2026-11-10)
+Robinhood session recovery: on 11-10 at 04:09 ET the MCP session died; every call timed out (30 s) and every loop failed for 2 hours (204 errors, the open SMCI position unmanaged) while a fresh connection worked at once. Now 2 dead-session errors in a row (timeout or broken stream) open a new session from the saved login, at most once a minute; logged as connection_lost / reconnected / reconnect_failed. Rejected requests are not treated as a dead session.
+
 ## r64 (2026-11-10)
 Spread vs move: a buy also needs the quoted spread <= half the stock's normal 5-minute move (ATR; `management.spread_atr_max`). Overnight on 11-10 spreads were 1-3x the move and all 8 trades lost about the spread on ordinary wiggles.
 Separate learning for regular (9:30-16:00) and extended hours (pre, after, overnight), by entry time: picks are ranked with the current hours' weights; both sets are rebuilt from the trade history on the first start, so thin-hours trades no longer teach the regular-hours weights (one night had flipped near_vwap/upper_range). `show` lists both sets. Reading the weights (status/show/why) never rewrites the file; only the trader saves the split.

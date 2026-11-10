@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.10-r64)
+# Two-Layer Trader: Handoff (version 2026.11.10-r65)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -50,6 +50,7 @@ Updating: Claude Code edits the repository in place; the user restarts the trade
 - `place_equity_order` returns "submitted" with the order id (no fill price). Quantities must be `1`, not `1.0`.
 - `get_equity_historicals`: `bounds` options are listed only in the description (`regular`, `extended`, `trading`, `24_5`, `24_7`, `hyper_trading`); up to 10 symbols per call.
 - Rate limits (429 "throttled ... available in N seconds") are honored; portfolio/positions cached 30 s.
+- The MCP session can die silently (every call times out after 30 s). r65 reconnects after 2 dead-session errors in a row (at most once a minute, saved login); events `connection_lost`, `reconnected`, `reconnect_failed`.
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
@@ -79,4 +80,4 @@ Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (t
 `universe.py` lists/filters/refresh; `usage.py` Claude budget/backup; `analyst.py` Claude calls (plans, reviews, explanations);
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
-`selftest.py` ~294 checks (`python -m trader test`).
+`selftest.py` ~297 checks (`python -m trader test`).
