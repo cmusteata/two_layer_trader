@@ -2,7 +2,7 @@
 
 Everyday use - three commands:
   python -m trader go        trade LIVE on autopilot with the Claude API, market hours
-  python -m trader go --code trade LIVE on autopilot with Claude Code (Claude Pro subscription), 24/5
+  python -m trader go        trade LIVE on autopilot, 24/5: Claude Code first, Claude API as backup
   python -m trader           one-screen status: running?, stock, today's results, goal
   python -m trader stop      stop trading
   python -m trader watch     live feed of what it's doing (Ctrl+C stops watching, not trading)
@@ -11,7 +11,8 @@ Everyday use - three commands:
 Everything else below is optional, for inspection or manual control:
   symbol GRML | scan | setup | analyze | run | start | status | log | report | lessons | review |
   backtest | tune | evolve | quote | tools | test | pause | resume
-  Options: --live, --code, --auto, --sessions ..., --rounds N, --apply, --price X
+  Options: --paper (paper records), --api (API only), --auto, --sessions ..., --rounds N, --apply, --price X
+  (--live and --code are the defaults now; still accepted and ignored)
 """
 import argparse
 import json
@@ -220,7 +221,7 @@ def cmd_quote(cfg, live):
     print(json.dumps(raw, indent=1, default=str)[:4000])
 
 
-def cmd_start(live, code=False, auto=False, learn=True):
+def cmd_start(live, code=True, auto=False, learn=True):
     """Launch `run` as a background process with no window; output goes to a log file."""
     import subprocess
     from .common import RUN_OUTPUT, ROOT, SYMBOL_FILE, read_json
@@ -278,7 +279,7 @@ def cmd_start(live, code=False, auto=False, learn=True):
     print(f"{'Running' if healthy else 'Launched'} in the background: {sym}, "
           f"{'LIVE (real money)' if live else 'paper'}, planner: {msg}. "
           f"Process id {p.pid}.")
-    print(f"  python -m trader log{' --live' if live else ''}   latest plans and orders")
+    print("  python -m trader log   latest plans and orders")
     print(f"  python -m trader stop{' ' * (7 if live else 0)}   stop it")
     print("It keeps running if you close this window, until you stop it or the PC sleeps/shuts down.")
 
@@ -478,10 +479,10 @@ def _tradable(b, sym: str, cfg, prefetched: dict | None = None, max_price: float
         return False, str(e)[:120]
 
 
-def cmd_go(code: bool = False):
-    """One command, always LIVE: self-test, choose stocks, verify the account, start autopilot.
-    go          -> Claude API (paid per call), regular market hours
-    go --code   -> Claude Code on your Claude Pro subscription, all sessions (24/5)"""
+def cmd_go(code: bool = True):
+    """One command, always LIVE, all sessions (24/5): self-test, verify the account, start autopilot.
+    Claude Code (Claude Pro subscription) first; the Claude API is the backup whenever Claude Code is
+    unavailable or at its limit (r70: no --live / --code options needed)."""
     import subprocess
     from . import analyst, scanner
     from .common import SYMBOL_FILE, load_config, read_json
@@ -523,11 +524,17 @@ def cmd_go(code: bool = False):
                      "its OLD settings).\n      Run  python -m trader stop  and then  go  again.")
         print("      stopped.")
     cfg = load_config()
-    cfg["analyst"]["engine"] = "claude_code" if code else "api"
-    cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"] if code else ["regular"]
+    cfg["analyst"]["engine"] = "claude_code"
+    cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
     ok_engine, engine_msg = analyst.ready(cfg)
-    if code and not ok_engine:
-        sys.exit(f"      --code needs Claude Code: {engine_msg}")
+    if not ok_engine:
+        # Claude Code missing: start anyway; the API backup (if a key is set) or no Claude at all - trading
+        # itself never depends on Claude (it only explains trades and reviews lessons)
+        api_cfg = {**cfg, "analyst": {**cfg["analyst"], "engine": "api"}}
+        ok_api, api_msg = analyst.ready(api_cfg)
+        engine_msg = (f"Claude Code unavailable ({engine_msg}); using the Claude API backup" if ok_api
+                      else f"no Claude ({engine_msg}); trading continues without explanations")
+        ok_engine = True
     say(2, f"LIVE trading. Planner: {engine_msg if ok_engine else 'none (' + engine_msg + ')'}; "
            f"sessions: {', '.join(cfg['sessions'])}")
     if not ok_engine:
@@ -596,7 +603,7 @@ def cmd_go(code: bool = False):
     cmd_start(True, code=code, auto=True, learn=True)
     print("\nMOMENTUM LEARNING MODE: buys pullbacks in stocks with momentum, holds while momentum lasts, sells when"
           " it fades or stalls (or never starts within 90 min), then moves to other stocks; learns from each trade.")
-    print(f"\nDone: LIVE autopilot with {'Claude Code (your Pro subscription), 24/5' if code else 'the Claude API, market hours'}."
+    print(f"\nDone: LIVE autopilot, 24/5, Claude Code first with the Claude API as backup."
           " It trades, protects positions and learns on its own.")
     print("  python -m trader        status")
     print("  python -m trader stop   stop")
@@ -623,9 +630,9 @@ def cmd_watch():
               + ". Below is the LAST feed it wrote (old).")
         if last_crash():
             print(f"!! It crashed: {last_crash()}")
-        print("!! Start it with:  python -m trader go --code\n")
+        print("!! Start it with:  python -m trader go\n")
     if not path.exists():
-        sys.exit("No feed yet. Start trading with:  python -m trader go --code")
+        sys.exit("No feed yet. Start trading with:  python -m trader go")
     print(f"Following {path}  (Ctrl+C stops watching; trading continues)\n")
     with open(path, errors="replace") as f:
         lines = f.readlines()
@@ -654,7 +661,7 @@ def cmd_why():
         info = {}
     jpath = home / "data" / info.get("mode", "live") / "journal.jsonl"
     if not jpath.exists():
-        sys.exit("No records yet. Start trading with:  python -m trader go --code")
+        sys.exit("No records yet. Start trading with:  python -m trader go")
     if info.get("learn", True):
         return _why_learning(jpath, info)
     from zoneinfo import ZoneInfo
@@ -1022,7 +1029,7 @@ def cmd_dashboard():
     from . import __version__
     print(f"Version:  {__version__}")
     running = health() == "running"
-    how = ("Claude Pro subscription (--code), " + ", ".join(info.get("sessions", []))
+    how = ("Claude Code + API backup, " + ", ".join(info.get("sessions", []))
            if info.get("engine") == "claude_code" else "Claude API, regular hours")
     h = health()
     if h == "running":
@@ -1032,9 +1039,9 @@ def cmd_dashboard():
     elif h == "stalled":
         age, _ = heartbeat_age()
         print(f"Trader:   NOT RESPONDING (last sign of life {age / 60 if age else 0:.0f} min ago)  ->  "
-              "python -m trader stop, then go --code")
+              "python -m trader stop, then go")
     else:
-        print("Trader:   STOPPED  ->  python -m trader go --code")
+        print("Trader:   STOPPED  ->  python -m trader go")
         crash = last_crash()
         if crash:
             print(f"Last crash: {crash}")
@@ -1101,7 +1108,7 @@ def cmd_status(cfg):
     _a = _act.settings()
     print(f"Activity:    level {_act.level()} ({_a['name']}): entries {_a['mode']}, up to {_a['max_symbols']} stocks"
           "  - steps up after a day without trades, down when trades lose")
-    print(f"Mode:        {MODE.upper()} records" + ("" if MODE == "live" else "   (add --live for live records)"))
+    print(f"Mode:        {MODE.upper()} records" + ("" if MODE == "live" else "   (paper records: drop --paper for live)"))
     h = health()
     print(f"Trader:      {'RUNNING' if h == 'running' else 'NOT RESPONDING' if h == 'stalled' else 'not running'}")
     if h == "stopped" and last_crash():
@@ -1511,8 +1518,8 @@ def main():
             run_info = _json.loads((_P(os.environ.get("TRADER_HOME", _P.cwd())) / "run_info.json").read_text())
         except (FileNotFoundError, ValueError):
             run_info = {}
-        if run_info.get("mode") == "live" and "--live" not in argv:
-            argv = argv + ["--live"]
+        if run_info.get("mode") == "paper" and "--paper" not in argv:
+            argv = argv + ["--paper"]
             sys.argv = [sys.argv[0]] + argv
         if run_info.get("engine") == "claude_code" and "--code" not in argv:
             argv = argv + ["--code"]
@@ -1532,15 +1539,15 @@ def main():
         cmd_show(rest[0] if rest else None)
         return
     if argv[0] == "go":
-        unknown = [x for x in argv[1:] if x not in ("--code", "--live")]
+        unknown = [x for x in argv[1:] if x not in ("--code", "--live")]       # old flags: accepted, ignored
         if unknown:
-            sys.exit(f"go takes only --code (Claude Pro subscription). Unknown: {' '.join(unknown)}")
+            sys.exit(f"go takes no options (live, Claude Code first, API backup). Unknown: {' '.join(unknown)}")
         os.environ["TRADER_MODE"] = "live"            # before any module computes file paths
-        cmd_go(code="--code" in argv)
+        cmd_go()
         return
     if argv and argv[0] == "test":
         _test_isolated(argv)
-    os.environ["TRADER_MODE"] = "live" if "--live" in argv else "paper"   # before reading any paths
+    os.environ["TRADER_MODE"] = "paper" if "--paper" in argv else "live"   # live by default (r70)
     from .common import parse_symbols
     if argv[0].lower() == "symbol":
         rest = [x for x in argv[1:] if not x.startswith("-")]
@@ -1559,7 +1566,8 @@ def main():
     ap = argparse.ArgumentParser(prog="python -m trader", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=COMMANDS)
-    ap.add_argument("--live", action="store_true", help="use your Robinhood agentic account")
+    ap.add_argument("--live", action="store_true", help="(default; kept for compatibility)")
+    ap.add_argument("--paper", action="store_true", help="use the paper records/account instead of live")
     ap.add_argument("--learn", action="store_true",
                     help="run/start: learning mode (1 share, no stop, learn from each position)")
     ap.add_argument("--auto", action="store_true",
@@ -1609,12 +1617,8 @@ def main():
     from .common import SESSIONS, load_config
     cfg = load_config()
     cfg["tickers"] = list(syms) if a.auto and syms else [sym]
-    if a.code and a.api:
-        sys.exit("Use either --code (Claude Pro subscription) or --api, not both.")
-    if a.code:
-        cfg["analyst"]["engine"] = "claude_code"
-    elif a.api:
-        cfg["analyst"]["engine"] = "api"
+    a.live = not a.paper                              # live by default (r70)
+    cfg["analyst"]["engine"] = "api" if a.api else "claude_code"   # Claude Code first, API backup
     if not a.sessions:
         # --code: Claude costs nothing per call, so trade and learn in every session (24/5 trading,
         # learning also on weekends). API: regular hours only, to keep token costs down.
@@ -1710,7 +1714,7 @@ def main():
         analyst.review(cfg)
         cmd_lessons(cfg)
     elif a.command == "start":
-        cmd_start(a.live, a.code, a.auto, a.learn)
+        cmd_start(a.live, not a.api, a.auto, a.learn)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,8 @@
 # Changelog
 
+## r70 (2026-11-10)
+No options needed: `python -m trader go` always starts LIVE, 24/5, with Claude Code first and the Claude API as backup (old --live/--code accepted and ignored). If Claude Code is unavailable, the trader still starts (API backup, or no Claude: trading never depends on it). Any Claude Code failure, not only the usage limit, falls back to the API within the daily backup cap. Read-only commands (status, log, report, lessons, why, show) use the live records by default; `--paper` selects paper records, `--api` forces API-only.
+
 ## r69 (2026-11-10)
 Macro risk appetite (`trader/macro.py`), read every 5 min with the market check, also before the open: SPY, QQQ, IWM, RSP-SPY (breadth), HYG (credit), XLY-XLP (consumer), IEF/SHY/TLT (10Y/2Y proxies, curve), VIX (index quote vs previous daily close), bitcoin (crypto quote), USO (oil proxy for CL, recorded). Score in [-1, +1] from votes; it joins breadth and SPY in the day type: macro <= -0.5 makes a down day, >= +0.5 with breadth >= 45% an up day, and without breadth (early premarket) a strong macro score decides. On 11-06/09/10 the 9:25 reading separated the days (credit, consumer and a 10Y yield spike agreed with the down day; bitcoin and oil did not). Logged as `macro`; stored on every shadow trade (macro side) so `show` measures its value; shown in `status`.
 

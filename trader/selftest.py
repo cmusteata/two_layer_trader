@@ -1283,6 +1283,39 @@ def engine_tests(base):
     a = seen.get("args", [])
     check("`go` (API) starts the background trader with --api explicitly (config can't switch it)",
           "--api" in a and "--code" not in a, str(a[3:]))
+    # r70: no options needed - live, Claude Code first, API backup
+    seen.clear()
+    calls["n"] = 0
+    subprocess.Popen = P
+    M.run_in_progress = lambda: (calls.__setitem__("n", calls["n"] + 1) or calls["n"] > 1)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            M.cmd_start(True, auto=True)
+    finally:
+        subprocess.Popen, M.run_in_progress = real_popen, real_rip
+    a2 = seen.get("args", [])
+    check("default start: the background trader runs live with Claude Code first (no options given)",
+          "--live" in a2 and "--code" in a2 and "--api" not in a2, str(a2[3:]))
+    import sys as _sys
+    real_go, real_argv, real_mode = M.cmd_go, list(_sys.argv), os.environ.get("TRADER_MODE")
+    went = []
+    M.cmd_go = lambda code=True: went.append(code)
+    try:
+        for argv_ in (["trader", "go"], ["trader", "go", "--live", "--code"]):
+            _sys.argv = argv_
+            M.main()
+        _sys.argv = ["trader", "go", "--fast"]
+        try:
+            M.main()
+            bad_rejected = False
+        except SystemExit:
+            bad_rejected = True
+    finally:
+        M.cmd_go, _sys.argv = real_go, real_argv
+        if real_mode is not None:
+            os.environ["TRADER_MODE"] = real_mode
+    check("`python -m trader go` needs no options; old --live/--code are accepted and ignored; unknown ones refused",
+          went == [True, True] and bad_rejected, f"{went} {bad_rejected}")
     cfg = copy.deepcopy(base); cfg["analyst"]["engine"] = "api"
     usage.USAGE_FILE.unlink(missing_ok=True)
     used = []
@@ -1304,6 +1337,31 @@ def engine_tests(base):
           "it pauses instead of falling back to the subscription",
           used == ["api", "api", "api", "paused"], str(used))
 
+
+    # r70: any Claude Code failure falls back to the Claude API (within the daily backup cap)
+    from . import analyst as _an70, usage as _us70
+    cfg70 = copy.deepcopy(base)
+    cfg70["analyst"]["engine"] = "claude_code"
+    _us70.USAGE_FILE.unlink(missing_ok=True)
+    rc, ra = _an70._ask_claude_code, _an70._ask_api
+    _an70._ask_claude_code = lambda *x, **k: (_ for _ in ()).throw(RuntimeError("claude CLI crashed"))
+    _an70._ask_api = lambda *x, **k: "<explain>api</explain>"
+    try:
+        got = _an70.ask(cfg70, "s", "u", "explain")
+        d70 = _us70._state()
+        d70["api_spent"] = 5.0
+        from .common import write_json as _wj70
+        _wj70(_us70.USAGE_FILE, d70)
+        try:
+            _an70.ask(cfg70, "s", "u", "explain")
+            capped = False
+        except RuntimeError:
+            capped = True
+    finally:
+        _an70._ask_claude_code, _an70._ask_api = rc, ra
+        _us70.USAGE_FILE.unlink(missing_ok=True)
+    check("Claude Code fails -> the Claude API answers instead (backup); not beyond the daily backup cap",
+          got == "<explain>api</explain>" and capped, f"{got} {capped}")
 
 def shadow_tests(base):
     from . import shadow, strategy as st

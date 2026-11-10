@@ -24,7 +24,7 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
    open decisions). Keep it concise; it is used to start new conversations.
 6. Commit with message `rNN: <summary>` and tag `rNN`; push (`git push --follow-tags`).
 7. Tell the user: what changed, test result, and to restart with
-   `python -m trader stop` then `python -m trader go --live --code`.
+   `python -m trader stop` then `python -m trader go`.
 
 ## Rollback
 `git checkout rNN -- trader/` restores an earlier version's code (then restart).

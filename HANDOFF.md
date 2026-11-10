@@ -1,11 +1,11 @@
-# Two-Layer Trader: Handoff (version 2026.11.10-r69)
+# Two-Layer Trader: Handoff (version 2026.11.10-r70)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
 ## Working agreement
 See CLAUDE.md (short replies, no unasked fixes, batched builds, tests before every commit, never restart the trader).
 Updating: Claude Code edits the repository in place; the user restarts the trader:
-`python -m trader stop` then `python -m trader go --live --code`.
+`python -m trader stop` then `python -m trader go`.
 
 ## Environment
 - Windows, PowerShell, project at `C:\Users\muste\robin\two_layer_trader`, Python venv `.venv` (trader re-runs itself with `.venv` if not activated).
@@ -22,7 +22,7 @@ Updating: Claude Code edits the repository in place; the user restarts the trade
   Missing settings get defaults in `common.load_config`.
 
 ## Everyday commands
-`go --live --code` (start/restart; always live), `python -m trader` (status), `watch` (live feed),
+`go` (start/restart; always live, Claude Code first, API backup; no options), `python -m trader` (status), `watch` (live feed),
 `why` (today: picks, buys by kind, exits by reason, failed orders), `show [YYYY-MM-DD]` (what was learned this cycle vs the previous one: results, weight changes, signal results, new lessons, plan check), `stop`, `report`, `lessons`, `bars --live` (read-only Robinhood bars check).
 
 ## Standing instruction (2026-11-10)
@@ -59,7 +59,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Trade
 - **Adoption:** any shares in the account not tracked are adopted; entry context rebuilt at the real fill time (`get_equity_orders` last buy) or marked approximate (half learning weight).
 - **Cycle:** one trading day; the evening/overnight session before it counts toward it (`cycle_of`).
 - **Learning:** two weight sets, regular (9:30-16:00) and extended hours, chosen by the trade's entry time (`trade_group`); picks use the current hours' set. File `learn_weights.json` = {"groups": {"regular", "extended"}}; a pre-r64 file is rebuilt from the trade history at trader start (reads never write). At entry, ~16 features are recorded (r62 added near_vwap and upper_range, starting at weight 0) (yesterday/premarket/overnight range+POC, VWAP vs yesterday's, SMA 20/50/150/200, support, HVN/LVN, momentum_on, pullback_to_trend, volume_rising). On close, each feature's weight moves with the % result (tanh, lr 0.5; 0.25 if approximate). Weights are used only to score picks. Entry/exit rules are fixed.
-- **Claude's role:** only (1) a plain-words explanation + one lesson per closed trade, (2) review into up to 5 lessons. Lessons are informational (not fed into decisions). Claude Code first; on the 5-hour limit, API backup without web search, max $1/day (`api_backup_daily_usd`; reviews get 2000 tokens); back to Claude Code after the reset. A failed review is retried after 30 min.
+- **Claude's role:** only (1) a plain-words explanation + one lesson per closed trade, (2) review into up to 5 lessons. Lessons are informational (not fed into decisions). Claude Code first; on the 5-hour limit or any Claude Code failure (r70), API backup without web search, max $1/day (`api_backup_daily_usd`; reviews get 2000 tokens); back to Claude Code after the reset. A failed review is retried after 30 min.
 
 ## Robinhood MCP facts (learned the hard way)
 - Positions come from `get_equity_positions` (paginated via `cursor`); `get_portfolio` has totals/buying power only.
@@ -99,4 +99,4 @@ Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (t
 `universe.py` lists/filters/refresh; `usage.py` Claude budget/backup; `analyst.py` Claude calls (plans, reviews, explanations);
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
-`selftest.py` ~333 checks (`python -m trader test`).
+`selftest.py` ~336 checks (`python -m trader test`).

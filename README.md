@@ -14,7 +14,7 @@ and Claude explains why it moved. After 5+ closed trades with net profit: 2 stoc
 
 ## Everyday use: three commands
 
-    python -m trader go --code   LIVE autopilot, Claude Code on your Claude Pro subscription, 24/5
+    python -m trader go          LIVE autopilot 24/5: Claude Code first, Claude API as backup (no options)
     python -m trader go          LIVE autopilot, Claude API (paid per call), market hours only
     python -m trader             one-screen status
     python -m trader watch       live feed of what it's doing (Ctrl+C stops watching only)
@@ -78,9 +78,9 @@ order log `journal.jsonl`). `status` shows paper records; `status --live` shows 
 By default Claude plans through the API (API credits, needs ANTHROPIC_API_KEY).
 Add --code to analyze, run or start to plan with Claude Code on your Claude subscription:
 
-    python -m trader analyze --live --code
-    python -m trader run --live --code
-    python -m trader start --live --code
+    python -m trader analyze
+    python -m trader run
+    python -m trader start
 
 For --code: install Claude Code, run `claude` once and log in with your Claude account
 (the subscription, not the Console), then open a new window. The trader runs the official

@@ -124,7 +124,19 @@ def ask(cfg, system: str, user: str, task: str = "plan") -> str:
     log("claude_call", task=task, engine="Claude Pro subscription (Claude Code)" if engine == "claude_code"
         else "Claude API" + (" (backup)" if engine != cfg["analyst"]["engine"] else ""))
     if engine == "claude_code":
-        return _ask_claude_code(cfg, system, user)
+        try:
+            return _ask_claude_code(cfg, system, user)
+        except Exception as e:
+            # (r70) the Claude API is always the backup: any Claude Code failure (missing, error, limit)
+            # falls back to the API within the daily backup cap, if a key is set
+            import os
+            cap = float((cfg.get("management") or {}).get("api_backup_daily_usd", 1.0))
+            if not os.environ.get("ANTHROPIC_API_KEY") or usage.api_today() >= cap:
+                raise
+            if time.time() - _last_switch_log.get("fallback:" + task, 0) > 1800:
+                log("engine_switch", task=task, to="api", why=f"Claude Code failed ({repr(e)[:100]}); API backup")
+                _last_switch_log["fallback:" + task] = time.time()
+            return _ask_api(cfg, system, user, search=False, max_tokens=2000 if task == "review" else None)
     return _ask_api(cfg, system, user, search=task not in ("explain", "review"),   # explanations: no search
                     max_tokens=2000 if task == "review" else None)
 
