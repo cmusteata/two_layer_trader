@@ -117,7 +117,24 @@ def save_lessons(items: list, reviewed_trades: int) -> list[str]:
     return clean
 
 
+REVIEW_RETRY_MIN = 30          # a failed review is retried after 30 min, not on every loop (r61)
+
+
+def review_failed() -> None:
+    d = read_json(LESSONS_FILE) or {}
+    d["review_failed_at"] = now().isoformat(timespec="seconds")
+    write_json(LESSONS_FILE, d)
+
+
 def review_due(daily: bool = True) -> bool:
+    d0 = read_json(LESSONS_FILE) or {}
+    if d0.get("review_failed_at"):
+        try:
+            import datetime as _dt
+            if now() - _dt.datetime.fromisoformat(d0["review_failed_at"]) < _dt.timedelta(minutes=REVIEW_RETRY_MIN):
+                return False
+        except ValueError:
+            pass
     from .shadow import recent
     if not closed_trades() and recent(1):
         d = read_json(LESSONS_FILE) or {}

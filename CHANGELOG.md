@@ -1,5 +1,9 @@
 # Changelog
 
+## r61 (2026-11-09)
+Up to 5 candidates (management.learn_max_picks) are watched at once for their pullback instead of one at a time for up to an hour; still at most one buy per loop and nothing new until it fills; an empty scan is repeated after a minute, not every loop.
+Review runaway fixed: on 11-09 a review reply cut off by the API backup's 800-token limit (and empty Claude Code replies) failed, stayed "due", and was retried every loop (~75 calls, the whole $1 backup cap in an hour). Reviews on the API now get 2000 tokens, a failed review waits 30 min, and engine switches are logged at most every 30 min per task.
+
 ## r60 (2026-11-09)
 Premarket and the open were blind: Robinhood rejects bar answers over 1 MB, and every 10-stock x 7-day request was over it, so the scan silently used Yahoo bars, which have zero premarket/overnight volume -> "too thin" all morning. Requests are now sized to fit (one stock per call for 7 days, ~6 per call for the 30-hour scan), halved and retried if still too big; failures and Yahoo fallbacks are logged. The regular session needs 2 bars (not 6) to pass the activity check, so entries can start ~9:40 instead of 10:00.
 Approved rules: break-even stop once up max(0.5%, 1/4 daily range); day's gains protected (best total incl. open positions >= $2, half given back -> no new buys that day); time windows with 20+ trades and a net loss allow at most 3 open positions; a rejected buy rests that stock for an hour; day total (realized + open) logged every 5 min and shown by `show`/`status`, plus results by time window of entry.

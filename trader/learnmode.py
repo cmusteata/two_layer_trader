@@ -40,6 +40,8 @@ PROTECT_GIVEBACK = 0.5            # ... and half of it given back: no new buys f
 WINDOW_MIN_TRADES = 20            # a time window with >= 20 trades and a net loss ...
 WINDOW_LOSING_MAX = 3             # ... allows new buys only while fewer than 3 positions are open
 FAILED_BUY_BACKOFF_MIN = 60       # a rejected buy: leave that stock alone for an hour
+MAX_PICKS = 5                     # candidates watched at once for their pullback (management.learn_max_picks)
+PICK_RESCAN_SECONDS = 60          # when no new candidate qualifies, scan again after a minute (not every loop)
 WINDOWS = [("overnight", 0, 4 * 60), ("premarket", 4 * 60, 9 * 60 + 30), ("open", 9 * 60 + 30, 10 * 60),
            ("morning", 10 * 60, 11 * 60 + 30), ("midday", 11 * 60 + 30, 13 * 60 + 30),
            ("afternoon", 13 * 60 + 30, 16 * 60), ("afterhours", 16 * 60, 20 * 60), ("overnight", 20 * 60, 24 * 60)]
@@ -359,7 +361,7 @@ class LearnTrader:
         self._custom_intraday = intraday_loader is not None
         self._batch_cache = None
         self.daily = daily_loader or _default_daily
-        self.state = read_json(STATE_FILE) or {"positions": {}, "pick": None}
+        self.state = read_json(STATE_FILE) or {"positions": {}, "pick": None, "picks": {}}
         self._bars_cache: dict = {}
 
     def _save(self):
@@ -417,11 +419,33 @@ class LearnTrader:
         self._batch_cache = (self.clock(), data)
         return data
 
+    def _picks(self) -> dict:
+        """Candidates being watched for their pullback: {symbol: pick}. (Before r61 there was one
+        `pick`; an old one is moved in.)"""
+        picks = self.state.setdefault("picks", {})
+        old = self.state.get("pick")
+        if old and old.get("symbol"):
+            picks.setdefault(old["symbol"], old)
+        self.state["pick"] = None
+        return picks
+
+    def _drop_pick(self, sym):
+        self._picks().pop(sym, None)
+
+    def max_picks(self) -> int:
+        return int((self.cfg.get("management") or {}).get("learn_max_picks", MAX_PICKS))
+
     def pick(self, candidates: list, session: str | None = None) -> str | None:
+        """The single best new candidate (see pick_many)."""
+        got = self.pick_many(candidates, session, 1)
+        return got[0] if got else None
+
+    def pick_many(self, candidates: list, session: str | None = None, n: int = 1) -> list:
         """Scan the WHOLE universe for momentum (one batch download), then score the best 20 fully
-        (context + momentum, with the learned weights) among stocks where one share fits the budget."""
+        (context + momentum, with the learned weights) among stocks where one share fits the budget;
+        the n best not held, resting or already watched become new picks."""
         cash = self.broker.cash()
-        held = set(self.state["positions"])
+        held = set(self.state["positions"]) | set(self._picks())
         cool = self.state.get("cooldown", {})
         cands = [c for c in dict.fromkeys(candidates) if c not in held
                  and self.clock() - cool.get(c, 0) >= REENTRY_COOLDOWN_MIN * 60]
@@ -430,13 +454,13 @@ class LearnTrader:
             bad = overnight_ineligible()
             cands = [c for c in cands if c not in bad]
         if not cands:
-            return None
+            return []
         bars = self._batch_bars(cands)
         thin = [sym for sym in cands if not liquidity_ok(bars.get(sym) or [], session, self.cfg)[0]]
         cands = [sym for sym in cands if sym not in thin]
         if not cands:
             log("learn_pick", result=f"no stock trading actively enough now ({len(thin)} too thin)", session=session)
-            return None
+            return []
         pre = []
         for sym in cands:
             m = momentum(bars.get(sym) or [])
@@ -445,7 +469,7 @@ class LearnTrader:
         pre.sort(reverse=True)
         top = [sym for _, sym in pre[:20]] or cands[:20]
         q = self.broker.quotes(top)
-        w, best = weights(), None
+        w, scored = weights(), []
         for sym in top:
             px = q.get(sym)
             if not px or px * 1.003 > cash:
@@ -453,21 +477,22 @@ class LearnTrader:
             c = self._ctx(sym, px)
             if not c:
                 continue
-            sc = score(c["features"], w)
-            if best is None or sc > best[1]:
-                best = (sym, sc, c)
-        if not best:
+            scored.append((score(c["features"], w), sym, c))
+        if not scored:
             log("learn_pick", result="no stock fits the buying power right now", cash=round(cash, 2),
                 scanned=len(cands))
-            return None
-        sym, sc, c = best
-        self.state["pick"] = {"symbol": sym, "at": self.clock(), "score": round(sc, 2), "context": c}
+            return []
+        scored.sort(key=lambda x: -x[0])
+        out = []
+        for sc, sym, c in scored[:max(1, n)]:
+            self._picks()[sym] = {"symbol": sym, "at": self.clock(), "score": round(sc, 2), "context": c}
+            out.append(sym)
+            log("learn_pick", ticker=sym, score=round(sc, 2), scanned=len(cands) + len(thin), too_thin=len(thin),
+                momentum=c["features"].get("momentum_on"),
+                pullback=c["features"].get("pullback_to_trend"), watching=len(self._picks()),
+                levels={k: c["levels"].get(k) for k in ("price", "y_poc", "vwap", "y_vwap", "support")})
         self._save()
-        log("learn_pick", ticker=sym, score=round(sc, 2), scanned=len(cands) + len(thin), too_thin=len(thin),
-            momentum=c["features"].get("momentum_on"),
-            pullback=c["features"].get("pullback_to_trend"),
-            levels={k: c["levels"].get(k) for k in ("price", "y_poc", "vwap", "y_vwap", "support")})
-        return sym
+        return out
 
     def tick(self, session: str | None, candidates: list) -> None:
         if session not in self.cfg["sessions"]:
@@ -515,7 +540,10 @@ class LearnTrader:
         for sym, p in list(self.state["positions"].items()):
             if p.get("kind") == "adopted" and not p.get("rebuild_tried"):
                 self._rebuild(sym, p)
-        wanted = list(self.state["positions"]) + ([self.state["pick"]["symbol"]] if self.state.get("pick") else [])
+        picks = self._picks()
+        for s_ in [s_ for s_ in picks if s_ in self.state["positions"]]:
+            picks.pop(s_)
+        wanted = list(self.state["positions"]) + list(picks)
         self._px = self.broker.quotes(list(dict.fromkeys(wanted))) if wanted else {}   # ONE request per loop
         rule = friday_rule(self.et_now())
         if rule == "flatten":                          # never hold over the weekend
@@ -537,12 +565,18 @@ class LearnTrader:
             return                                   # just closed a trade: no re-entry in the same moment
         if len(self.state["positions"]) >= allowed_stocks(self.cfg):
             return
-        pk = self.state.get("pick")
-        if not pk or pk["symbol"] in self.state["positions"]:
-            if not self.pick(candidates, session):
-                return
-            pk = self.state["pick"]
-        self._maybe_enter(pk, session)
+        # several candidates are watched at once (not one at a time for up to an hour); still at most
+        # ONE buy per loop, and nothing new until that buy has filled
+        want = min(self.max_picks(), allowed_stocks(self.cfg) - len(self.state["positions"]))
+        if len(picks) < want and self.clock() >= getattr(self, "_next_scan", 0):
+            if not self.pick_many(candidates, session, want - len(picks)):
+                self._next_scan = self.clock() + PICK_RESCAN_SECONDS
+        n0 = len(self.state["positions"])
+        for sym in sorted(picks, key=lambda s_: -(picks[s_].get("score") or 0)):
+            if sym in picks:
+                self._maybe_enter(picks[sym], session)
+            if len(self.state["positions"]) > n0:
+                break
 
     def _day_guard(self) -> bool:
         """Day's total = realized (this cycle) + open positions at current prices. Logged every 5 min.
@@ -612,7 +646,7 @@ class LearnTrader:
             return
         if not good and not f.get("momentum_on"):
             log("learn_repick", ticker=sym, why="no momentum after 60 min: looking at other stocks")
-            self.state["pick"] = None                    # don't buy a stock without momentum; pick another
+            self._drop_pick(sym)                         # don't buy a stock without momentum; pick another
             self.state.setdefault("cooldown", {})[sym] = self.clock()
             self._save()
             return
@@ -622,14 +656,14 @@ class LearnTrader:
             self.broker._pf_time = 0.0                    # fresh account read right before buying
         if sym in self.broker.positions():
             log("buy_skipped", ticker=sym, why="already held in the account: adopting it instead of buying more")
-            self.state["pick"] = None
+            self._drop_pick(sym)
             self._save()
             return
         bars_now = (self._bars_cache.get(sym) or (None, None))[1] or []
         liq_ok, liq_why = liquidity_ok(bars_now, session, self.cfg) if bars_now else (True, "")
         if not liq_ok:
             log("buy_skipped", ticker=sym, why=f"trading too thin right now: {liq_why}")
-            self.state["pick"] = None                      # pick a more active stock
+            self._drop_pick(sym)                           # pick a more active stock
             self._save()
             return
         kind = "pullback in momentum" if good else "momentum, no pullback (exploration)"
@@ -643,14 +677,14 @@ class LearnTrader:
             note=r.message[:100])
         if not r.ok:
             self.state.setdefault("cooldown", {})[sym] = self.clock() - (REENTRY_COOLDOWN_MIN - FAILED_BUY_BACKOFF_MIN) * 60
-            self.state["pick"] = None                     # try another stock; this one rests for an hour
+            self._drop_pick(sym)                          # try another stock; this one rests for an hour
             self._save()
             log("buy_backoff", ticker=sym, minutes=FAILED_BUY_BACKOFF_MIN, why=(r.message or "")[:100])
             return
         self.state["positions"][sym] = {"entry": r.fill_price or px, "at": self.clock(), "kind": kind, "qty": qty,
                                         "filled": bool(r.fill_price), "buy_order": r.order_id,
                                         "entry_context": c, "last_assess": self.clock(), "id": f"{sym}-{int(self.clock())}"}
-        self.state["pick"] = None
+        self._drop_pick(sym)
         self._save()
 
     def _hold(self, sym, p, session=None):

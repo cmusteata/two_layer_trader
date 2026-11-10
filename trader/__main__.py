@@ -917,10 +917,12 @@ def cmd_status_learning():
         held = (time.time() - p.get("at", time.time())) / 60
         print(f"  {sym:<6} {p.get('qty', 1)} @ {p.get('entry')}  held {held:.0f} min  stop {p.get('stop', '-')}"
               + ("  (selling)" if p.get("selling") else ""))
-    pk = st.get("pick")
-    if pk:
-        print(f"Next pick:   {pk.get('symbol')} (score {pk.get('score')}, waiting "
-              f"{(time.time() - pk.get('at', time.time())) / 60:.0f} min for a pullback)")
+    picks = dict(st.get("picks") or {})
+    if st.get("pick"):
+        picks.setdefault(st["pick"].get("symbol"), st["pick"])
+    if picks:
+        print(f"Watching:    {len(picks)} candidate(s) for a pullback: " + ", ".join(
+            f"{s_} ({(time.time() - p_.get('at', time.time())) / 60:.0f} min)" for s_, p_ in picks.items()))
     cool = [s for s, t in (st.get("cooldown") or {}).items() if time.time() - t < LM.REENTRY_COOLDOWN_MIN * 60]
     print(f"Cooldown:    {len(cool)} stock(s) left alone after an exit" + (f": {', '.join(cool)}" if cool else ""))
     today = LM.cycle_of(time.time())

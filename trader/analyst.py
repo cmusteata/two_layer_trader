@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import asdict
 
 from . import learning
@@ -107,19 +108,25 @@ def harden_stops(plans, prices, cfg, min_rr, loader=None) -> None:
                 log("plan_fixed", ticker=t, fixes="after hardening the stop, reward/risk is too low -> hold")
 
 
+_last_switch_log: dict = {}
+
+
 def ask(cfg, system: str, user: str, task: str = "plan") -> str:
     """Send one Claude call through the engine the usage governor picks."""
     from . import usage
     engine, why = usage.route(task, cfg)
     if engine is None:
         raise RuntimeError(f"skipped by usage governor: {why}")
-    if engine != cfg["analyst"]["engine"]:
-        log("engine_switch", task=task, to=engine, why=why)
+    global _last_switch_log
+    if engine != cfg["analyst"]["engine"] and time.time() - _last_switch_log.get(task, 0) > 1800:
+        log("engine_switch", task=task, to=engine, why=why)          # at most every 30 min per task
+        _last_switch_log[task] = time.time()
     log("claude_call", task=task, engine="Claude Pro subscription (Claude Code)" if engine == "claude_code"
         else "Claude API" + (" (backup)" if engine != cfg["analyst"]["engine"] else ""))
     if engine == "claude_code":
         return _ask_claude_code(cfg, system, user)
-    return _ask_api(cfg, system, user, search=task not in ("explain", "review"))   # explanations: no search
+    return _ask_api(cfg, system, user, search=task not in ("explain", "review"),   # explanations: no search
+                    max_tokens=2000 if task == "review" else None)
 
 
 def has_key() -> bool:
@@ -144,10 +151,10 @@ def ready(cfg) -> tuple[bool, str]:
     return False, 'Set your API key first:  setx ANTHROPIC_API_KEY "your-key"  (then open a new window)'
 
 
-def _ask_api(cfg, system: str, user: str, search: bool = True) -> str:
+def _ask_api(cfg, system: str, user: str, search: bool = True, max_tokens: int | None = None) -> str:
     import anthropic
     try:
-        msg = _api_call(cfg, system, user, search)
+        msg = _api_call(cfg, system, user, search, max_tokens)
     except Exception as e:
         text = str(e).lower()
         if any(k in text for k in ("credit balance", "rate limit", "rate_limit", "billing", "429")):
@@ -157,10 +164,10 @@ def _ask_api(cfg, system: str, user: str, search: bool = True) -> str:
     return _api_text(msg)
 
 
-def _api_call(cfg, system: str, user: str, search: bool = True):
+def _api_call(cfg, system: str, user: str, search: bool = True, max_tokens: int | None = None):
     import anthropic
     return anthropic.Anthropic().messages.create(
-        model=cfg["analyst"]["model"], max_tokens=4000 if search else 800, system=system,
+        model=cfg["analyst"]["model"], max_tokens=max_tokens or (4000 if search else 800), system=system,
         tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 5}] if search else [],
         messages=[{"role": "user", "content": user}])
 
@@ -308,7 +315,9 @@ def review(cfg) -> bool:
             raise ValueError("no <lessons> in reply: " + text.strip()[:150])
         items = json.loads(found.group(1).strip().removeprefix("```json").removesuffix("```")).get("lessons", [])
     except Exception as e:
-        log("review_error", engine=engine, error=repr(e)[:250], effect="keeping previous lessons")
+        learning.review_failed()
+        log("review_error", engine=engine, error=repr(e)[:250],
+            effect=f"keeping previous lessons; next try in {learning.REVIEW_RETRY_MIN} min")
         return False
     saved = learning.save_lessons(items, len(trades))
     for x in saved:

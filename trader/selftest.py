@@ -258,6 +258,25 @@ def safety_tests(base, T, PX):
         check("every new plan sees the lessons", "Avoid buying right after a gap down" in seen["system"])
         check("lessons can't touch limits (prompt forbids; code still clamps)",
               "Never suggest changing risk limits" in analyst.REVIEW_PROMPT)
+        # r61: a failed review waits 30 min (11-09: retried every loop, ~75 API calls in an hour)
+        d_l = learning.read_json(learning.LESSONS_FILE) or {}
+        d_l["reviewed_trades"] = 0
+        learning.write_json(learning.LESSONS_FILE, d_l)
+        due1 = learning.review_due(daily=False)
+        analyst._ask_api = lambda *a_, **k_: '<lessons>{"lessons": ["cut off mid-sent'
+        failed = analyst.review(cfgr) is False
+        due2 = learning.review_due(daily=False)
+        d_l = learning.read_json(learning.LESSONS_FILE) or {}
+        d_l["review_failed_at"] = (learning.now() - dt.timedelta(minutes=31)).isoformat(timespec="seconds")
+        learning.write_json(learning.LESSONS_FILE, d_l)
+        due3 = learning.review_due(daily=False)
+        check("a failed review is retried after 30 minutes, not on every loop",
+              due1 and failed and not due2 and due3, f"{due1},{failed},{due2},{due3}")
+        seen_mt = {}
+        analyst._ask_api = lambda *a_, **k_: (seen_mt.update(k_), '<lessons>{"lessons": ["a"]}</lessons>')[1]
+        analyst.ask(cfgr, "s", "u", "review")
+        check("reviews on the API get room for 5 lessons (2000 tokens, was 800: replies were cut off)",
+              seen_mt.get("max_tokens") == 2000, str(seen_mt))
     finally:
         analyst._ask_api = real_api
         JOURNAL.unlink(missing_ok=True)
@@ -1095,7 +1114,7 @@ def usage_tests(base):
     from . import analyst as _anb
     seen_b = {}
     real_api_call = _anb._api_call
-    _anb._api_call = lambda c_, s_, u_, search=True: (seen_b.update(search=search),
+    _anb._api_call = lambda c_, s_, u_, search=True, max_tokens=None: (seen_b.update(search=search),
                                                        (_ for _ in ()).throw(RuntimeError("stop")))[1]
     try:
         _anb._ask_api(cfg, "s", "u", search=False)
@@ -1816,6 +1835,30 @@ def _learnmode_tests(base, LM):
     t2.tick("regular", ["NEW"])
     check("...still no new buys after a bounce the same day; open positions still managed", "NEW" not in b_.positions()
           and "HELD" in t2.state["positions"])
+    # r61: several candidates watched at once; still one buy per loop
+    for f in (LM.STATE_FILE, LM.TRADES_FILE):
+        f.unlink(missing_ok=True)
+    wait_ctx = {**strong, "features": {**strong["features"], "pullback_to_trend": False}}
+    cx = {s_: wait_ctx for s_ in ("A", "B", "C", "D")}
+    mb2 = PaperBroker(5000.0, Prices({s_: 20.0 for s_ in cx}))
+    tw = LM.LearnTrader(cfg, mb2, intraday_loader=lambda s_: rising, daily_loader=lambda s_: daily, clock=lambda: clock["t"])
+    tw._ctx = lambda s_, px=None: cx[s_]
+    tw.tick("regular", list(cx))
+    watching = sorted(tw.state.get("picks", {}))
+    cx["C"] = strong
+    clock["t"] += 60
+    tw.tick("regular", list(cx))
+    check("watches several candidates at once (4 here, up to 5) and buys whichever pulls back first",
+          watching == ["A", "B", "C", "D"] and list(mb2.positions()) == ["C"] and "C" not in tw.state["picks"],
+          f"{watching} {list(mb2.positions())}")
+    cx["A"] = cx["B"] = strong
+    clock["t"] += 60
+    tw.tick("regular", list(cx))
+    one = len(mb2.positions())
+    clock["t"] += 60
+    tw.tick("regular", list(cx))
+    check("two ready at the same moment: one buy per loop, the other on the next loop",
+          one == 2 and len(mb2.positions()) == 3, f"{one},{len(mb2.positions())}")
     # r60: a time window with a losing record of its own allows at most 3 open positions
     b_, t2, _ = fresh({"H1": 20.0, "H2": 20.0, "H3": 20.0, "NEW": 10.0}, {"H1": 1, "H2": 1, "H3": 1})
     with open(LM.TRADES_FILE, "a") as f_:
