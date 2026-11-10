@@ -1,5 +1,10 @@
 # Changelog
 
+## r67 (2026-11-10)
+Exits follow the market's direction (SPY: 5-min momentum on, or above VWAP and up on the day = "up"; else "weak"; logged as market_regime). Up: stop -1%, once up 1% the stop trails 1% under the high, max 120 min. Weak: take +0.3%, stop -0.25%, max 15 min. A turn from up to weak applies at once. Starting values from the 11-06..11-10 exit search (rally days paid for holding 45-120 min, the down day for exiting within minutes); the classic exits remain as management.exit_mode: classic.
+Shadow trades (`learnshadow.py`): every 5 min each active momentum stock gets a virtual entry (also while real buys are stopped or limited), scored every minute on live quotes under the live rule and 12 alternative exits, spread charged; `show` compares them (this cycle / all, by market direction, leaders, hours), `status` counts them. Real trades stay at 1 share until 100+ shadow trades show a positive average for the live rule.
+Paper broker keeps prices from every quote request in a loop (it filled against the last request only).
+
 ## r66 (2026-11-10)
 From the 11-10 review (33 trades since r62, net -$11.12; 9 buys in 16 min on one market bounce; bought stocks flat on the day; 15 re-entries -$4.81; INTC +2.76% ended +$0.05):
 (A) Leaders only: a candidate needs momentum on, volume rising, and a day gain >= 1% and >= 1 point over SPY (Robinhood previous close); ranked by strength vs SPY, learned score as tiebreak; re-checked at the buy (a faded pick is dropped). The scan no longer falls back to "any candidate" (that also bypassed the re-entry rules).

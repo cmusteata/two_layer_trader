@@ -48,6 +48,12 @@ UPPER_RANGE = 0.9                 # top 10% of the session's range
 SPREAD_MAX = {"regular": 0.0025, "extended": 0.005}        # (e) quoted spread cap for buys
 SPREAD_EXIT_MAX = {"regular": 0.005, "extended": 0.01}     # discretionary sells wait while wider ...
 SPREAD_EXIT_WAIT_MIN = 30                                  # ... at most 30 min; stops never wait
+# (r67) exits follow the market's direction (SPY). Starting values from the 11-06..11-10 exit search:
+# rally days paid for holding 45-120 min with a trail, the down day for getting out within minutes.
+REGIME_EXITS = {"up": {"stop_pct": 1.0, "trail_after_pct": 1.0, "trail_pct": 1.0, "max_min": 120},
+                "weak": {"take_pct": 0.3, "stop_pct": 0.25, "max_min": 15}}
+SHADOW_SCAN_SECONDS = 300         # shadow entries: every 5 min, every momentum stock (real buys or not)
+SHADOW_STEP_SECONDS = 60          # shadow exits scored every minute on live quotes
 LEADER_MIN_DAY_PCT = 1.0          # (A, r66) watch only stocks up >= 1% on the day ...
 LEADER_MIN_VS_SPY = 1.0           # ... and >= 1 point more than SPY, with momentum on and volume rising
 PACE_MAX_BUYS = 2                 # (B) at most 2 new buys ...
@@ -357,6 +363,10 @@ def shares_per_position() -> tuple[int, str]:
     n = len(closed)
     net = sum(t.get("pnl", 0) for t in closed)
     wins = sum(1 for t in closed if t.get("pnl", 0) > 0)
+    from . import learnshadow as _LS
+    ok_sh, why_sh = _LS.live_rule_ok()
+    if not ok_sh:                                  # (r67) real trades stay at 1 share until shadow proves it
+        return 1, f"{n} closed, net ${net:+.2f}: 1 share until shadow trades show a positive average ({why_sh})"
     if n < 20 or net <= 0 or wins < n / 2:
         return 1, f"{n} closed, net ${net:+.2f}, {wins} in profit: 1 share (needs 20+ closed, net profit, half in profit)"
     k = min(5, 1 + n // 20)
@@ -374,6 +384,32 @@ def allowed_stocks(cfg: dict | None = None) -> int:
         return 1
     wins = sum(1 for t in closed if t.get("pnl", 0) > 0)
     return min(5, 1 + wins // 5 + 1)
+
+
+def regime_exit(entry: float, px: float, high: float, held_min: float, regime: str,
+                params: dict | None = None) -> str | None:
+    """(r67) The exit for the current market direction. Market up: stop -1%; once up 1%, the stop trails 1%
+    under the high; at most 120 min. Market weak: +0.3% take profit, -0.25% stop, at most 15 min.
+    Returns the reason to sell, or None. Shared by real trades and shadow trades."""
+    P = (params or REGIME_EXITS).get(regime) or (params or REGIME_EXITS)["weak"]
+    ret, hi = (px / entry - 1) * 100, (high / entry - 1) * 100
+    if regime == "up":
+        stop = -P["stop_pct"]
+        if hi >= P["trail_after_pct"]:
+            stop = max(stop, ((high * (1 - P["trail_pct"] / 100)) / entry - 1) * 100)
+        if ret <= stop:
+            return (f"trailing stop {stop:+.2f}% hit (market up; high was {hi:+.2f}%)" if stop > 0 else
+                    f"stop {stop:+.2f}% hit (market up)")
+        if held_min >= P["max_min"]:
+            return f"time limit {P['max_min']} min (market up), {ret:+.2f}%"
+        return None
+    if ret >= P["take_pct"]:
+        return f"take profit {ret:+.2f}% (market weak: quick gains)"
+    if ret <= -P["stop_pct"]:
+        return f"stop {ret:+.2f}% (market weak: cut fast)"
+    if held_min >= P["max_min"]:
+        return f"time limit {P['max_min']} min (market weak), {ret:+.2f}%"
+    return None
 
 
 def window_of(when) -> str:
@@ -486,6 +522,125 @@ class LearnTrader:
                 self._fallback_logged = self.clock()
         self._batch_cache = (self.clock(), data)
         return data
+
+    def _spy_bars(self):
+        c = getattr(self, "_spy_cache", None)
+        if c and self.clock() - c[0] < 300:
+            return c[1]
+        bars_ = []
+        try:
+            if self._custom_intraday:
+                bars_ = self.intraday("SPY")
+            else:
+                if hasattr(self.broker, "historicals"):
+                    try:
+                        bars_ = (self.broker.historicals(["SPY"], lookback_hours=BATCH_LOOKBACK_HOURS) or {}).get("SPY") or []
+                    except TypeError:
+                        bars_ = (self.broker.historicals(["SPY"]) or {}).get("SPY") or []
+                if len(bars_) < 30:
+                    bars_ = self.intraday("SPY")
+        except Exception as e:
+            log("bars_error", source="SPY", error=repr(e)[:120])
+        self._spy_cache = (self.clock(), bars_ or [])
+        return self._spy_cache[1]
+
+    def _regime(self) -> str:
+        """(r67) 'up' when SPY's 5-min momentum is on, or SPY is above its VWAP and up on the day; else
+        'weak' (unknown counts as weak: cautious). Changes are logged."""
+        if self.clock() - getattr(self, "_regime_at", -1e9) < 60:
+            return self._regime_v
+        m = momentum(self._spy_bars()) or {}
+        day = self._day_pct("SPY")
+        above = m.get("vwap") is not None and (m.get("close") or 0) > m["vwap"]
+        v = "up" if (m.get("on") or (above and day is not None and day > 0)) else "weak"
+        self._regime_at, self._regime_v = self.clock(), v
+        if self.state.get("regime") != v:
+            log("market_regime", regime=v, spy_day_pct=round(day, 2) if day is not None else None,
+                spy_momentum=m.get("on"), spy_above_vwap=above,
+                exits=("stop -1%, trail 1% after +1%, max 120 min" if v == "up" else
+                       "take +0.3%, stop -0.25%, max 15 min"))
+            self.state["regime"] = v
+            self._save()
+        return v
+
+    def _shadow_scan(self, candidates: list, session) -> None:
+        """(r67) Every 5 min: a virtual entry for every actively traded stock with momentum on, whether
+        the rules would buy it or not (also while buys are paused or limited). Nothing is ordered."""
+        from . import learnshadow as LS
+        if self.clock() - getattr(self, "_shadow_scan_at", -1e9) < SHADOW_SCAN_SECONDS or not candidates:
+            return
+        self._shadow_scan_at = self.clock()
+        try:
+            opened = LS.load_open()
+            cands = [c for c in dict.fromkeys(candidates) if c not in opened]
+            if session == "overnight":
+                from .universe import overnight_ineligible
+                bad = overnight_ineligible()
+                cands = [c for c in cands if c not in bad]
+            if not cands or len(opened) >= LS.MAX_OPEN:
+                return
+            bars = self._batch_bars(cands)
+            on = []
+            for sym in cands:
+                b_ = bars.get(sym) or []
+                if not liquidity_ok(b_, session, self.cfg)[0]:
+                    continue
+                m = momentum(b_)
+                if m and m.get("on"):
+                    on.append((sym, m))
+            on = on[:max(0, LS.MAX_OPEN - len(opened))]
+            if not on:
+                return
+            q = {}
+            syms = [s_ for s_, _ in on] + ["SPY"]
+            for k in range(0, len(syms), 50):
+                q.update(self.broker.quotes(syms[k:k + 50]) or {})
+            regime = self._regime()
+            for sym, m in on:
+                px = q.get(sym)
+                if not px:
+                    continue
+                sp = self._spread(sym)
+                kind = self._kind(session)
+                cost = round(sp * 100, 4) if sp is not None else (0.05 if kind == "regular" else 0.15)
+                lead, day, vs = self._leader(sym, px)
+                opened[sym] = LS.new(sym, self.clock(), px, cost, {
+                    "regime": regime, "group": kind, "window": window_of(self.clock()), "leader": bool(lead),
+                    "day_pct": round(day, 2) if day is not None else None, "vs_spy": round(vs, 2) if vs is not None else None,
+                    "vwap_atr": round(m["vwap_atr"], 2) if m.get("vwap_atr") is not None else None,
+                    "range_pos": round(m["range_pos"], 2) if m.get("range_pos") is not None else None,
+                    "pullback": bool(m.get("pullback")), "rel_volume": round(m.get("rel_volume") or 0, 2),
+                    "spread_pct": cost})
+            LS.save_open(opened)
+        except Exception as e:
+            log("shadow_error", where="scan", error=repr(e)[:150])
+
+    def _shadow_step(self) -> None:
+        """(r67) Every minute: score every open shadow trade on live quotes under all exit rules."""
+        from . import learnshadow as LS
+        if self.clock() - getattr(self, "_shadow_step_at", -1e9) < SHADOW_STEP_SECONDS:
+            return
+        self._shadow_step_at = self.clock()
+        try:
+            opened = LS.load_open()
+            if not opened:
+                return
+            q = {}
+            syms = list(opened)
+            for k in range(0, len(syms), 50):
+                q.update(self.broker.quotes(syms[k:k + 50]) or {})
+            regime = self._regime()
+            for sym in list(opened):
+                sh = opened[sym]
+                px = q.get(sym)
+                if px is None and (self.clock() - sh["t"]) / 60 < LS.HORIZON_MIN:
+                    continue
+                if LS.step(sh, self.clock(), px if px is not None else sh["px"], regime, regime_exit):
+                    LS.finish(sh, self.clock())
+                    opened.pop(sym)
+            LS.save_open(opened)
+        except Exception as e:
+            log("shadow_error", where="step", error=repr(e)[:150])
 
     def _day_pct(self, sym, px=None) -> float | None:
         """% change vs the previous session's close (Robinhood quote), None if unknown."""
@@ -709,7 +864,7 @@ class LearnTrader:
         picks = self._picks()
         for s_ in [s_ for s_ in picks if s_ in self.state["positions"]]:
             picks.pop(s_)
-        wanted = list(self.state["positions"]) + list(picks) + (["SPY"] if picks else [])
+        wanted = list(self.state["positions"]) + list(picks) + ["SPY"]
         self._px = self.broker.quotes(list(dict.fromkeys(wanted))) if wanted else {}   # ONE request per loop
         rule = friday_rule(self.et_now())
         if rule == "flatten":                          # never hold over the weekend
@@ -720,6 +875,8 @@ class LearnTrader:
             return
         for sym, p in list(self.state["positions"].items()):
             self._hold(sym, p, session)
+        self._shadow_step()                            # (r67) virtual trades keep learning ...
+        self._shadow_scan(candidates, session)         # ... even when the guards below block real buys
         protected = self._day_guard()                  # day's total (realized + open), logged every 5 min
         if rule == "no_buys":
             return                                     # Friday afternoon: too late for new trades
@@ -959,6 +1116,15 @@ class LearnTrader:
             p["stop"] = round_px(p["entry"] * (1 - 3 * rng0))         # ~3 daily ranges below entry
             p["high"] = p["entry"]
         p["high"] = max(p.get("high", p["entry"]), px)
+        if (self.cfg.get("management") or {}).get("exit_mode", "regime") == "regime":
+            # (r67) exits follow the market's direction; the classic exits below stay available
+            # (management.exit_mode: classic) for comparison or rollback
+            reg = self._regime()
+            held_min = (self.clock() - p.get("at", self.clock())) / 60
+            why = regime_exit(p["entry"], px, p["high"], held_min, reg)
+            if why:
+                self._sell(sym, px, why, session, protective=why.startswith(("stop", "trailing")))
+            return
         be = max(BREAKEVEN_MIN_PCT / 100, 0.25 * rng0)
         if p["high"] >= p["entry"] * (1 + be) and p["stop"] < p["entry"]:   # a small gain: no more losing trade
             p["stop"], p["breakeven"] = round_px(p["entry"] * 1.001), True

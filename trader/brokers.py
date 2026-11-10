@@ -55,8 +55,9 @@ class PaperBroker(Broker):
         self.last = {}
 
     def quotes(self, tickers):
-        self.last = self.prices.quotes(tickers)
-        return self.last
+        q = self.prices.quotes(tickers)
+        self.last = {**self.last, **q}            # several quote requests per loop (r67): keep them all
+        return q
 
     def cash(self):
         return self.acct["cash"]

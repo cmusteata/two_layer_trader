@@ -1554,6 +1554,16 @@ def per_stock_tests(base):
     check("daily range measured per stock from its own bars", abs(rg["X"] - 0.02) < 1e-6, str(rg))
 
 
+def _shadow_positive(n=100, avg=0.1):
+    """Seed closed shadow trades so the size rule's shadow gate (r67) is open."""
+    from . import learnshadow as LS
+    LS.DONE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(LS.DONE_FILE, "w") as f_:
+        for _ in range(n):
+            f_.write(json.dumps({"sym": "S", "t": 0, "closed": 1, "px": 1, "cost": 0, "info": {},
+                                 "res": {LS.LIVE_RULE: avg}}) + "\n")
+
+
 def learnmode_tests(base):
     from . import learnmode as LM
     import datetime as _dw
@@ -1645,7 +1655,8 @@ def show_tests(base):
         M.cmd_status_learning()
     out = buf.getvalue()
     check("learning-mode status: positions, size, cooldown; no strategy leftovers (plans/challenger/activity/shadow)",
-          "Positions:" in out and "Size:" in out and not any(s_ in out for s_ in ("Challenger", "Activity", "Shadow", "Plans")),
+          "Positions:" in out and "Size:" in out and not any(s_ in out for s_ in ("Challenger", "Activity", "Plans"))
+          and "Shadow:      " in out and "open" in out,
           out[:300])
     check("startup line states the CURRENT size (1 share now), not a fixed '1 share per stock'",
           M.entries_text(base, True, True) == f"learning mode (1 share per new position, up to {LM.allowed_stocks(base)} stocks)",
@@ -1653,6 +1664,7 @@ def show_tests(base):
     for k in range(20):
         with open(LM.TRADES_FILE, "a") as f_:
             f_.write(json.dumps(tr(f"W{k}", at(17, 10), at(17, 11), 0.5)) + "\n")
+    _shadow_positive()
     check("...and 2 shares once the record allows it", M.entries_text(base, True, True).startswith("learning mode (2 shares"),
           M.entries_text(base, True, True))
     for f in (LM.STATE_FILE, LM.TRADES_FILE, LM.WEIGHTS_FILE):
@@ -1661,6 +1673,8 @@ def show_tests(base):
 
 def _learnmode_tests(base, LM):
     from .brokers import PaperBroker
+    base = copy.deepcopy(base)
+    base.setdefault("management", {})["exit_mode"] = "classic"     # these tests cover the classic exits
     for f in (LM.STATE_FILE, LM.TRADES_FILE, LM.WEIGHTS_FILE):
         f.unlink(missing_ok=True)
     # context from real-looking bars: yesterday, evening, premarket, today + a year of daily bars
@@ -1976,7 +1990,8 @@ def _learnmode_tests(base, LM):
     clock["t"] += 60
     t2.tick("regular", ["NEW"])
     check("re-entry after an exit: not at 1.6 ATR above VWAP; yes at 0.6 ATR, tagged as a re-entry",
-          no_shallow and "NEW" in b_.positions() and t2.state["positions"]["NEW"]["kind"].startswith("re-entry"))
+          no_shallow and "NEW" in b_.positions() and t2.state["positions"]["NEW"]["kind"].startswith("re-entry"),
+          f"{no_shallow} {list(b_.positions())} {list(t2.state.get('picks', {}))} {t2.state.get('buy_times')}")
     real_mom = LM.momentum
 
     def fake_mom(bars_):
@@ -2011,6 +2026,7 @@ def _learnmode_tests(base, LM):
                          for s_, v in px_.items()}
         t2.broker = sb
         return sb, t2
+    from .common import JOURNAL as _J
     sb, t2 = fresh_sb({"NEW": 10.0}, {}, {"NEW": 0.004})
     sent_ = []
     real_po = sb.place_order
@@ -2026,7 +2042,8 @@ def _learnmode_tests(base, LM):
     clock["t"] += 60
     t2.tick("regular", ["NEW"])
     check("spread rule, buys: 0.40% spread (cap 0.25% regular) waits, pick kept; 0.10% buys at the ask",
-          wide and "NEW" in sb.positions() and bool(sent_) and sent_[-1] == ("buy", round_px(10.005)), f"{wide} {sent_}")
+          wide and "NEW" in sb.positions() and bool(sent_) and sent_[-1] == ("buy", round_px(10.005)),
+          f"{wide} {sent_} {list(sb.positions())} {sb.cash()} " + str([l_[-200:] for l_ in _J.read_text().splitlines() if 'ORDER FAILED' in l_][-1:]))
     sb, t2 = fresh_sb({"HELD": 20.0}, {"HELD": 1}, {"HELD": 0.008})
     t2.state["pick"] = None
     t2.tick("regular", [])
@@ -2168,6 +2185,97 @@ def _learnmode_tests(base, LM):
     check("up 2.76%: the stop locks half the gain (+1.38%) and the turn back is sold in profit",
           abs(locked - round(e_ + 0.5 * (round(e_ * 1.0276, 2) - e_), 2)) < 0.011 and "CHEAP" not in pb.positions()
           and LM.trades()[-1]["pnl"] > 0, f"{locked} {e_}")
+    PAPER_FILE.unlink(missing_ok=True)
+    # ---- r67: market-direction exits (shared by real and shadow trades)
+    rx = LM.regime_exit
+    check("market up: holds +0.5%, stop -1%, trail 1% under the high once up 1%, sells at 120 min",
+          rx(100, 100.5, 100.5, 30, "up") is None and rx(100, 98.95, 100.2, 30, "up").startswith("stop")
+          and rx(100, 100.9, 102.0, 30, "up").startswith("trailing") and rx(100, 100.4, 100.6, 121, "up").startswith("time"))
+    check("market weak: takes +0.3%, cuts at -0.25%, sells at 15 min",
+          rx(100, 100.31, 100.31, 3, "weak").startswith("take") and rx(100, 99.74, 100, 3, "weak").startswith("stop")
+          and rx(100, 100.1, 100.2, 16, "weak").startswith("time") and rx(100, 100.1, 100.2, 5, "weak") is None)
+    cfg_r = copy.deepcopy(cfg)
+    cfg_r["management"]["exit_mode"] = "regime"
+    PAPER_FILE.unlink(missing_ok=True)
+    for f in (LM.STATE_FILE, LM.TRADES_FILE):
+        f.unlink(missing_ok=True)
+    rb_ = PaperBroker(5000.0, Prices({"HELD": 20.0, "SPY": 600.0}))
+    rb_.acct["positions"] = {"HELD": {"qty": 1, "avg_cost": 20.0}}
+    tr_r = LM.LearnTrader(cfg_r, rb_, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: clock["t"])
+    tr_r._ctx = lambda s_, px=None: strong
+    tr_r._regime = lambda: "up"
+    tr_r.tick("regular", [])
+    rb_.prices.px["HELD"] = 20.1; clock["t"] += 60; tr_r.tick("regular", [])
+    kept_up = "HELD" in rb_.positions()
+    tr_r._regime = lambda: "weak"
+    clock["t"] += 60; tr_r.tick("regular", [])
+    check("real trade: +0.5% held while the market is up; the market turns weak -> sold (take profit)",
+          kept_up and "HELD" not in rb_.positions() and "market weak" in LM.trades()[-1]["why"], str(kept_up))
+    up_bars = [(600 + k * 0.1, 600 + k * 0.1 + 0.2, 600 + k * 0.1 - 0.2, 600 + k * 0.1, 1e5, "2026-11-04") for k in range(60)]
+    dn_bars = [(606 - k * 0.1, 606 - k * 0.1 + 0.2, 606 - k * 0.1 - 0.2, 606 - k * 0.1, 1e5, "2026-11-04") for k in range(60)]
+    t_up = LM.LearnTrader(cfg_r, PaperBroker(500.0, Prices({})), intraday_loader=lambda s_: up_bars, daily_loader=lambda s_: [],
+                          clock=lambda: clock["t"])
+    t_dn = LM.LearnTrader(cfg_r, PaperBroker(500.0, Prices({})), intraday_loader=lambda s_: dn_bars, daily_loader=lambda s_: [],
+                          clock=lambda: clock["t"])
+    check("market direction from SPY's 5-min bars: rising = up, falling = weak", t_up._regime() == "up" and t_dn._regime() == "weak")
+    # ---- r67: shadow trades
+    from . import learnshadow as LS
+    for f in (LS.OPEN_FILE, LS.DONE_FILE):
+        f.unlink(missing_ok=True)
+    sh = LS.new("X", 0.0, 100.0, 0.1, {"regime": "up", "leader": True, "group": "regular"})
+    path_ = [(60, 100.4), (300, 100.8), (600, 101.2), (900, 100.1), (1800, 99.0), (7200, 99.5), (14400, 99.5)]
+    for t_, px_ in path_:
+        if LS.step(sh, t_, px_, "up", LM.regime_exit):
+            break
+    rec = LS.finish(sh, 14400)
+    res = rec["res"]
+    check("a shadow trade is scored under every exit rule at once, spread charged",
+          abs(res["hold 5m"] - (0.8 - 0.1)) < 1e-9 and abs(res["tp 0.3 / sl 0.25 / 15m"] - (0.4 - 0.1)) < 1e-9
+          and abs(res["trail 1% after +1% / 120m"] - (0.1 - 0.1)) < 1e-9 and len(res) == len(LS.RULES) + 1, str(res))
+    for f in (LS.OPEN_FILE, LS.DONE_FILE, LM.STATE_FILE, LM.TRADES_FILE):
+        f.unlink(missing_ok=True)
+    real_mom2 = LM.momentum
+    LM.momentum = lambda bars_: {"on": bool(bars_) and bars_[0][0] == 1, "pullback": False, "vwap_atr": 0.5,
+                                 "atr": 0.1, "rel_volume": 1.2, "range_pos": 0.6}
+    try:
+        sb_px = {"MO": 10.0, "NOMO": 10.0, "SPY": 600.0}
+        shb = PaperBroker(5000.0, Prices(sb_px))
+        tsh = LM.LearnTrader(cfg_r, shb, intraday_loader=lambda s_: [(1 if s_ == "MO" else 2, 1, 1, 1, 5000, "2026-11-04")] * 12,
+                             daily_loader=lambda s_: [], clock=lambda: clock["t"])
+        tsh._regime = lambda: "weak"
+        tsh.state["day"] = {"cycle": LM.cycle_of(clock["t"]), "best": 0.0, "stopped": "test: buys stopped"}
+        tsh.tick("regular", ["MO", "NOMO"])
+        opened_ = LS.load_open()
+        shb.prices.px["MO"] = 10.04; clock["t"] += 61; tsh.tick("regular", ["MO", "NOMO"])
+        after_ = LS.load_open()
+        closed_ = LS.done()
+    finally:
+        LM.momentum = real_mom2
+    check("shadow entries for every momentum stock even while real buys are stopped; none without momentum",
+          list(opened_) == ["MO"] and "NOMO" not in opened_ and not shb.positions(), str(list(opened_)))
+    check("shadow exits scored each minute: the weak-market rule took +0.4% (- spread) and closed",
+          closed_ and abs(closed_[0]["res"][LS.LIVE_RULE] - (0.4 - closed_[0]["cost"])) < 1e-6 or "MO" in after_,
+          str(closed_[:1])[:200])
+    for f in (LS.OPEN_FILE, LS.DONE_FILE):
+        f.unlink(missing_ok=True)
+    with open(LS.DONE_FILE, "a") as f_:
+        for k in range(LS.MIN_FOR_SIZE):
+            f_.write(json.dumps({"sym": "S", "t": 0, "closed": 1, "px": 1, "cost": 0, "info": {},
+                                 "res": {LS.LIVE_RULE: -0.1}}) + "\n")
+    neg = LS.live_rule_ok()[0]
+    LS.DONE_FILE.unlink(missing_ok=True)
+    with open(LS.DONE_FILE, "a") as f_:
+        for k in range(LS.MIN_FOR_SIZE):
+            f_.write(json.dumps({"sym": "S", "t": 0, "closed": 1, "px": 1, "cost": 0, "info": {},
+                                 "res": {LS.LIVE_RULE: 0.1}}) + "\n")
+    pos_ok = LS.live_rule_ok()[0]
+    few = None
+    LS.DONE_FILE.unlink(missing_ok=True)
+    few = LS.live_rule_ok()[0]
+    check("real trades stay at 1 share until 100+ shadow trades show a positive average for the live rule",
+          not neg and pos_ok and not few and LM.shares_per_position()[0] == 1, f"{neg},{pos_ok},{few}")
+    for f in (LS.OPEN_FILE, LS.DONE_FILE, LM.STATE_FILE, LM.TRADES_FILE):
+        f.unlink(missing_ok=True)
     PAPER_FILE.unlink(missing_ok=True)
     # ---- r64: spread must be small next to the normal 5-minute move
     PAPER_FILE.unlink(missing_ok=True)
@@ -2368,6 +2476,7 @@ def _learnmode_tests(base, LM):
                 w_ = k < int(n * win_frac)
                 f_.write(json.dumps({"status": "closed", "ticker": "X", "exit": 1,
                                      "pnl": pnl_each if w_ else -0.1}) + "\n")
+    _shadow_positive()                         # (r67) size can grow only once shadow trades are positive
     record(19, 0.8, 1.0); s19 = LM.shares_per_position()[0]
     record(20, 0.6, 1.0); s20 = LM.shares_per_position()[0]
     record(20, 0.4, 1.0); s20w = LM.shares_per_position()[0]

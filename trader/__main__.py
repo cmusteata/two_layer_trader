@@ -900,6 +900,28 @@ def cmd_show(cycle: str | None = None):
             f = lambda z: f"{z['n']:>3} trades {z['net']:+7.2f}" if z else f"{'-':>18}"
             print(f"  {name:<11} {a_ // 60:02d}:{a_ % 60:02d}-{b_ // 60 % 24:02d}:{b_ % 60:02d}       {f(x)}    {f(y)}"
                   + (f"   limited to {LM.WINDOW_LOSING_MAX} positions" if lim else ""))
+    from . import learnshadow as LS
+    sh_c = LS.summarize(LS.done(r["cycle"], LM.cycle_of))
+    sh_a = LS.summarize(LS.done())
+    print(f"\nShadow trades (virtual, every momentum stock, spread charged; from r67): "
+          f"{sh_c['n']} closed this cycle, {sh_a['n']} in all")
+    if sh_a["n"]:
+        f_ = lambda d: f"{d['n']:>4} {d['avg']:+.3f}% {d['won']:>4.0%}" if d else f"{'-':>17}"
+        print(f"  {'exit rule':<30}{'this cycle (n, avg, won)':>26}{'all (n, avg, won)':>22}")
+        names = [LS.LIVE_RULE] + sorted((n for n in sh_a["all"] if n != LS.LIVE_RULE),
+                                        key=lambda n: -sh_a["all"][n]["avg"])[:6]
+        for n in names:
+            print(f"  {n:<30}{f_(sh_c['all'].get(n)):>26}{f_(sh_a['all'].get(n)):>22}")
+        for key, label in (("regime", "market"), ("leader", "leader"), ("group", "hours")):
+            parts = []
+            for k, agg in sh_a[key].items():
+                live = agg.get(LS.LIVE_RULE)
+                best = max(agg.items(), key=lambda kv: kv[1]["avg"]) if agg else None
+                if live and best:
+                    parts.append(f"{label} {k}: live {live['avg']:+.3f}% (n={live['n']}), best {best[0]} {best[1]['avg']:+.3f}%")
+            if parts:
+                print("  " + " | ".join(parts))
+        print(f"  size: {LM.shares_per_position()[1]}")
     print("\nPlan check (did the trader follow its own rules?)")
     for ok, text in r["plan"]:
         print(f"  {'ok' if ok else '!!'}  {text}")
@@ -957,6 +979,11 @@ def cmd_status_learning():
         lim = rec["n"] >= LM.WINDOW_MIN_TRADES and rec["net"] < 0
         print(f"Time window: {win}: {rec['n']} trades so far, net ${rec['net']:+.2f}"
               + (f" -> at most {LM.WINDOW_LOSING_MAX} positions while in it" if lim else ""))
+    print(f"Market:      {st.get('regime', '?')} (exits: " + ("stop -1%, trail 1% after +1%, max 120 min)"
+          if st.get("regime") == "up" else "take +0.3%, stop -0.25%, max 15 min)"))
+    from . import learnshadow as LS
+    sa = LS.summarize(LS.done())["all"].get(LS.LIVE_RULE)
+    print(f"Shadow:      {len(LS.load_open())} open, " + (f"{sa['n']} closed, live rule {sa['avg']:+.3f}% avg" if sa else "none closed yet"))
     print(f"Learning:    {LM.summary()}")
     print(f"Claude use:  ${usage.spent_today(cfg):.2f} of ${usage.budget(cfg):.2f} today")
 
