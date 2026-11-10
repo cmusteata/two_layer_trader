@@ -1656,11 +1656,11 @@ def _learnmode_tests(base, LM):
     # minimum trading activity per session
     act = lambda px_, vol, n=12, key="2026-11-04": [(px_, px_, px_, px_, vol, key)] * n
     ok_r = LM.liquidity_ok(act(20, 3000), "regular")[0]                 # $60k per 5 min
-    thin_r = LM.liquidity_ok(act(20, 1000), "regular")[0]               # $20k: too thin for regular hours
+    thin_r = LM.liquidity_ok(act(20, 50), "regular")[0]                 # $1k: under the $2k floor
     ok_n = LM.liquidity_ok(act(20, 300, key="2026-11-04 night"), "overnight")[0]   # $6k overnight: ok
     gaps = [(20, 20, 20, 20, 5000 if k % 2 else 0, "2026-11-04 night") for k in range(12)]
     gap_n = LM.liquidity_ok(gaps, "overnight")[0]                       # trades in only half the bars
-    check("minimum trading activity per session: $50k/5min regular, $5k overnight; most bars must trade",
+    check("minimum trading activity: $2k per 5 min floor (10x an order) in every session; most bars must trade",
           (ok_r, thin_r, ok_n, gap_n) == (True, False, True, False), f"{ok_r},{thin_r},{ok_n},{gap_n}")
     open2 = LM.liquidity_ok(act(20, 3000, n=2), "regular")[0]
     pre3 = LM.liquidity_ok(act(20, 3000, n=3, key="2026-11-04 pre"), "premarket")[0]
@@ -1684,7 +1684,8 @@ def _learnmode_tests(base, LM):
     check("overnight: stocks not eligible for the overnight session are skipped",
           tm.pick(list(many), "overnight") != "S40")
     _U.UNIVERSE_FILE.unlink(missing_ok=True)
-    ctx["CHEAP"] = {**good_ctx, "features": {**good_ctx["features"], "pullback_to_trend": False}}
+    ctx["CHEAP"] = {**good_ctx, "features": {**good_ctx["features"], "pullback_to_trend": False},
+                    "momentum": {"on": True, "vwap_atr": 1.0, "atr": 0.1}}
     lt.tick("regular", ["CHEAP"])
     check("momentum stock but no pullback yet: waits (buys weakness, not strength)", "CHEAP" not in b.positions())
     clock["t"] += 61 * 60
@@ -1709,8 +1710,10 @@ def _learnmode_tests(base, LM):
     check("exits only when the entry location proves bad (support broken + context bearish)",
           "CHEAP" not in b.positions() and tr and "bad entry location" in tr[-1]["why"])
     check("each closed trade updates what it trusts (feature weights change)", LM.weights() != w_before)
-    up = [(10 + k * 0.02, 10 + k * 0.02 + 0.03, 10 + k * 0.02 - 0.03, 10 + k * 0.02, 1000, "2026-11-06") for k in range(80)]
-    up += [(11.58 - k * 0.02, 11.6 - k * 0.02, 11.5 - k * 0.02, 11.55 - k * 0.02, 900, "2026-11-06") for k in range(3)]
+    up = [(10 + k * 0.01, 10 + k * 0.01 + 0.2, 10 + k * 0.01 - 0.2, 10 + k * 0.01, 1000, "2026-11-06") for k in range(80)]
+    t_up = up[-1][3]                                          # a dip back toward VWAP (r62: within 2 ATR)
+    up += [(t_up - 0.05, t_up + 0.05, t_up - 0.2, t_up - 0.12, 900, "2026-11-06"),
+           (t_up - 0.12, t_up - 0.05, t_up - 0.25, t_up - 0.2, 900, "2026-11-06")]
     down = [(12 - k * 0.02, 12 - k * 0.02 + 0.03, 12 - k * 0.02 - 0.03, 12 - k * 0.02, 1000, "2026-11-06") for k in range(80)]
     mu, md = LM.momentum(up), LM.momentum(down)
     check("momentum measured on 5-min bars: uptrend with a small dip = momentum + pullback; downtrend = none",
@@ -1746,7 +1749,7 @@ def _learnmode_tests(base, LM):
     pb.prices.px["CHEAP"] = 20.6
     clock["t"] += 2 * 60
     t_.tick("regular", ["CHEAP"])
-    ctxs["now"] = {**strong, "momentum": {"on": False, "closes_below_ema20": 2, "atr": 0.1}}
+    ctxs["now"] = {**strong, "momentum": {"on": False, "closes_below_ema20": 2, "atr": 0.1, "vwap": 20.7, "close": 20.6}}
     clock["t"] += 2 * 60
     t_.tick("regular", ["CHEAP"])
     check("momentum gone (2 closes below the 20-EMA, trend lost): sells, taking the profit",
@@ -1882,7 +1885,125 @@ def _learnmode_tests(base, LM):
         clock["t"] += 6
         t2.tick("regular", ["NEW"])
     check("a rejected buy: that stock rests for an hour (one attempt, not 33)",
-          RB.tries == 1 and t2.state["pick"] is None and "NEW" in t2.state.get("cooldown", {}), str(RB.tries))
+          RB.tries == 1 and t2.state["pick"] is None and "NEW" in t2.state.get("backoff", {}), str(RB.tries))
+    # ---- r62 (a): a pullback must come back within 2 ATR of VWAP
+    k_ = "2026-11-04"
+    up_ = [(10 + i * 0.05, 10 + i * 0.05 + 0.03, 10 + i * 0.05 - 0.03, 10 + i * 0.05, 5000, k_) for i in range(60)]
+    top_ = up_[-1][3]
+    ext = ([(10, 10.02, 9.98, 10, 5000, k_)] * 60 + up_ +
+           [(top_ - 0.02, top_, top_ - 0.05, top_ - 0.04, 5000, k_), (top_ - 0.04, top_ - 0.02, top_ - 0.08, top_ - 0.07, 5000, k_)])
+    me = LM.momentum(ext)
+    check("a tiny dip far above VWAP is NOT a pullback (11-06/11-09: entries >2 ATR above VWAP lost $9.33)",
+          me["on"] and not me["pullback"] and me["vwap_atr"] > LM.VWAP_MAX_ATR and me["range_pos"] > 0.9, str(me)[:150])
+    cx_ = LM.context(ext, daily)
+    check("entry location recorded as learned signals: near_vwap / upper_range (start at weight 0)",
+          cx_["features"]["near_vwap"] is False and cx_["features"]["upper_range"] is True
+          and LM.DEFAULT_WEIGHTS["near_vwap"] == 0.0 and "upper_range" in LM.FEATURES)
+    b_, t2, _ = fresh({"NEW": 10.0}, {})
+    ext_ctx = {**strong, "features": {**strong["features"], "pullback_to_trend": False},
+               "momentum": {"on": True, "vwap_atr": 5.0, "atr": 0.1, "vwap": 9.5, "close": 10.0}}
+    t2._ctx = lambda s_, px=None: ext_ctx
+    t2.tick("regular", ["NEW"])
+    check("no exploration buy at the high: still extended after 60 min -> dropped, rests an hour",
+          "NEW" not in b_.positions() and "NEW" not in t2.state.get("picks", {}) and "NEW" in t2.state.get("backoff", {}))
+    # ---- r62 (b): momentum gone needs a close below VWAP
+    pb, t_ = opened(strong)
+    pb.prices.px["CHEAP"] = 20.1
+    ctxs["now"] = {**strong, "momentum": {"on": False, "closes_below_ema20": 3, "atr": 0.1, "vwap": 19.9, "close": 20.1}}
+    clock["t"] += 2 * 60
+    t_.tick("regular", ["CHEAP"])
+    kept = "CHEAP" in pb.positions()
+    pb.prices.px["CHEAP"] = 19.85
+    ctxs["now"] = {**strong, "momentum": {"on": False, "closes_below_ema20": 4, "atr": 0.1, "vwap": 19.9, "close": 19.85}}
+    clock["t"] += 2 * 60
+    t_.tick("regular", ["CHEAP"])
+    check("2 closes under the 20-EMA but above VWAP: holds; once it closes below VWAP: momentum gone, sells",
+          kept and "CHEAP" not in pb.positions() and "below VWAP" in LM.trades()[-1]["why"], str(kept))
+    # ---- r62 (d): re-entry inside the 6 h only at a deep pullback (within 1 ATR of VWAP)
+    b_, t2, _ = fresh({"NEW": 10.0}, {})
+    t2.state["picks"] = {"NEW": {"symbol": "NEW", "at": clock["t"], "score": 1, "context": strong, "reentry": True}}
+    t2.state["pick"] = None
+    t2.state["cooldown"] = {"NEW": clock["t"] - 3600}
+    shallow = {**strong, "momentum": {"on": True, "vwap_atr": 1.6, "atr": 0.1, "pullback": True}}
+    deep = {**strong, "momentum": {"on": True, "vwap_atr": 0.6, "atr": 0.1, "pullback": True}}
+    t2._ctx = lambda s_, px=None: shallow
+    t2.tick("regular", ["NEW"])
+    no_shallow = "NEW" not in b_.positions()
+    t2._ctx = lambda s_, px=None: deep
+    clock["t"] += 60
+    t2.tick("regular", ["NEW"])
+    check("re-entry after an exit: not at 1.6 ATR above VWAP; yes at 0.6 ATR, tagged as a re-entry",
+          no_shallow and "NEW" in b_.positions() and t2.state["positions"]["NEW"]["kind"].startswith("re-entry"))
+    real_mom = LM.momentum
+
+    def fake_mom(bars_):
+        deep_ = bool(bars_) and bars_[0][0] == 1
+        return {"on": True, "pullback": True, "vwap_atr": 0.5 if deep_ else 3.0, "atr": 0.1, "rel_volume": 1}
+    LM.momentum = fake_mom
+    try:
+        liq = [(1, 1, 1, 1, 5000, "2026-11-04")] * 12
+        liq2 = [(2, 2, 2, 2, 5000, "2026-11-04")] * 12
+        b_, t2, _ = fresh({"DEEP": 10.0, "HIGH": 10.0}, {})
+        t2.intraday = lambda s_: liq if s_ == "DEEP" else liq2
+        t2.state["pick"] = None
+        t2.state["cooldown"] = {"DEEP": clock["t"] - 3600, "HIGH": clock["t"] - 3600}
+        got_ = t2.pick_many(["DEEP", "HIGH"], "regular", 5)
+    finally:
+        LM.momentum = real_mom
+    check("exited stocks stay watched: picked again only when back within 1 ATR of VWAP",
+          got_ == ["DEEP"] and t2.state["picks"]["DEEP"]["reentry"], str(got_))
+    # ---- r62 (e) + spread rule
+    class SB(PaperBroker):
+        sp = {}
+
+        def spread_pct(self, t):
+            return SB.sp.get(t)
+
+    def fresh_sb(px_, held, sp_):
+        b0, t2, _ = fresh(px_, held)
+        sb = SB(5000.0, Prices(px_))
+        sb.acct["positions"] = dict(b0.acct["positions"])
+        SB.sp = dict(sp_)
+        sb.quote_info = {s_: {"bid": round(v * (1 - sp_.get(s_, 0) / 2), 3), "ask": round(v * (1 + sp_.get(s_, 0) / 2), 3)}
+                         for s_, v in px_.items()}
+        t2.broker = sb
+        return sb, t2
+    sb, t2 = fresh_sb({"NEW": 10.0}, {}, {"NEW": 0.004})
+    sent_ = []
+    real_po = sb.place_order
+
+    def spy(t, side, qty, limit, session="regular"):
+        sent_.append((side, limit))
+        return real_po(t, side, qty, limit, session)
+    sb.place_order = spy
+    t2.tick("regular", ["NEW"])
+    wide = "NEW" not in sb.positions() and "NEW" in t2.state.get("picks", {})
+    SB.sp = {"NEW": 0.001}
+    sb.quote_info["NEW"] = {"bid": 9.995, "ask": 10.005}
+    clock["t"] += 60
+    t2.tick("regular", ["NEW"])
+    check("spread rule, buys: 0.40% spread (cap 0.25% regular) waits, pick kept; 0.10% buys at the ask",
+          wide and "NEW" in sb.positions() and bool(sent_) and sent_[-1] == ("buy", round_px(10.005)), f"{wide} {sent_}")
+    sb, t2 = fresh_sb({"HELD": 20.0}, {"HELD": 1}, {"HELD": 0.008})
+    t2.state["pick"] = None
+    t2.tick("regular", [])
+    gone_ctx = {**strong, "momentum": {"on": False, "closes_below_ema20": 3, "atr": 0.1, "vwap": 20.5, "close": 20.0}}
+    t2._ctx = lambda s_, px=None: gone_ctx
+    clock["t"] += 120
+    t2.tick("regular", [])
+    waits = "HELD" in sb.positions()
+    clock["t"] += 31 * 60
+    t2.tick("regular", [])
+    check("spread rule, exits: momentum gone with a 0.8% spread waits for a tighter quote, sells after 30 min at the bid",
+          waits and "HELD" not in sb.positions(), f"{waits} {list(sb.positions())}")
+    sb, t2 = fresh_sb({"HELD": 20.0}, {"HELD": 1}, {"HELD": 0.03})
+    t2.state["pick"] = None
+    t2.tick("regular", [])
+    sb.prices.px["HELD"] = 15.0
+    sb.quote_info["HELD"] = {"bid": 14.78, "ask": 15.23}
+    clock["t"] += 60
+    t2.tick("regular", [])
+    check("spread rule: a stop never waits, even on a 3% spread", "HELD" not in sb.positions())
     # live fills take a moment: no extra buys meanwhile; untracked shares adopted; never sell what isn't held
     for f in (LM.STATE_FILE, LM.TRADES_FILE):
         f.unlink(missing_ok=True)

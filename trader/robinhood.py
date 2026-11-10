@@ -708,7 +708,8 @@ class RobinhoodBroker(Broker):
             data = self.raw_quote(tickers)
         except Throttled:
             return {}                                  # no fresh prices this moment: no orders
-        self.quote_info = {}
+        if not isinstance(getattr(self, "quote_info", None), dict):
+            self.quote_info = {}                       # merged across calls (several per loop)
         cands = {}
         for d, sym, path in _walk_ctx(data):
             if any(h in path.lower() for h in OLD_PRICE_HINTS):
@@ -752,7 +753,7 @@ class RobinhoodBroker(Broker):
             rank, ts, key, px = lst[0]
             age = None if ts is None else max(0.0, __import__("time").time() - ts)
             self.quote_info[sym] = {"price": px, "field": key, "age_seconds": age,
-                                    "bid": bids.get(sym), "ask": asks.get(sym)}
+                                    "bid": bids.get(sym), "ask": asks.get(sym), "t": __import__("time").time()}
             if age is not None and session_open and age > self.max_quote_age:
                 import time as _t
                 last = self._stale_logged.get(sym, 0)
@@ -766,6 +767,8 @@ class RobinhoodBroker(Broker):
 
     def spread_pct(self, t):
         q = getattr(self, "quote_info", {}).get(t) or {}
+        if q.get("t") and __import__("time").time() - q["t"] > 120:
+            return None                                # bid/ask too old to judge
         b, a = q.get("bid"), q.get("ask")
         return (a - b) / ((a + b) / 2) if b and a and a >= b else None
 

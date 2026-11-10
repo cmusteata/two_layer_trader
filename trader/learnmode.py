@@ -26,8 +26,10 @@ TRADES_FILE = DATA / "learn_trades.jsonl"
 WEIGHTS_FILE = DATA / "learn_weights.json"
 FEATURES = ["above_y_poc", "above_vwap", "vwap_above_y_vwap", "pre_poc_above_y_poc", "above_sma20",
             "sma20_above_sma50", "sma50_above_sma150", "above_sma200", "near_support", "room_to_hvn_above",
-            "inside_lvn", "momentum_on", "pullback_to_trend", "volume_rising"]
-DEFAULT_WEIGHTS = {f: 1.0 for f in FEATURES} | {"inside_lvn": -0.5, "momentum_on": 2.0, "pullback_to_trend": 1.5}
+            "inside_lvn", "momentum_on", "pullback_to_trend", "volume_rising", "near_vwap", "upper_range"]
+# near_vwap / upper_range (r62) start at 0: the trader learns their weight from its own results
+DEFAULT_WEIGHTS = {f: 1.0 for f in FEATURES} | {"inside_lvn": -0.5, "momentum_on": 2.0, "pullback_to_trend": 1.5,
+                                                "near_vwap": 0.0, "upper_range": 0.0}
 EXPLORE_AFTER_MIN = 60
 ASSESS_EVERY_MIN = 30
 REENTRY_COOLDOWN_MIN = 360        # momentum gone in that stock: look elsewhere for the rest of the day
@@ -40,6 +42,12 @@ PROTECT_GIVEBACK = 0.5            # ... and half of it given back: no new buys f
 WINDOW_MIN_TRADES = 20            # a time window with >= 20 trades and a net loss ...
 WINDOW_LOSING_MAX = 3             # ... allows new buys only while fewer than 3 positions are open
 FAILED_BUY_BACKOFF_MIN = 60       # a rejected buy: leave that stock alone for an hour
+VWAP_MAX_ATR = 2.0                # (a) a pullback counts only within 2 five-minute ATRs of VWAP (r62)
+REENTRY_VWAP_ATR = 1.0            # (d) inside the 6 h after an exit: re-entry only within 1 ATR of VWAP
+UPPER_RANGE = 0.9                 # top 10% of the session's range
+SPREAD_MAX = {"regular": 0.0025, "extended": 0.005}        # (e) quoted spread cap for buys
+SPREAD_EXIT_MAX = {"regular": 0.005, "extended": 0.01}     # discretionary sells wait while wider ...
+SPREAD_EXIT_WAIT_MIN = 30                                  # ... at most 30 min; stops never wait
 MAX_PICKS = 5                     # candidates watched at once for their pullback (management.learn_max_picks)
 PICK_RESCAN_SECONDS = 60          # when no new candidate qualifies, scan again after a minute (not every loop)
 WINDOWS = [("overnight", 0, 4 * 60), ("premarket", 4 * 60, 9 * 60 + 30), ("open", 9 * 60 + 30, 10 * 60),
@@ -128,7 +136,9 @@ def context(intraday: list, daily: list, px: float | None = None) -> dict:
               "hvn": [r(x) for x in multi.get("hvn", [])][:6], "lvn": [r(x) for x in multi.get("lvn", [])][:6]}
     m = momentum(intraday)
     f.update({"momentum_on": m.get("on"), "pullback_to_trend": m.get("pullback"),
-              "volume_rising": (m["rel_volume"] >= 1.0) if m.get("rel_volume") is not None else None})
+              "volume_rising": (m["rel_volume"] >= 1.0) if m.get("rel_volume") is not None else None,
+              "near_vwap": (m["vwap_atr"] <= VWAP_MAX_ATR) if m.get("vwap_atr") is not None else None,
+              "upper_range": (m["range_pos"] >= UPPER_RANGE) if m.get("range_pos") is not None else None})
     return {"features": f, "levels": levels, "momentum": {k: (round(v, 4) if isinstance(v, float) else v)
                                                          for k, v in m.items()}}
 
@@ -200,13 +210,23 @@ def momentum(bars) -> dict:
     vol_now = sum(x[4] for x in b[-12:]) / 12
     vol_base = sum(x[4] for x in b[-60:-12]) / max(1, len(b[-60:-12]))
     on = bool(e9 > e20 and e20 > (e20_prev or e20) and vw_now and px > vw_now and (vw_prev is None or vw_now >= vw_prev))
-    pullback = bool(on and px <= recent_high - 0.5 * atr and px >= e20 - 0.5 * atr)
+    vwap_atr = (px - vw_now) / atr if vw_now and atr else None
+    s_hi, s_lo = max(x[1] for x in sess), min(x[2] for x in sess)
+    range_pos = (px - s_lo) / (s_hi - s_lo) if s_hi > s_lo else None
+    # a real pullback (r62): off the recent high, near the 20-EMA, AND back within 2 ATR of VWAP; entries
+    # further above VWAP lost money on 11-06/11-09 (35 trades, -$9.33) while 0-2 ATR made +$9.35 (29)
+    pullback = bool(on and px <= recent_high - 0.5 * atr and px >= e20 - 0.5 * atr
+                    and vwap_atr is not None and vwap_atr <= VWAP_MAX_ATR)
     return {"on": on, "pullback": pullback, "ema9": e9, "ema20": e20, "vwap": vw_now, "atr": atr,
-            "closes_below_ema20": below, "recent_high": recent_high,
+            "closes_below_ema20": below, "recent_high": recent_high, "close": px,
+            "vwap_atr": vwap_atr, "range_pos": range_pos,
             "rel_volume": (vol_now / vol_base) if vol_base else None}
 
 
-MIN_5M_DOLLAR_VOLUME = {"regular": 50_000, "premarket": 10_000, "afterhours": 10_000, "overnight": 5_000}
+# (e) r62: orders are $5-$400, so volume is never the limit; a sanity floor of $2k per 5 min (10x an
+# order) in every session. What protects the fills is the quoted-spread cap (SPREAD_MAX) and trades in
+# 9 of the last 12 bars.
+MIN_5M_DOLLAR_VOLUME = {"regular": 2_000, "premarket": 2_000, "afterhours": 2_000, "overnight": 2_000}
 
 
 def liquidity_ok(bars, session: str | None, cfg: dict | None = None) -> tuple[bool, str]:
@@ -419,6 +439,22 @@ class LearnTrader:
         self._batch_cache = (self.clock(), data)
         return data
 
+    def _spread(self, sym) -> float | None:
+        """Quoted spread as a fraction of the mid (None if the broker gives no bid/ask)."""
+        f = getattr(self.broker, "spread_pct", None)
+        try:
+            return f(sym) if f else None
+        except Exception:
+            return None
+
+    def _bid_ask(self, sym):
+        q = (getattr(self.broker, "quote_info", {}) or {}).get(sym) or {}
+        return q.get("bid"), q.get("ask")
+
+    @staticmethod
+    def _kind(session) -> str:
+        return "regular" if (session or "regular") == "regular" else "extended"
+
     def _picks(self) -> dict:
         """Candidates being watched for their pullback: {symbol: pick}. (Before r61 there was one
         `pick`; an old one is moved in.)"""
@@ -447,8 +483,17 @@ class LearnTrader:
         cash = self.broker.cash()
         held = set(self.state["positions"]) | set(self._picks())
         cool = self.state.get("cooldown", {})
-        cands = [c for c in dict.fromkeys(candidates) if c not in held
-                 and self.clock() - cool.get(c, 0) >= REENTRY_COOLDOWN_MIN * 60]
+        rest = self.state.get("backoff", {})
+        resting = {c for c, t in rest.items() if self.clock() < t}
+        cands, cooled = [], set()
+        for c in dict.fromkeys(candidates):
+            if c in held or c in resting:
+                continue
+            if self.clock() - cool.get(c, 0) >= REENTRY_COOLDOWN_MIN * 60:
+                cands.append(c)
+            else:                                     # exited within 6 h: only at a deep pullback (d)
+                cands.append(c)
+                cooled.add(c)
         if session == "overnight":
             from .universe import overnight_ineligible
             bad = overnight_ineligible()
@@ -461,9 +506,13 @@ class LearnTrader:
         if not cands:
             log("learn_pick", result=f"no stock trading actively enough now ({len(thin)} too thin)", session=session)
             return []
-        pre = []
+        pre, reentry = [], set()
         for sym in cands:
             m = momentum(bars.get(sym) or [])
+            if sym in cooled:
+                if not (m and m.get("on") and m.get("vwap_atr") is not None and m["vwap_atr"] <= REENTRY_VWAP_ATR):
+                    continue
+                reentry.add(sym)
             if m:
                 pre.append(((bool(m.get("on")), bool(m.get("pullback")), m.get("rel_volume") or 0), sym))
         pre.sort(reverse=True)
@@ -485,11 +534,13 @@ class LearnTrader:
         scored.sort(key=lambda x: -x[0])
         out = []
         for sc, sym, c in scored[:max(1, n)]:
-            self._picks()[sym] = {"symbol": sym, "at": self.clock(), "score": round(sc, 2), "context": c}
+            self._picks()[sym] = {"symbol": sym, "at": self.clock(), "score": round(sc, 2), "context": c,
+                                  "reentry": sym in reentry}
             out.append(sym)
             log("learn_pick", ticker=sym, score=round(sc, 2), scanned=len(cands) + len(thin), too_thin=len(thin),
                 momentum=c["features"].get("momentum_on"),
                 pullback=c["features"].get("pullback_to_trend"), watching=len(self._picks()),
+                reentry=sym in reentry,
                 levels={k: c["levels"].get(k) for k in ("price", "y_poc", "vwap", "y_vwap", "support")})
         self._save()
         return out
@@ -550,7 +601,7 @@ class LearnTrader:
             for sym in list(self.state["positions"]):
                 px = self._px.get(sym)
                 if px and not self.state["positions"].get(sym, {}).get("selling"):
-                    self._sell(sym, px, "Friday close: no positions over the weekend", session)
+                    self._sell(sym, px, "Friday close: no positions over the weekend", session, protective=True)
             return
         for sym, p in list(self.state["positions"].items()):
             self._hold(sym, p, session)
@@ -640,8 +691,16 @@ class LearnTrader:
         if not c:
             return
         f = c["features"]
+        m = c.get("momentum") or {}
         waited = (self.clock() - pk["at"]) / 60
         good = f.get("momentum_on") and f.get("pullback_to_trend") and not f.get("inside_lvn")
+        if pk.get("reentry"):                            # (d) back in after an exit: deep pullback only
+            good = good and m.get("vwap_atr") is not None and m["vwap_atr"] <= REENTRY_VWAP_ATR
+            if not good:
+                if waited >= EXPLORE_AFTER_MIN:
+                    self._drop_pick(sym)
+                    self._save()
+                return
         if not good and waited < EXPLORE_AFTER_MIN:
             return
         if not good and not f.get("momentum_on"):
@@ -649,6 +708,23 @@ class LearnTrader:
             self._drop_pick(sym)                         # don't buy a stock without momentum; pick another
             self.state.setdefault("cooldown", {})[sym] = self.clock()
             self._save()
+            return
+        if not good and (m.get("vwap_atr") is None or m["vwap_atr"] > VWAP_MAX_ATR):
+            # (a) no exploration buys at the highs: an extended stock that never came back toward VWAP
+            log("learn_repick", ticker=sym, why=f"extended ({m.get('vwap_atr') or 0:.1f} ATR above VWAP) for 60 min: "
+                                                "not buying at the high; looking at other stocks")
+            self._drop_pick(sym)
+            self.state.setdefault("backoff", {})[sym] = self.clock() + FAILED_BUY_BACKOFF_MIN * 60
+            self._save()
+            return
+        sp = self._spread(sym)
+        cap = float(((self.cfg.get("management") or {}).get("spread_max") or SPREAD_MAX).get(self._kind(session),
+                                                                                            SPREAD_MAX[self._kind(session)]))
+        if sp is not None and sp > cap:                  # (e) wide quote: wait (the pick stays watched)
+            last = (self.state.setdefault("spread_logged", {})).get(sym, 0)
+            if self.clock() - last > 1800:
+                log("buy_waiting", ticker=sym, why=f"spread {sp:.2%} is over the {cap:.2%} cap ({self._kind(session)} hours)")
+                self.state["spread_logged"][sym] = self.clock()
             return
         if px * 1.003 > self.broker.cash():
             return
@@ -666,8 +742,10 @@ class LearnTrader:
             self._drop_pick(sym)                           # pick a more active stock
             self._save()
             return
-        kind = "pullback in momentum" if good else "momentum, no pullback (exploration)"
-        limit = round_px(px * 1.002)
+        kind = ("re-entry (deep pullback)" if pk.get("reentry") else
+                "pullback in momentum" if good else "momentum, no pullback (exploration)")
+        bid, ask = self._bid_ask(sym)
+        limit = round_px(min(ask, px * (1 + cap)) if ask and sp is not None else px * 1.002)   # pay the ask, capped
         want, why_q = shares_per_position()
         qty = max(1, min(want, int(self.broker.cash() // (px * 1.003))))     # never more than buying power allows
         r = self.broker.place_order(sym, "buy", qty, limit, session or "regular")
@@ -676,14 +754,15 @@ class LearnTrader:
             why=f"learning mode: {kind} entry (bullish {bullish(f)}, support {c['levels'].get('support')})",
             note=r.message[:100])
         if not r.ok:
-            self.state.setdefault("cooldown", {})[sym] = self.clock() - (REENTRY_COOLDOWN_MIN - FAILED_BUY_BACKOFF_MIN) * 60
+            self.state.setdefault("backoff", {})[sym] = self.clock() + FAILED_BUY_BACKOFF_MIN * 60
             self._drop_pick(sym)                          # try another stock; this one rests for an hour
             self._save()
             log("buy_backoff", ticker=sym, minutes=FAILED_BUY_BACKOFF_MIN, why=(r.message or "")[:100])
             return
         self.state["positions"][sym] = {"entry": r.fill_price or px, "at": self.clock(), "kind": kind, "qty": qty,
                                         "filled": bool(r.fill_price), "buy_order": r.order_id,
-                                        "entry_context": c, "last_assess": self.clock(), "id": f"{sym}-{int(self.clock())}"}
+                                        "entry_context": c, "last_assess": self.clock(), "id": f"{sym}-{int(self.clock())}",
+                                        "spread_pct": round(sp * 100, 3) if sp is not None else None}
         self._drop_pick(sym)
         self._save()
 
@@ -716,7 +795,7 @@ class LearnTrader:
             why = (f"loose stop {p['stop']} hit" if p["stop"] < p["entry"]
                    else f"trailing stop {p['stop']} hit (locks a gain)" if p["stop"] > p["entry"] * 1.0011
                    else f"break-even stop {p['stop']} hit (a gain turned back)")
-            self._sell(sym, px, why, session)
+            self._sell(sym, px, why, session, protective=True)
             return
         in_profit = px > p["entry"]
         if px > p.get("high_px", 0):
@@ -745,9 +824,12 @@ class LearnTrader:
         held_min = (self.clock() - p.get("at", self.clock())) / 60
         since_high = (self.clock() - p.get("high_time", p.get("at", self.clock()))) / 60
         atr_pct = (m.get("atr") or 0) / px if px else 0
-        if m and not m.get("on") and m.get("closes_below_ema20", 0) >= 2:
+        below_vwap = m.get("vwap") is not None and (m.get("close") or px) < m["vwap"]
+        if m and not m.get("on") and m.get("closes_below_ema20", 0) >= 2 and below_vwap:
+            # (b) r62: 2 closes under the 20-EMA alone is ordinary noise (the same entries held 60 min did
+            # better than these exits); momentum counts as gone once price also closes below VWAP
             why = (("take profit: " if in_profit else "") +
-                   f"momentum gone ({m['closes_below_ema20']} closes below the 20-EMA, trend/VWAP lost)")
+                   f"momentum gone ({m['closes_below_ema20']} closes below the 20-EMA and a close below VWAP)")
         elif in_profit and since_high >= STALL_MIN:
             why = f"take profit: momentum stalled (no new high for {since_high:.0f} min)"
         elif (not in_profit and held_min >= NO_FOLLOW_THROUGH_MIN
@@ -783,8 +865,27 @@ class LearnTrader:
                 why="fill time or price history not available; this trade will teach at half weight")
         self._save()
 
-    def _sell(self, sym, px, why, session):
-        """Sell 1 share only after confirming, with a fresh account read, that the share is held."""
+    def _sell(self, sym, px, why, session, protective=False):
+        """Sell after confirming, with a fresh account read, that the shares are held.
+        Spread rule (r62): stops and the Friday close sell at the bid right away. Other exits wait while
+        the quoted spread is wider than SPREAD_EXIT_MAX (0.5% regular / 1% extended), at most 30 min,
+        then sell at the bid."""
+        pos0 = self.state["positions"].get(sym, {})
+        sp = self._spread(sym)
+        if not protective and sp is not None:
+            k = self._kind(session)
+            cap = SPREAD_EXIT_MAX[k]
+            if sp > cap:
+                since = pos0.setdefault("exit_wait_since", self.clock())
+                if self.clock() - since < SPREAD_EXIT_WAIT_MIN * 60:
+                    if not pos0.get("exit_wait_logged"):
+                        log("sell_waiting", ticker=sym, why=f"{why}; spread {sp:.2%} is over {cap:.2%}: waiting up to "
+                                                            f"{SPREAD_EXIT_WAIT_MIN} min for a tighter quote")
+                        pos0["exit_wait_logged"] = True
+                    self._save()
+                    return
+        pos0.pop("exit_wait_since", None)
+        pos0.pop("exit_wait_logged", None)
         if hasattr(self.broker, "_pf_time"):
             self.broker._pf_time = 0.0                # force a fresh portfolio read
         held = self.broker.positions().get(sym)
@@ -798,7 +899,9 @@ class LearnTrader:
         qty = min(held.qty, pos_.get("qty", held.qty)) or held.qty
         qty = int(qty) if float(qty).is_integer() else qty   # whole shares as integers ("1", not "1.0")
         self._sold_qty = qty
-        r = self.broker.place_order(sym, "sell", qty, round_px(px * 0.998), session or "regular")
+        bid, _ask = self._bid_ask(sym)
+        limit = round_px(bid if bid and sp is not None else px * 0.998)       # sell at the bid
+        r = self.broker.place_order(sym, "sell", qty, limit, session or "regular")
         log("ORDER " + ("sent" if r.ok else "FAILED"), ticker=sym, side="sell", qty=qty, session=session,
             why=why, note=(r.message or "")[:200])
         if not r.ok:
@@ -852,6 +955,7 @@ class LearnTrader:
              "exit": exit_px, "pnl": round(pnl, 2), "return_pct": round((exit_px / p["entry"] - 1) * 100, 2) if exit_px else 0.0,
              "why": why, "entry_context": p["entry_context"], "assessments": p.get("assessments", [])[-10:],
              "approx_context": bool(p.get("kind") == "adopted" and not p.get("rebuilt")),
+             "spread_pct": p.get("spread_pct"),
              "closed": now().isoformat(timespec="minutes")}
         TRADES_FILE.parent.mkdir(parents=True, exist_ok=True)
         with open(TRADES_FILE, "a") as f:
@@ -1015,7 +1119,7 @@ def plan_check(all_trades: list, cycle: str, events: list, max_stocks: int) -> l
     bad = []
     for t in mine:
         o = opened_at(t)
-        if o is None or t.get("kind") == "adopted":
+        if o is None or t.get("kind") == "adopted" or str(t.get("kind", "")).startswith("re-entry"):
             continue
         prev = [closed_at(x) for x in all_trades if x is not t and x.get("ticker") == t.get("ticker")
                 and x.get("exit") and (closed_at(x) or 0) <= o]
@@ -1053,7 +1157,7 @@ def plan_check(all_trades: list, cycle: str, events: list, max_stocks: int) -> l
     slow = []
     for t in mine:
         m = re.search(r"momentum gone \((\d+) closes", t.get("why") or "")
-        if m and int(m.group(1)) > 3:
+        if m and int(m.group(1)) > 3 and "close below VWAP" not in (t.get("why") or ""):   # r62 waits for VWAP
             slow.append(f"{t['ticker']} {m.group(1)} closes {float(t.get('pnl') or 0):+.2f}")
     out.append((not slow, "momentum exits on time (2-3 closes below the 20-EMA)" if not slow else
                 f"{len(slow)} momentum exit(s) came late: " + ", ".join(slow[:6])))

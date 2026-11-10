@@ -1,5 +1,14 @@
 # Changelog
 
+## r62 (2026-11-09)
+From the 11-06/11-09 pullback review (64 entries, 4,776 momentum bars, live spreads):
+(a) A pullback counts only within 2 five-minute ATRs of VWAP (entries further above VWAP: 35 trades, -$9.33; within: 29, +$9.35); no exploration buy while extended - the pick is dropped and rests an hour.
+(b) "Momentum gone" also needs a close below VWAP (2 closes under the 20-EMA alone is noise: the same entries held 60 min averaged +0.31% vs +0.20% with these exits).
+(c) New learned signals near_vwap and upper_range (top 10% of the session range), starting at weight 0; the entry's VWAP distance and range position are recorded.
+(d) Exited stocks stay watched: inside the 6 h they can be re-entered only at a deep pullback (momentum on, within 1 ATR of VWAP), tagged "re-entry (deep pullback)". Failed-buy rests are kept separately (`backoff`).
+(e) Volume minimums replaced by a $2k/5 min floor in every session (orders are $5-$400); trades in 9 of 12 bars kept.
+Spread rule: buys only when the quoted spread is <= 0.25% (regular) / 0.5% (extended), paying the ask; discretionary sells wait while the spread is over 0.5% / 1% (max 30 min), then sell at the bid; stops and the Friday close sell at the bid at once. Spread at entry is recorded. Quote bid/ask kept across calls with a 2-minute freshness limit.
+
 ## r61 (2026-11-09)
 Up to 5 candidates (management.learn_max_picks) are watched at once for their pullback instead of one at a time for up to an hour; still at most one buy per loop and nothing new until it fills; an empty scan is repeated after a minute, not every loop.
 Review runaway fixed: on 11-09 a review reply cut off by the API backup's 800-token limit (and empty Claude Code replies) failed, stayed "due", and was retried every loop (~75 calls, the whole $1 backup cap in an hour). Reviews on the API now get 2000 tokens, a failed review waits 30 min, and engine switches are logged at most every 30 min per task.
