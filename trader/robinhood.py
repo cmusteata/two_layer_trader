@@ -777,12 +777,16 @@ class RobinhoodBroker(Broker):
                 if v:
                     cands.setdefault(sym, []).append((rank, _timestamp(d), key, v))
                     break
-        bids, asks = {}, {}
+        bids, asks, prevs = {}, {}, {}
         for d, sym, path in _walk_ctx(data):
             if sym in tickers and not any(h in path.lower() for h in OLD_PRICE_HINTS):
                 b, a = _num(d, ["bid_price"]), _num(d, ["ask_price"])
                 if b and a:
                     bids[sym], asks[sym] = b, a
+            if sym in tickers and ("adjusted_previous_close" in d or "previous_close" in d):
+                pc = _num(d, ["adjusted_previous_close", "previous_close"])
+                if pc:
+                    prevs[sym] = pc
         out = {}
         session_open = current_session() is not None
         for sym, lst in cands.items():
@@ -795,7 +799,8 @@ class RobinhoodBroker(Broker):
             rank, ts, key, px = lst[0]
             age = None if ts is None else max(0.0, __import__("time").time() - ts)
             self.quote_info[sym] = {"price": px, "field": key, "age_seconds": age,
-                                    "bid": bids.get(sym), "ask": asks.get(sym), "t": __import__("time").time()}
+                                    "bid": bids.get(sym), "ask": asks.get(sym), "t": __import__("time").time(),
+                                    "prev_close": prevs.get(sym)}
             if age is not None and session_open and age > self.max_quote_age:
                 import time as _t
                 last = self._stale_logged.get(sym, 0)
@@ -806,6 +811,10 @@ class RobinhoodBroker(Broker):
                 continue
             out[sym] = px
         return out
+
+    def prev_close(self, t):
+        """Previous session's close from the latest quote (for the day's % change)."""
+        return (getattr(self, "quote_info", {}).get(t) or {}).get("prev_close")
 
     def spread_pct(self, t):
         q = getattr(self, "quote_info", {}).get(t) or {}

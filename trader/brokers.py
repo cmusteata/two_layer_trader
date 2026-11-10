@@ -25,6 +25,9 @@ class Broker:
     """Interface shared by PaperBroker and RobinhoodBroker."""
     def spread_pct(self, t):
         return None                       # unknown (paper): spread guard not applied
+
+    def prev_close(self, t):
+        return None                       # unknown (paper): leader / breadth checks not applied
     def equity(self, prices):
         return self.cash() + sum(p.qty * prices.get(t, p.avg_cost) for t, p in self.positions().items())
 

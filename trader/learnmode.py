@@ -48,6 +48,15 @@ UPPER_RANGE = 0.9                 # top 10% of the session's range
 SPREAD_MAX = {"regular": 0.0025, "extended": 0.005}        # (e) quoted spread cap for buys
 SPREAD_EXIT_MAX = {"regular": 0.005, "extended": 0.01}     # discretionary sells wait while wider ...
 SPREAD_EXIT_WAIT_MIN = 30                                  # ... at most 30 min; stops never wait
+LEADER_MIN_DAY_PCT = 1.0          # (A, r66) watch only stocks up >= 1% on the day ...
+LEADER_MIN_VS_SPY = 1.0           # ... and >= 1 point more than SPY, with momentum on and volume rising
+PACE_MAX_BUYS = 2                 # (B) at most 2 new buys ...
+PACE_WINDOW_MIN = 15              # ... per 15 minutes (buys on one market swing are one bet)
+BREADTH_MIN = 0.25                # (C) fewer than 25% of active stocks up on the day: a weak market ...
+BREADTH_MAX_POSITIONS = 3         # ... allows at most 3 open positions
+BREADTH_EVERY_SECONDS = 300
+LOCK_START_PCT = 1.0              # (E) up >= 1%: the stop follows at half the gain
+LOCK_SHARE = 0.5
 SPREAD_ATR_MAX = 0.5              # (r64) buy only if the spread is <= half the 5-minute ATR (normal move)
 GROUPS = ("regular", "extended")  # (r64) separate signal weights for regular and extended hours
 CASH_LOG_MIN = 30                 # a cash shortfall is logged once per stock per 30 min (r63)
@@ -478,6 +487,32 @@ class LearnTrader:
         self._batch_cache = (self.clock(), data)
         return data
 
+    def _day_pct(self, sym, px=None) -> float | None:
+        """% change vs the previous session's close (Robinhood quote), None if unknown."""
+        f = getattr(self.broker, "prev_close", None)
+        pc = f(sym) if f else None
+        px = px if px is not None else (getattr(self, "_px", {}) or {}).get(sym)
+        return (px / pc - 1) * 100 if pc and px else None
+
+    def _leader(self, sym, px=None) -> tuple[bool, float | None, float | None]:
+        """(A) Up >= 1% on the day and >= 1 point more than SPY. Unknown previous close: not judged."""
+        day = self._day_pct(sym, px)
+        spy = self._day_pct("SPY")
+        if day is None:
+            return True, None, None
+        vs = day - (spy or 0.0)
+        mn = float((self.cfg.get("management") or {}).get("leader_min_day_pct", LEADER_MIN_DAY_PCT))
+        ms = float((self.cfg.get("management") or {}).get("leader_min_vs_spy", LEADER_MIN_VS_SPY))
+        return (day >= mn and vs >= ms), day, vs
+
+    def _session_high(self, sym) -> float | None:
+        """Highest price of the current session from the cached bars."""
+        bars_ = (self._bars_cache.get(sym) or (None, None))[1] or ((self._batch_cache or (0, {}))[1].get(sym) or [])
+        if not bars_:
+            return None
+        key = bars_[-1][5]
+        return max(b[1] for b in bars_ if b[5] == key)
+
     def _cash_short(self, event, sym, **kw):
         """Log (and so count) a buy blocked or shrunk by buying power: once per stock per 30 min."""
         seen = self.state.setdefault("cash_logged", {})
@@ -555,18 +590,30 @@ class LearnTrader:
             log("learn_pick", result=f"no stock trading actively enough now ({len(thin)} too thin)", session=session)
             return []
         pre, reentry = [], set()
+        cyc = cycle_of(self.clock())
         for sym in cands:
             m = momentum(bars.get(sym) or [])
             if sym in cooled:
                 if not (m and m.get("on") and m.get("vwap_atr") is not None and m["vwap_atr"] <= REENTRY_VWAP_ATR):
                     continue
+                # (D) once per stock per day, and only after a new session high since the exit
+                if (self.state.get("reentered") or {}).get(sym) == cyc:
+                    continue
+                hi_exit = (self.state.get("exit_high") or {}).get(sym)
+                b_ = bars.get(sym) or []
+                hi_now = max((x[1] for x in b_ if x[5] == b_[-1][5]), default=None) if b_ else None
+                if hi_exit is not None and (hi_now is None or hi_now <= hi_exit):
+                    continue
                 reentry.add(sym)
             if m:
                 pre.append(((bool(m.get("on")), bool(m.get("pullback")), m.get("rel_volume") or 0), sym))
         pre.sort(reverse=True)
-        top = [sym for _, sym in pre[:20]] or cands[:20]
-        q = self.broker.quotes(top)
+        top = [sym for _, sym in pre[:20]]       # (r66) no fallback to any candidate: it bypassed the re-entry rules
+        q = self.broker.quotes(list(dict.fromkeys(top + ["SPY"])))
+        if q.get("SPY"):
+            self._px = {**(getattr(self, "_px", {}) or {}), "SPY": q["SPY"]}
         w, scored, too_dear = weights(self._kind(session)), [], []
+        not_leading = 0
         for sym in top:
             px = q.get(sym)
             if px and px * 1.003 > cash:
@@ -576,22 +623,37 @@ class LearnTrader:
             c = self._ctx(sym, px)
             if not c:
                 continue
-            scored.append((score(c["features"], w), sym, c))
+            f_ = c["features"]
+            lead, day, vs = self._leader(sym, px)
+            # (A) a momentum trader's candidates: momentum on, volume rising, leading the market today
+            if not f_.get("momentum_on") or f_.get("volume_rising") is False or not lead:
+                not_leading += 1
+                continue
+            scored.append((score(f_, w), sym, c, day, vs))
         if too_dear:
             self._cash_short("pick_skipped_cash", ",".join(too_dear[:8]), count=len(too_dear), cash=round(cash, 2),
                              why="candidates priced above the buying power were not considered")
         if not scored:
-            log("learn_pick", result="no stock fits the buying power right now", cash=round(cash, 2),
-                scanned=len(cands))
+            if not_leading and self.clock() - getattr(self, "_noleader_logged", 0) > 1800:
+                log("learn_pick", result=f"no leaders now: {not_leading} candidate(s) without momentum, rising volume, "
+                                         f"or a day gain of {LEADER_MIN_DAY_PCT:.0f}%+ and {LEADER_MIN_VS_SPY:.0f}+ points over SPY",
+                    scanned=len(cands), session=session)
+                self._noleader_logged = self.clock()
+            elif not not_leading:
+                log("learn_pick", result="no stock fits the buying power right now", cash=round(cash, 2),
+                    scanned=len(cands))
             return []
-        scored.sort(key=lambda x: -x[0])
+        # strongest vs SPY first (0.5-point steps); the learned score breaks ties
+        scored.sort(key=lambda x: (-(round((x[4] or 0) * 2) / 2), -x[0]))
         out = []
-        for sc, sym, c in scored[:max(1, n)]:
+        for sc, sym, c, day, vs in scored[:max(1, n)]:
             self._picks()[sym] = {"symbol": sym, "at": self.clock(), "score": round(sc, 2), "context": c,
-                                  "reentry": sym in reentry}
+                                  "reentry": sym in reentry, "day_pct": round(day, 2) if day is not None else None,
+                                  "vs_spy": round(vs, 2) if vs is not None else None}
             out.append(sym)
             log("learn_pick", ticker=sym, score=round(sc, 2), scanned=len(cands) + len(thin), too_thin=len(thin),
-                momentum=c["features"].get("momentum_on"),
+                momentum=c["features"].get("momentum_on"), day_pct=round(day, 2) if day is not None else None,
+                vs_spy=round(vs, 2) if vs is not None else None,
                 pullback=c["features"].get("pullback_to_trend"), watching=len(self._picks()),
                 reentry=sym in reentry,
                 levels={k: c["levels"].get(k) for k in ("price", "y_poc", "vwap", "y_vwap", "support")})
@@ -647,7 +709,7 @@ class LearnTrader:
         picks = self._picks()
         for s_ in [s_ for s_ in picks if s_ in self.state["positions"]]:
             picks.pop(s_)
-        wanted = list(self.state["positions"]) + list(picks)
+        wanted = list(self.state["positions"]) + list(picks) + (["SPY"] if picks else [])
         self._px = self.broker.quotes(list(dict.fromkeys(wanted))) if wanted else {}   # ONE request per loop
         rule = friday_rule(self.et_now())
         if rule == "flatten":                          # never hold over the weekend
@@ -665,6 +727,8 @@ class LearnTrader:
             return                                     # the day's gains are protected: no new buys
         if self._window_guard():
             return                                     # this time of day has a losing record
+        if self._breadth_guard(candidates):
+            return                                     # (C) weak market: few stocks up on the day
         if len(self.state["positions"]) < n_before:
             return                                   # just closed a trade: no re-entry in the same moment
         if len(self.state["positions"]) >= allowed_stocks(self.cfg):
@@ -713,6 +777,33 @@ class LearnTrader:
                 effect="no new buys until the next trading day; open positions still managed")
         self.state["day"] = d
         return bool(d.get("stopped"))
+
+    def _breadth_guard(self, candidates: list) -> bool:
+        """(C) Share of the watched universe trading above yesterday's close, checked every 5 min. Under
+        25% (11-10 at 10:30: 9 of 68): at most 3 open positions."""
+        if self.clock() - getattr(self, "_breadth_at", -1e9) >= BREADTH_EVERY_SECONDS and candidates:
+            self._breadth_at = self.clock()
+            up = n = 0
+            syms = list(dict.fromkeys(candidates))[:150]
+            for k in range(0, len(syms), 50):
+                q = self.broker.quotes(syms[k:k + 50]) or {}
+                for s_, px in q.items():
+                    f = getattr(self.broker, "prev_close", None)
+                    pc = f(s_) if f else None
+                    if pc and px:
+                        n += 1
+                        up += px > pc
+            self._breadth = (up / n, up, n) if n >= 10 else None
+        b = getattr(self, "_breadth", None)
+        if not b or b[0] >= BREADTH_MIN or len(self.state["positions"]) < BREADTH_MAX_POSITIONS:
+            return False
+        key = f"{cycle_of(self.clock())} breadth"
+        if self.state.get("breadth_logged") != key:
+            log("buys_limited", why=f"weak market: {b[1]} of {b[2]} stocks up on the day ({b[0]:.0%}, under "
+                                    f"{BREADTH_MIN:.0%}): at most {BREADTH_MAX_POSITIONS} positions")
+            self.state["breadth_logged"] = key
+            self._save()
+        return True
 
     def _window_guard(self) -> bool:
         """Time windows (open, morning, midday, ...) with a losing record of their own: at most
@@ -790,6 +881,18 @@ class LearnTrader:
                                                    f"({atr_pct:.2%}): a wiggle would cost the spread")
                 self.state["spread_logged"][sym] = self.clock()
             return
+        lead, day, vs = self._leader(sym, px)
+        if not lead:                                    # (A) faded since it was picked
+            log("learn_repick", ticker=sym, why=f"no longer leading (day {day:+.1f}%, {vs:+.1f} vs SPY)")
+            self._drop_pick(sym)
+            self._save()
+            return
+        recent = [t_ for t_ in self.state.get("buy_times", []) if self.clock() - t_ < PACE_WINDOW_MIN * 60]
+        if len(recent) >= PACE_MAX_BUYS:                # (B) pacing
+            if self.clock() - self.state.get("pace_logged", 0) > 300:
+                log("buy_paced", ticker=sym, why=f"{len(recent)} buys in the last {PACE_WINDOW_MIN} min: waiting")
+                self.state["pace_logged"] = self.clock()
+            return
         cash_now = self.broker.cash()
         if px * 1.003 > cash_now:
             self._cash_short("buy_skipped_cash", sym, price=px, cash=round(cash_now, 2),
@@ -832,7 +935,13 @@ class LearnTrader:
         self.state["positions"][sym] = {"entry": r.fill_price or px, "at": self.clock(), "kind": kind, "qty": qty,
                                         "filled": bool(r.fill_price), "buy_order": r.order_id,
                                         "entry_context": c, "last_assess": self.clock(), "id": f"{sym}-{int(self.clock())}",
-                                        "spread_pct": round(sp * 100, 3) if sp is not None else None}
+                                        "spread_pct": round(sp * 100, 3) if sp is not None else None,
+                                        "day_pct": round(day, 2) if day is not None else None,
+                                        "vs_spy": round(vs, 2) if vs is not None else None}
+        self.state["buy_times"] = [t_ for t_ in self.state.get("buy_times", [])
+                                   if self.clock() - t_ < PACE_WINDOW_MIN * 60] + [self.clock()]
+        if pk.get("reentry"):
+            self.state.setdefault("reentered", {})[sym] = cycle_of(self.clock())
         self._drop_pick(sym)
         self._save()
 
@@ -855,6 +964,14 @@ class LearnTrader:
             p["stop"], p["breakeven"] = round_px(p["entry"] * 1.001), True
             log("stop_moved", ticker=sym, to=p["stop"], why=f"break-even: was up {be:.1%}")
             self._save()
+        if p["high"] >= p["entry"] * (1 + LOCK_START_PCT / 100):        # (E) up >= 1%: keep half the gain
+            lock = round_px(p["entry"] + LOCK_SHARE * (p["high"] - p["entry"]))
+            if lock > p["stop"]:
+                p["stop"] = lock
+                if self.clock() - p.get("lock_logged", 0) > 300:
+                    log("stop_moved", ticker=sym, to=lock, why=f"locks half the gain (high {p['high']})")
+                    p["lock_logged"] = self.clock()
+                self._save()
         if p["high"] > p["entry"] * (1 + rng0):                       # up more than a daily range
             trail = round_px(p["high"] * (1 - 1.5 * rng0))            # 1.5 daily ranges behind the high
             if trail > p["stop"]:
@@ -1013,6 +1130,9 @@ class LearnTrader:
                 self._save()
 
     def _closed(self, sym, exit_px, why):
+        hi = self._session_high(sym)
+        if hi is not None:
+            self.state.setdefault("exit_high", {})[sym] = hi     # (D) a re-entry needs a new high above this
         p = self.state["positions"].pop(sym, None)
         self.state.setdefault("cooldown", {})[sym] = self.clock()   # no immediate re-entry in this stock
         self._save()
@@ -1025,7 +1145,7 @@ class LearnTrader:
              "exit": exit_px, "pnl": round(pnl, 2), "return_pct": round((exit_px / p["entry"] - 1) * 100, 2) if exit_px else 0.0,
              "why": why, "entry_context": p["entry_context"], "assessments": p.get("assessments", [])[-10:],
              "approx_context": bool(p.get("kind") == "adopted" and not p.get("rebuilt")),
-             "spread_pct": p.get("spread_pct"),
+             "spread_pct": p.get("spread_pct"), "day_pct": p.get("day_pct"), "vs_spy": p.get("vs_spy"),
              "closed": now().isoformat(timespec="minutes")}
         TRADES_FILE.parent.mkdir(parents=True, exist_ok=True)
         with open(TRADES_FILE, "a") as f:

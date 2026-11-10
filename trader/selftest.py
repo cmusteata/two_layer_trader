@@ -1837,7 +1837,7 @@ def _learnmode_tests(base, LM):
     e_ = pos_["entry"]
     pb.prices.px["CHEAP"] = round(e_ * 1.006, 2); clock["t"] += 60; t_.tick("regular", ["CHEAP"])
     be_wait = pos_["stop"] < e_                                   # +0.6% < 1/4 daily range (0.75%): not yet
-    pb.prices.px["CHEAP"] = round(e_ * 1.01, 2); clock["t"] += 60; t_.tick("regular", ["CHEAP"])
+    pb.prices.px["CHEAP"] = round(e_ * 1.008, 2); clock["t"] += 60; t_.tick("regular", ["CHEAP"])   # under the 1% lock
     be_set = abs(pos_["stop"] - round(e_ * 1.001, 2)) < 0.011
     pb.prices.px["CHEAP"] = round(e_ * 0.999, 2); clock["t"] += 60; t_.tick("regular", ["CHEAP"])
     check("break-even: up >= max(0.5%, 1/4 daily range) -> stop at entry +0.1%; a gain turning back is sold",
@@ -1900,8 +1900,11 @@ def _learnmode_tests(base, LM):
     one = len(mb2.positions())
     clock["t"] += 60
     tw.tick("regular", list(cx))
-    check("two ready at the same moment: one buy per loop, the other on the next loop",
-          one == 2 and len(mb2.positions()) == 3, f"{one},{len(mb2.positions())}")
+    paced = len(mb2.positions())
+    clock["t"] += 15 * 60
+    tw.tick("regular", list(cx))
+    check("two ready at the same moment: one buy per loop; pacing: a 3rd buy within 15 min waits, then goes",
+          one == 2 and paced == 2 and len(mb2.positions()) == 3, f"{one},{paced},{len(mb2.positions())}")
     # r60: a time window with a losing record of its own allows at most 3 open positions
     b_, t2, _ = fresh({"H1": 20.0, "H2": 20.0, "H3": 20.0, "NEW": 10.0}, {"H1": 1, "H2": 1, "H3": 1})
     with open(LM.TRADES_FILE, "a") as f_:
@@ -2086,6 +2089,86 @@ def _learnmode_tests(base, LM):
     check("show/why count buying-power shortfalls per cycle (skips, size cuts, unaffordable, Robinhood rejections)",
           (cc["skipped"], cc["size_cut"], cc["unaffordable"], cc["rejected"], cc["skipped_stocks"]) == (2, 1, 4, 1, ["A", "B"]),
           str(cc))
+    # ---- r66 (A): leaders only; (C) weak market; (D) re-entry limits; (E) lock half the gain
+    class QB(PaperBroker):
+        prev = {}
+
+        def prev_close(self, t):
+            return QB.prev.get(t)
+    PAPER_FILE.unlink(missing_ok=True)
+
+    def fresh_q(px_, prev_, held=None):
+        b0, t2, _ = fresh(px_, held or {})
+        qb = QB(5000.0, Prices(px_))
+        qb.acct["positions"] = dict(b0.acct["positions"])
+        QB.prev = dict(prev_)
+        t2.broker = qb
+        return qb, t2
+    lead_px = {"LEAD": 10.3, "FLAT": 10.0, "WEAK": 10.12, "SPY": 600.0}
+    qb, t2 = fresh_q(lead_px, {"LEAD": 10.0, "FLAT": 10.0, "WEAK": 10.0, "SPY": 600.0})
+    t2.state["pick"] = None
+    t2.intraday = lambda s_: [(10, 10, 10, 10, 5000, "2026-11-04")] * 12
+    real_mom0 = LM.momentum
+    LM.momentum = lambda bars_: {"on": True, "pullback": False, "vwap_atr": 1.0, "atr": 0.1, "rel_volume": 1.2}
+    try:
+        got_l = t2.pick_many(["LEAD", "FLAT", "WEAK"], "regular", 5)
+        QB.prev["SPY"] = 594.0                                  # SPY +1.0% today
+        t2.state["picks"] = {}
+        got_s = t2.pick_many(["LEAD", "FLAT", "WEAK"], "regular", 5)
+        nomo = {**strong, "features": {**strong["features"], "momentum_on": False}}
+        t2._ctx = lambda s_, px=None: nomo
+        t2.state["picks"] = {}
+        got_n = t2.pick_many(["LEAD"], "regular", 5)
+    finally:
+        LM.momentum = real_mom0
+    check("leaders only (SPY flat): +3.0% and +1.2% picked, strongest first; a flat stock is not",
+          got_l == ["LEAD", "WEAK"], str(got_l))
+    check("leaders must beat SPY by 1 point: with SPY +1%, +1.2% no longer qualifies, +3% does",
+          got_s == ["LEAD"], str(got_s))
+    check("no momentum, no pick (the GME case)", got_n == [], str(got_n))
+    # (A) at entry: a pick that faded is dropped
+    qb, t2 = fresh_q({"NEW": 10.0, "SPY": 600.0}, {"NEW": 10.0, "SPY": 600.0})
+    t2.tick("regular", ["NEW"])
+    check("a watched stock that is no longer leading is not bought (dropped)",
+          "NEW" not in qb.positions() and "NEW" not in t2.state.get("picks", {}))
+    # (C) weak market: under 25% of active stocks up -> at most 3 positions
+    many_px = {f"U{k:02d}": 10.0 for k in range(20)}
+    held3 = {"H1": 1, "H2": 1, "H3": 1}
+    qb, t2 = fresh_q({**many_px, "H1": 10.0, "H2": 10.0, "H3": 10.0, "NEW": 10.5, "SPY": 600.0},
+                     {**{s_: 10.5 for s_ in many_px}, "NEW": 10.0, "SPY": 600.0}, held3)
+    t2.tick("regular", list(many_px) + ["NEW"])
+    weak_block = "NEW" not in qb.positions() and t2._breadth and t2._breadth[0] < 0.25
+    check("weak market (0 of 20 up on the day): no 4th position", weak_block, str(getattr(t2, "_breadth", None)))
+    # (D) re-entry: once per day and only after a new session high since the exit
+    real_mom = LM.momentum
+    LM.momentum = lambda bars_: {"on": True, "pullback": True, "vwap_atr": 0.5, "atr": 0.1, "rel_volume": 1}
+    try:
+        qb, t2 = fresh_q({"RE": 10.3, "SPY": 600.0}, {"RE": 10.0, "SPY": 600.0})
+        t2.intraday = lambda s_: [(10.2, 10.25, 10.1, 10.2, 5000, "2026-11-04")] * 12
+        t2.state["pick"] = None
+        t2.state["cooldown"] = {"RE": clock["t"] - 3600}
+        t2.state["exit_high"] = {"RE": 10.4}
+        no_high = t2.pick_many(["RE"], "regular", 5) == []
+        t2.state["exit_high"] = {"RE": 10.2}
+        new_high = t2.pick_many(["RE"], "regular", 5) == ["RE"]
+        t2.state["picks"] = {}
+        t2.state["reentered"] = {"RE": LM.cycle_of(clock["t"])}
+        once = t2.pick_many(["RE"], "regular", 5) == []
+    finally:
+        LM.momentum = real_mom
+    check("re-entry needs a new session high since the exit, and happens at most once a day",
+          no_high and new_high and once, f"{no_high},{new_high},{once}")
+    # (E) up >= 1%: the stop follows at half the gain (INTC 11-10: +2.76% became +$0.05)
+    pb, t_ = opened(strong)
+    pos_ = t_.state["positions"]["CHEAP"]
+    e_ = pos_["entry"]
+    pb.prices.px["CHEAP"] = round(e_ * 1.0276, 2); clock["t"] += 60; t_.tick("regular", ["CHEAP"])
+    locked = pos_["stop"]
+    pb.prices.px["CHEAP"] = round(e_ * 1.012, 2); clock["t"] += 60; t_.tick("regular", ["CHEAP"])
+    check("up 2.76%: the stop locks half the gain (+1.38%) and the turn back is sold in profit",
+          abs(locked - round(e_ + 0.5 * (round(e_ * 1.0276, 2) - e_), 2)) < 0.011 and "CHEAP" not in pb.positions()
+          and LM.trades()[-1]["pnl"] > 0, f"{locked} {e_}")
+    PAPER_FILE.unlink(missing_ok=True)
     # ---- r64: spread must be small next to the normal 5-minute move
     PAPER_FILE.unlink(missing_ok=True)
     tight_move = {**strong, "momentum": {**mom_on, "atr": 0.02}}          # 0.2% of a $10 stock

@@ -1,5 +1,13 @@
 # Changelog
 
+## r66 (2026-11-10)
+From the 11-10 review (33 trades since r62, net -$11.12; 9 buys in 16 min on one market bounce; bought stocks flat on the day; 15 re-entries -$4.81; INTC +2.76% ended +$0.05):
+(A) Leaders only: a candidate needs momentum on, volume rising, and a day gain >= 1% and >= 1 point over SPY (Robinhood previous close); ranked by strength vs SPY, learned score as tiebreak; re-checked at the buy (a faded pick is dropped). The scan no longer falls back to "any candidate" (that also bypassed the re-entry rules).
+(B) Pacing: at most 2 new buys per 15 min.
+(C) Weak market: under 25% of active stocks up on the day (checked every 5 min) -> at most 3 open positions.
+(D) Re-entry at most once per stock per day, and only after a new session high above the high at the exit.
+(E) Up >= 1%: the stop follows at half the gain.
+
 ## r65 (2026-11-10)
 Robinhood session recovery: on 11-10 at 04:09 ET the MCP session died; every call timed out (30 s) and every loop failed for 2 hours (204 errors, the open SMCI position unmanaged) while a fresh connection worked at once. Now 2 dead-session errors in a row (timeout or broken stream) open a new session from the saved login, at most once a minute; logged as connection_lost / reconnected / reconnect_failed. Rejected requests are not treated as a dead session.
 
