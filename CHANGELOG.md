@@ -1,5 +1,8 @@
 # Changelog
 
+## r63 (2026-11-09)
+Buying-power shortfalls are no longer silent: a ready buy skipped for cash (`buy_skipped_cash`), a buy smaller than the size rule (`size_cut_cash`) and candidates priced above the buying power (`pick_skipped_cash`) are logged once per stock per 30 min; `show` (per cycle, vs previous) and `why` (today) count them together with Robinhood's buying-power rejections.
+
 ## r62 (2026-11-09)
 From the 11-06/11-09 pullback review (64 entries, 4,776 momentum bars, live spreads):
 (a) A pullback counts only within 2 five-minute ATRs of VWAP (entries further above VWAP: 35 trades, -$9.33; within: 29, +$9.35); no exploration buy while extended - the pick is dropped and rests an hour.

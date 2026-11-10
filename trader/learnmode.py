@@ -48,6 +48,7 @@ UPPER_RANGE = 0.9                 # top 10% of the session's range
 SPREAD_MAX = {"regular": 0.0025, "extended": 0.005}        # (e) quoted spread cap for buys
 SPREAD_EXIT_MAX = {"regular": 0.005, "extended": 0.01}     # discretionary sells wait while wider ...
 SPREAD_EXIT_WAIT_MIN = 30                                  # ... at most 30 min; stops never wait
+CASH_LOG_MIN = 30                 # a cash shortfall is logged once per stock per 30 min (r63)
 MAX_PICKS = 5                     # candidates watched at once for their pullback (management.learn_max_picks)
 PICK_RESCAN_SECONDS = 60          # when no new candidate qualifies, scan again after a minute (not every loop)
 WINDOWS = [("overnight", 0, 4 * 60), ("premarket", 4 * 60, 9 * 60 + 30), ("open", 9 * 60 + 30, 10 * 60),
@@ -439,6 +440,15 @@ class LearnTrader:
         self._batch_cache = (self.clock(), data)
         return data
 
+    def _cash_short(self, event, sym, **kw):
+        """Log (and so count) a buy blocked or shrunk by buying power: once per stock per 30 min."""
+        seen = self.state.setdefault("cash_logged", {})
+        key = f"{event}:{sym}"
+        if self.clock() - seen.get(key, 0) < CASH_LOG_MIN * 60:
+            return
+        seen[key] = self.clock()
+        log(event, ticker=sym, positions=len(self.state["positions"]), **kw)
+
     def _spread(self, sym) -> float | None:
         """Quoted spread as a fraction of the mid (None if the broker gives no bid/ask)."""
         f = getattr(self.broker, "spread_pct", None)
@@ -518,15 +528,20 @@ class LearnTrader:
         pre.sort(reverse=True)
         top = [sym for _, sym in pre[:20]] or cands[:20]
         q = self.broker.quotes(top)
-        w, scored = weights(), []
+        w, scored, too_dear = weights(), [], []
         for sym in top:
             px = q.get(sym)
+            if px and px * 1.003 > cash:
+                too_dear.append(sym)
             if not px or px * 1.003 > cash:
                 continue
             c = self._ctx(sym, px)
             if not c:
                 continue
             scored.append((score(c["features"], w), sym, c))
+        if too_dear:
+            self._cash_short("pick_skipped_cash", ",".join(too_dear[:8]), count=len(too_dear), cash=round(cash, 2),
+                             why="candidates priced above the buying power were not considered")
         if not scored:
             log("learn_pick", result="no stock fits the buying power right now", cash=round(cash, 2),
                 scanned=len(cands))
@@ -726,7 +741,10 @@ class LearnTrader:
                 log("buy_waiting", ticker=sym, why=f"spread {sp:.2%} is over the {cap:.2%} cap ({self._kind(session)} hours)")
                 self.state["spread_logged"][sym] = self.clock()
             return
-        if px * 1.003 > self.broker.cash():
+        cash_now = self.broker.cash()
+        if px * 1.003 > cash_now:
+            self._cash_short("buy_skipped_cash", sym, price=px, cash=round(cash_now, 2),
+                             why="ready to buy, but one share costs more than the buying power")
             return
         if hasattr(self.broker, "_pf_time"):
             self.broker._pf_time = 0.0                    # fresh account read right before buying
@@ -748,6 +766,9 @@ class LearnTrader:
         limit = round_px(min(ask, px * (1 + cap)) if ask and sp is not None else px * 1.002)   # pay the ask, capped
         want, why_q = shares_per_position()
         qty = max(1, min(want, int(self.broker.cash() // (px * 1.003))))     # never more than buying power allows
+        if qty < want:
+            self._cash_short("size_cut_cash", sym, wanted=want, bought=qty, cash=round(self.broker.cash(), 2),
+                             why="fewer shares than the size rule: buying power")
         r = self.broker.place_order(sym, "buy", qty, limit, session or "regular")
         log("ORDER " + ("sent" if r.ok else "FAILED"), ticker=sym, side="buy", qty=qty, limit=limit, size=why_q,
             session=session,
@@ -1173,6 +1194,30 @@ def plan_check(all_trades: list, cycle: str, events: list, max_stocks: int) -> l
     return out
 
 
+CASH_EVENTS = ("buy_skipped_cash", "size_cut_cash", "pick_skipped_cash")
+
+
+def cash_counts(events: list, cycle: str) -> dict:
+    """How often buying power got in the way during a cycle (each counted once per stock per 30 min),
+    plus buys Robinhood rejected for buying power."""
+    out = {"skipped": 0, "skipped_stocks": set(), "size_cut": 0, "unaffordable": 0, "rejected": 0}
+    for r in events:
+        if not r.get("ts") or cycle_of(r["ts"]) != cycle:
+            continue
+        e = r.get("event")
+        if e == "buy_skipped_cash":
+            out["skipped"] += 1
+            out["skipped_stocks"].add(r.get("ticker"))
+        elif e == "size_cut_cash":
+            out["size_cut"] += 1
+        elif e == "pick_skipped_cash":
+            out["unaffordable"] += int(r.get("count") or 1)
+        elif e == "ORDER FAILED" and r.get("side") == "buy" and "can only purchase" in str(r.get("note") or ""):
+            out["rejected"] += 1
+    out["skipped_stocks"] = sorted(x for x in out["skipped_stocks"] if x)
+    return out
+
+
 def compare(cycle: str | None = None, events: list | None = None, max_stocks: int = 15) -> dict | None:
     """Everything `python -m trader show` prints: one cycle vs the one before it."""
     ts = [t for t in trades() if t.get("status") == "closed" and t.get("closed")]
@@ -1198,6 +1243,7 @@ def compare(cycle: str | None = None, events: list | None = None, max_stocks: in
     equity = ({"best": max(r["total"] for r in eq), "best_ts": max(eq, key=lambda r: r["total"])["ts"],
                "last": eq[-1]["total"]} if eq else None)
     return {"cycle": cycle, "previous": prev, "this": cycle_stats(in_cycle), "prev": cycle_stats(prev_ts),
+            "cash": cash_counts(events, cycle), "cash_prev": cash_counts(events, prev) if prev else None,
             "equity": equity, "windows": window_record(in_cycle), "windows_all": window_record(ts),
             "w_before": w0, "w_after": w1,
             "replay_matches": cycle != days[-1] or all(abs(w1.get(k, 0) - v) < 1e-6 for k, v in stored.items()),

@@ -2004,6 +2004,51 @@ def _learnmode_tests(base, LM):
     clock["t"] += 60
     t2.tick("regular", [])
     check("spread rule: a stop never waits, even on a 3% spread", "HELD" not in sb.positions())
+    # ---- r63: buying-power shortfalls are logged and counted (no silent skips)
+    from .common import JOURNAL as _J
+
+    def n_ev(name):
+        if not _J.exists():
+            return 0
+        return sum(1 for l_ in _J.read_text(errors="replace").splitlines() if f'"event": "{name}"' in l_)
+    b_, t2, _ = fresh({"NEW": 10.0}, {})
+    b_.acct["cash"] = 5.0
+    before = n_ev("buy_skipped_cash")
+    for _ in range(3):
+        clock["t"] += 60
+        t2.state["picks"] = {"NEW": {"symbol": "NEW", "at": clock["t"] - 3600, "score": 1, "context": strong}}
+        t2.tick("regular", ["NEW"])
+    once = n_ev("buy_skipped_cash") - before
+    clock["t"] += 31 * 60
+    t2.state["picks"] = {"NEW": {"symbol": "NEW", "at": clock["t"] - 3600, "score": 1, "context": strong}}
+    t2.tick("regular", ["NEW"])
+    again = n_ev("buy_skipped_cash") - before
+    check("cash short: the skipped buy is logged (once per stock per 30 min, not every loop)",
+          once == 1 and again == 2 and "NEW" not in b_.positions(), f"{once},{again}")
+    real_spp = LM.shares_per_position
+    LM.shares_per_position = lambda: (2, "test: 2 shares")
+    try:
+        b_, t2, _ = fresh({"NEW": 10.0}, {})
+        b_.acct["cash"] = 15.0
+        before = n_ev("size_cut_cash")
+        t2.tick("regular", ["NEW"])
+    finally:
+        LM.shares_per_position = real_spp
+    check("cash short for the full size: buys what fits (1 of 2) and logs the size cut",
+          b_.positions().get("NEW") and b_.positions()["NEW"].qty == 1 and n_ev("size_cut_cash") - before == 1)
+    iso_c = dt.datetime.fromtimestamp(clock["t"], dt.timezone.utc).isoformat()
+    cc = LM.cash_counts([{"event": "buy_skipped_cash", "ticker": "A", "ts": iso_c},
+                         {"event": "buy_skipped_cash", "ticker": "B", "ts": iso_c},
+                         {"event": "size_cut_cash", "ticker": "A", "ts": iso_c},
+                         {"event": "pick_skipped_cash", "count": 4, "ts": iso_c},
+                         {"event": "ORDER FAILED", "side": "buy", "note": "You can only purchase 0 shares", "ts": iso_c}],
+                        LM.cycle_of(clock["t"]))
+    check("show/why count buying-power shortfalls per cycle (skips, size cuts, unaffordable, Robinhood rejections)",
+          (cc["skipped"], cc["size_cut"], cc["unaffordable"], cc["rejected"], cc["skipped_stocks"]) == (2, 1, 4, 1, ["A", "B"]),
+          str(cc))
+    PAPER_FILE.unlink(missing_ok=True)                      # the low-cash test account must not carry over
+    for f in (LM.STATE_FILE, LM.TRADES_FILE):
+        f.unlink(missing_ok=True)
     # live fills take a moment: no extra buys meanwhile; untracked shares adopted; never sell what isn't held
     for f in (LM.STATE_FILE, LM.TRADES_FILE):
         f.unlink(missing_ok=True)

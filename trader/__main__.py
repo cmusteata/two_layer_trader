@@ -734,7 +734,7 @@ def _why_learning(jpath, info):
     today = _dt.datetime.now(et).strftime("%Y-%m-%d")
     c, exits, problems, pnl, wins, losses, last_fail = (collections.Counter(), collections.Counter(),
                                                        collections.Counter(), 0.0, 0, 0, [])
-    buys_kind = collections.Counter()
+    buys_kind, cash_c = collections.Counter(), collections.Counter()
     for line in jpath.read_text(errors="replace").splitlines():
         try:
             r = _json.loads(line)
@@ -760,7 +760,11 @@ def _why_learning(jpath, info):
             pnl += p_
             wins += p_ > 0.005
             losses += p_ < -0.005
+        elif e in ("buy_skipped_cash", "size_cut_cash", "pick_skipped_cash"):
+            cash_c[e] += int(r.get("count") or 1) if e == "pick_skipped_cash" else 1
         elif e == "ORDER FAILED":
+            if r.get("side") == "buy" and "can only purchase" in str(r.get("note") or ""):
+                cash_c["rejected"] += 1
             last_fail.append(f"{r.get('ticker')} {r.get('side')}: {str(r.get('note') or 'no reason logged')[:110]}")
         elif e in ("usage_limit", "error", "CRASHED", "throttled", "exit_price_estimated", "sell_cancelled"):
             problems[f"{e}: " + str(r.get("note") or r.get("error") or r.get("detail") or r.get("why") or "")[:100]] += 1
@@ -770,6 +774,8 @@ def _why_learning(jpath, info):
     print(f"Closed: {sum(exits.values())}  net ${pnl:+.2f}  ({wins} in profit, {losses} at a loss)")
     for k, v in exits.most_common():
         print(f"   {v:>3} x  {k}")
+    print(f"Buying power: {cash_c['buy_skipped_cash']} buys skipped, {cash_c['size_cut_cash']} size cuts, "
+          f"{cash_c['pick_skipped_cash']} candidates unaffordable, {cash_c['rejected']} rejected by Robinhood")
     print(f"Sells waiting for a fill: {c.get('sell_pending', 0)} sent, {c.get('sell_cancelled', 0)} cancelled and resent")
     if last_fail:
         print(f"\nFailed orders ({len(last_fail)}), latest:")
@@ -803,7 +809,7 @@ def cmd_show(cycle: str | None = None):
     events = []
     if JOURNAL.exists():
         for line in JOURNAL.read_text(errors="replace").splitlines():
-            if '"lesson"' in line or '"ORDER FAILED"' in line or '"learn_equity"' in line:
+            if any(k in line for k in ('"lesson"', '"ORDER FAILED"', '"learn_equity"', '_cash"')):
                 try:
                     events.append(_json.loads(line))
                 except ValueError:
@@ -842,6 +848,13 @@ def cmd_show(cycle: str | None = None):
               f"{a['worst']['pnl']:+.2f}")
     print("  exits this cycle: " + "; ".join(f"{k} {v[0]} ({v[1]:+.2f})" for k, v in
                                              sorted(a["exits"].items(), key=lambda kv: -kv[1][0])))
+    cs, cp = r.get("cash") or {}, r.get("cash_prev")
+    if cs:
+        f_ = lambda c: (f"{c['skipped']} buys skipped, {c['size_cut']} size cuts, {c['unaffordable']} candidates "
+                        f"unaffordable, {c['rejected']} rejected by Robinhood") if c else "-"
+        print(f"\nBuying power (each counted once per stock per 30 min; recorded from r63 on)")
+        print(f"  this cycle: {f_(cs)}" + (f"  [{', '.join(cs['skipped_stocks'][:8])}]" if cs["skipped_stocks"] else ""))
+        print(f"  previous:   {f_(cp)}")
     w0, w1 = r["w_before"], r["w_after"]
     print("\nSignal weights (used only to rank picks; entry and exit rules are fixed)")
     print(f"  {'signal':<22}{'before':>8}{'after':>8}{'change':>9}")

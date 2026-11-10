@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.09-r62)
+# Two-Layer Trader: Handoff (version 2026.11.09-r63)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -70,6 +70,7 @@ Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (t
 4. Watch whether the 60-min stall rule cuts winners too early (many exits are +/- a few cents).
 5. Built in r60 (approved): break-even stop, day-gain protection, losing-window limit, failed-buy back-off, day-total logging. Watch next sessions: premarket/open entries now possible (first real data for those windows); whether break-even exits cut winners.
 6. r61: several picks watched at once; review runaway on the API backup fixed. Watch: number of exploration buys (each pick can trigger one after 60 min).
+8. Buying power (user asked to keep this in mind): not the limit on consistency so far (edge ~+0.08%/trade, 42% wins; capital fully used only at Monday's peak, $1,886, plus 33 RH rejections). From r63 every shortfall is counted: `show` / `why` "Buying power" line. Revisit once the per-trade edge is positive (then capital/size turns it into dollars).
 7. r62 findings (11-06/11-09, both rally days, so early evidence): pullbacks were tiny (median 1 five-minute ATR = 0.33% vs a 5.2% daily range; 22/64 entries in the top 10% of the day's range); VWAP distance separated winners from losers; holding 60-120 min beat the old exits; re-entries after exits had too few cases to judge (now tagged to measure). Live after-hours spreads: 0.06-0.9% typical, RVLV 12%, TOL 5.6%, PCAR 2.1%.
 
 ## Code map (`trader/`)
@@ -77,4 +78,4 @@ Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (t
 `universe.py` lists/filters/refresh; `usage.py` Claude budget/backup; `analyst.py` Claude calls (plans, reviews, explanations);
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
-`selftest.py` ~286 checks (`python -m trader test`).
+`selftest.py` ~289 checks (`python -m trader test`).
