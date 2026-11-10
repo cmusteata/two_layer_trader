@@ -1,5 +1,9 @@
 # Changelog
 
+## r64 (2026-11-10)
+Spread vs move: a buy also needs the quoted spread <= half the stock's normal 5-minute move (ATR; `management.spread_atr_max`). Overnight on 11-10 spreads were 1-3x the move and all 8 trades lost about the spread on ordinary wiggles.
+Separate learning for regular (9:30-16:00) and extended hours (pre, after, overnight), by entry time: picks are ranked with the current hours' weights; both sets are rebuilt from the trade history on the first start, so thin-hours trades no longer teach the regular-hours weights (one night had flipped near_vwap/upper_range). `show` lists both sets. Reading the weights (status/show/why) never rewrites the file; only the trader saves the split.
+
 ## r63 (2026-11-09)
 Buying-power shortfalls are no longer silent: a ready buy skipped for cash (`buy_skipped_cash`), a buy smaller than the size rule (`size_cut_cash`) and candidates priced above the buying power (`pick_skipped_cash`) are logged once per stock per 30 min; `show` (per cycle, vs previous) and `why` (today) count them together with Robinhood's buying-power rejections.
 

@@ -855,16 +855,21 @@ def cmd_show(cycle: str | None = None):
         print(f"\nBuying power (each counted once per stock per 30 min; recorded from r63 on)")
         print(f"  this cycle: {f_(cs)}" + (f"  [{', '.join(cs['skipped_stocks'][:8])}]" if cs["skipped_stocks"] else ""))
         print(f"  previous:   {f_(cp)}")
-    w0, w1 = r["w_before"], r["w_after"]
-    print("\nSignal weights (used only to rank picks; entry and exit rules are fixed)")
-    print(f"  {'signal':<22}{'before':>8}{'after':>8}{'change':>9}")
-    for k in sorted(w1, key=lambda k: -abs(w1[k] - w0.get(k, 0))):
-        d = w1[k] - w0.get(k, 0)
-        mark = ("  now trusted" if w0.get(k, 0) <= 0 < w1[k] else "  now distrusted" if w1[k] < 0 <= w0.get(k, 0)
-                else "")
-        print(f"  {k:<22}{w0.get(k, 0):>+8.2f}{w1[k]:>+8.2f}{d:>+9.2f}{mark}")
     top = lambda w: ", ".join(k for k, _ in sorted(w.items(), key=lambda kv: -kv[1])[:3])
-    print(f"  most trusted before: {top(w0)}\n  most trusted now:    {top(w1)}")
+    for g, label in (("regular", "regular hours, 9:30-16:00"), ("extended", "extended hours: pre, after, overnight")):
+        w0, w1 = r["w_before"][g], r["w_after"][g]
+        n_g = (r.get("groups_n") or {}).get(g, 0)
+        print(f"\nSignal weights, {label} - {n_g} trade(s) this cycle (used only to rank picks in those hours)")
+        if not n_g:
+            print(f"  unchanged; most trusted: {top(w1)}")
+            continue
+        print(f"  {'signal':<22}{'before':>8}{'after':>8}{'change':>9}")
+        for k in sorted(w1, key=lambda k: -abs(w1[k] - w0.get(k, 0))):
+            d = w1[k] - w0.get(k, 0)
+            mark = ("  now trusted" if w0.get(k, 0) <= 0 < w1[k] else "  now distrusted" if w1[k] < 0 <= w0.get(k, 0)
+                    else "")
+            print(f"  {k:<22}{w0.get(k, 0):>+8.2f}{w1[k]:>+8.2f}{d:>+9.2f}{mark}")
+        print(f"  most trusted before: {top(w0)}\n  most trusted now:    {top(w1)}")
     if not r["replay_matches"]:
         print("  (note: the saved weights differ from this replay; they were reset or edited at some point)")
     if r["signals"]:

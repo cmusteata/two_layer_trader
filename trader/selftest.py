@@ -1567,8 +1567,8 @@ def show_tests(base):
     check("show: latest cycle (Mon) vs the previous one (Fri)", r["cycle"] == "2026-11-16" and r["previous"] == "2026-11-13",
           f"{r['cycle']} {r['previous']}")
     check("show: weights before = learned from Friday only; after = the saved weights (replay matches)",
-          r["w_before"] == LM.replay_weights(ts[:2]) and r["replay_matches"]
-          and all(abs(r["w_after"][k] - v) < 1e-9 for k, v in LM.weights().items()))
+          r["w_before"]["regular"] == LM.replay_weights(ts[:2], "regular") and r["replay_matches"]
+          and all(abs(r["w_after"][g][k] - v) < 1e-9 for g in LM.GROUPS for k, v in LM.weights(g).items()))
     a = r["this"]
     check("show: results incl. the Sunday-evening trade; best running total +1.50, given back 1.50",
           a["n"] == 4 and abs(a["net"] + 0.0) < 1e-9 and a["peak"] == 1.5 and a["gave_back"] == 1.5, str(a)[:200])
@@ -1704,12 +1704,12 @@ def _learnmode_tests(base, LM):
     prices.px["CHEAP"] = 19.0                                        # breaks the entry support, bearish
     ctx["CHEAP"] = bad_ctx
     clock["t"] += 31 * 60
-    w_before = dict(LM.weights())
+    w_before = LM.all_weights()
     lt.tick("regular", ["CHEAP"])
     tr = LM.trades()
     check("exits only when the entry location proves bad (support broken + context bearish)",
           "CHEAP" not in b.positions() and tr and "bad entry location" in tr[-1]["why"])
-    check("each closed trade updates what it trusts (feature weights change)", LM.weights() != w_before)
+    check("each closed trade updates what it trusts (feature weights change)", LM.all_weights() != w_before)
     up = [(10 + k * 0.01, 10 + k * 0.01 + 0.2, 10 + k * 0.01 - 0.2, 10 + k * 0.01, 1000, "2026-11-06") for k in range(80)]
     t_up = up[-1][3]                                          # a dip back toward VWAP (r62: within 2 ATR)
     up += [(t_up - 0.05, t_up + 0.05, t_up - 0.2, t_up - 0.12, 900, "2026-11-06"),
@@ -2046,6 +2046,50 @@ def _learnmode_tests(base, LM):
     check("show/why count buying-power shortfalls per cycle (skips, size cuts, unaffordable, Robinhood rejections)",
           (cc["skipped"], cc["size_cut"], cc["unaffordable"], cc["rejected"], cc["skipped_stocks"]) == (2, 1, 4, 1, ["A", "B"]),
           str(cc))
+    # ---- r64: spread must be small next to the normal 5-minute move
+    PAPER_FILE.unlink(missing_ok=True)
+    tight_move = {**strong, "momentum": {**mom_on, "atr": 0.02}}          # 0.2% of a $10 stock
+    sb, t2 = fresh_sb({"NEW": 10.0}, {}, {"NEW": 0.002})                    # 0.2% spread: under the 0.25% cap
+    t2._ctx = lambda s_, px=None: tight_move
+    t2.tick("regular", ["NEW"])
+    waited_ = "NEW" not in sb.positions() and "NEW" in t2.state.get("picks", {})
+    SB.sp = {"NEW": 0.0005}
+    sb.quote_info["NEW"] = {"bid": 9.9975, "ask": 10.0025}
+    clock["t"] += 60
+    t2.tick("regular", ["NEW"])
+    check("spread vs move: 0.20% spread on a 0.20% normal move waits (a wiggle costs the spread); 0.05% buys",
+          waited_ and "NEW" in sb.positions(), str(waited_))
+    # ---- r64: regular and extended hours learn separately; read-only commands never rewrite the file
+    for f in (LM.STATE_FILE, LM.TRADES_FILE, LM.WEIGHTS_FILE):
+        f.unlink(missing_ok=True)
+    ny_ = _ZoneInfo("America/New_York")
+    o_reg = dt.datetime(2026, 11, 16, 11, 0, tzinfo=ny_).timestamp()
+    o_ext = dt.datetime(2026, 11, 16, 21, 0, tzinfo=ny_).timestamp()
+    def tr_(sym, o, ret, feats):
+        return {"status": "closed", "ticker": sym, "id": f"{sym}-{int(o)}", "kind": "pullback in momentum", "entry": 10,
+                "qty": 1, "exit": 10 * (1 + ret / 100), "pnl": ret / 10, "return_pct": ret, "why": "t",
+                "entry_context": {"features": feats},
+                "closed": dt.datetime.fromtimestamp(o + 1800, dt.timezone.utc).isoformat(timespec="minutes")}
+    reg_t = tr_("REG", o_reg, 1.0, {"near_vwap": True})
+    ext_t = tr_("EXT", o_ext, -1.0, {"near_vwap": True})
+    with open(LM.TRADES_FILE, "a") as f_:
+        f_.write(json.dumps(reg_t) + "\n" + json.dumps(ext_t) + "\n")
+    from .common import write_json as _wjw, read_json as _rjw
+    _wjw(LM.WEIGHTS_FILE, {"w": LM.replay_weights([reg_t, ext_t]), "updates": 2})       # a pre-r64 file
+    wr, wx = LM.weights("regular"), LM.weights("extended")
+    untouched = "groups" not in (_rjw(LM.WEIGHTS_FILE) or {})
+    check("weights split by entry time: the evening loss teaches only the extended-hours set",
+          wr["near_vwap"] > 0 > wx["near_vwap"] and wr == LM.replay_weights([reg_t], "regular"), f"{wr['near_vwap']} {wx['near_vwap']}")
+    check("reading the weights (status/show/why) never rewrites the file", untouched)
+    LM.LearnTrader(cfg, PaperBroker(500.0, Prices({})), intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                   clock=lambda: clock["t"])
+    check("the trader itself saves the split at startup", "groups" in (_rjw(LM.WEIGHTS_FILE) or {}))
+    w_reg0 = LM.weights("regular")["near_vwap"]
+    LM.learn_from(tr_("EXT2", o_ext + 60, -2.0, {"near_vwap": True}))
+    check("an extended-hours trade leaves the regular-hours weights alone",
+          LM.weights("regular")["near_vwap"] == w_reg0 and LM.weights("extended")["near_vwap"] < wx["near_vwap"])
+    for f in (LM.STATE_FILE, LM.TRADES_FILE, LM.WEIGHTS_FILE):
+        f.unlink(missing_ok=True)
     PAPER_FILE.unlink(missing_ok=True)                      # the low-cash test account must not carry over
     for f in (LM.STATE_FILE, LM.TRADES_FILE):
         f.unlink(missing_ok=True)

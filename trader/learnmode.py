@@ -48,6 +48,8 @@ UPPER_RANGE = 0.9                 # top 10% of the session's range
 SPREAD_MAX = {"regular": 0.0025, "extended": 0.005}        # (e) quoted spread cap for buys
 SPREAD_EXIT_MAX = {"regular": 0.005, "extended": 0.01}     # discretionary sells wait while wider ...
 SPREAD_EXIT_WAIT_MIN = 30                                  # ... at most 30 min; stops never wait
+SPREAD_ATR_MAX = 0.5              # (r64) buy only if the spread is <= half the 5-minute ATR (normal move)
+GROUPS = ("regular", "extended")  # (r64) separate signal weights for regular and extended hours
 CASH_LOG_MIN = 30                 # a cash shortfall is logged once per stock per 30 min (r63)
 MAX_PICKS = 5                     # candidates watched at once for their pullback (management.learn_max_picks)
 PICK_RESCAN_SECONDS = 60          # when no new candidate qualifies, scan again after a minute (not every loop)
@@ -267,8 +269,37 @@ def bullish(features: dict) -> int:
 
 
 # ---------------------------------------------------------------- learning
-def weights() -> dict:
-    return {**DEFAULT_WEIGHTS, **(read_json(WEIGHTS_FILE) or {}).get("w", {})}
+def group_of_time(when) -> str:
+    """'regular' for 9:30-16:00 New York time, else 'extended' (premarket, after hours, overnight)."""
+    return "regular" if window_of(when) in ("open", "morning", "midday", "afternoon") else "extended"
+
+
+def trade_group(t: dict) -> str:
+    o = opened_at(t)
+    return group_of_time(o) if o else "regular"
+
+
+def _weights_data(persist: bool = False) -> dict:
+    """The weights file, split into regular/extended groups. A file from before r64 (one set for all
+    hours) is rebuilt from the trade history by entry time, so thin-hours trades stop teaching the
+    regular-hours weights."""
+    d = read_json(WEIGHTS_FILE) or {}
+    if d and "groups" not in d:
+        d = {"groups": {g: replay_weights(trades(), g) for g in GROUPS}, "updates": d.get("updates", 0),
+             "updated": now().isoformat(), "migrated": "r64: one set split into regular/extended by entry time"}
+        if persist:                    # only the trading process saves it; status/show/why never write
+            write_json(WEIGHTS_FILE, d)
+            log("weights_split", note="signal weights rebuilt from the trade history: regular and extended hours "
+                                      "now learn separately")
+    return d
+
+
+def weights(group: str = "regular") -> dict:
+    return {**DEFAULT_WEIGHTS, **((_weights_data().get("groups") or {}).get(group) or {})}
+
+
+def all_weights() -> dict:
+    return {g: weights(g) for g in GROUPS}
 
 
 def _update(w: dict, trade: dict) -> dict:
@@ -286,9 +317,15 @@ def _update(w: dict, trade: dict) -> dict:
 def learn_from(trade: dict) -> dict:
     """After a closed trade: features present at entry gain weight if the trade made money, lose
     weight if it lost (scaled by the % result). Small steps, never more than +-3."""
-    w = _update(weights(), trade)
-    d = read_json(WEIGHTS_FILE) or {}
-    write_json(WEIGHTS_FILE, {"w": w, "updates": d.get("updates", 0) + 1, "updated": now().isoformat()})
+    g = trade_group(trade)
+    raw = read_json(WEIGHTS_FILE) or {}
+    if raw and "groups" not in raw:               # first close after the upgrade: the rebuild includes it
+        return weights(g)
+    w = _update(weights(g), trade)
+    d = _weights_data(persist=True)
+    d.setdefault("groups", {})[g] = w
+    d["updates"], d["updated"] = d.get("updates", 0) + 1, now().isoformat()
+    write_json(WEIGHTS_FILE, d)
     return w
 
 
@@ -383,6 +420,7 @@ class LearnTrader:
         self._batch_cache = None
         self.daily = daily_loader or _default_daily
         self.state = read_json(STATE_FILE) or {"positions": {}, "pick": None, "picks": {}}
+        _weights_data(persist=True)                       # split old weights (pre-r64) before any trade closes
         self._bars_cache: dict = {}
 
     def _save(self):
@@ -528,7 +566,7 @@ class LearnTrader:
         pre.sort(reverse=True)
         top = [sym for _, sym in pre[:20]] or cands[:20]
         q = self.broker.quotes(top)
-        w, scored, too_dear = weights(), [], []
+        w, scored, too_dear = weights(self._kind(session)), [], []
         for sym in top:
             px = q.get(sym)
             if px and px * 1.003 > cash:
@@ -739,6 +777,17 @@ class LearnTrader:
             last = (self.state.setdefault("spread_logged", {})).get(sym, 0)
             if self.clock() - last > 1800:
                 log("buy_waiting", ticker=sym, why=f"spread {sp:.2%} is over the {cap:.2%} cap ({self._kind(session)} hours)")
+                self.state["spread_logged"][sym] = self.clock()
+            return
+        atr_pct = (m.get("atr") or 0) / px if px else 0
+        r_max = float((self.cfg.get("management") or {}).get("spread_atr_max", SPREAD_ATR_MAX))
+        if sp is not None and atr_pct > 0 and sp > r_max * atr_pct:
+            # (r64) the spread must be small next to the stock's normal 5-minute move; overnight on 11-10 it was
+            # 1-3x the move, so every normal wiggle triggered an exit that lost the spread (8 of 8 trades)
+            last = (self.state.setdefault("spread_logged", {})).get(sym, 0)
+            if self.clock() - last > 1800:
+                log("buy_waiting", ticker=sym, why=f"spread {sp:.2%} is over half the normal 5-min move "
+                                                   f"({atr_pct:.2%}): a wiggle would cost the spread")
                 self.state["spread_logged"][sym] = self.clock()
             return
         cash_now = self.broker.cash()
@@ -1024,13 +1073,14 @@ def summary() -> str:
     ts = trades()
     closed = [t for t in ts if t.get("status") == "closed" and t.get("exit")]
     st = read_json(STATE_FILE) or {}
-    w = weights()
-    top = sorted(w.items(), key=lambda kv: -kv[1])
+    top = sorted(weights("regular").items(), key=lambda kv: -kv[1])
+    top_x = sorted(weights("extended").items(), key=lambda kv: -kv[1])
     return (f"open: {', '.join(st.get('positions', {})) or 'none'}; size: {shares_per_position()[0]} share(s); "
             f"closed: {len(closed)}, net "
-            f"${sum(t['pnl'] for t in closed):+.2f}; most trusted signals: "
+            f"${sum(t['pnl'] for t in closed):+.2f}; most trusted signals (regular hours): "
             + ", ".join(f"{k} {v:+.2f}" for k, v in top[:3]) + "; least: "
-            + ", ".join(f"{k} {v:+.2f}" for k, v in top[-2:]))
+            + ", ".join(f"{k} {v:+.2f}" for k, v in top[-2:])
+            + "; extended hours: " + ", ".join(f"{k} {v:+.2f}" for k, v in top_x[:3]))
 
 
 # ---------------------------------------------------------------- `show`: what changed since the previous cycle
@@ -1065,11 +1115,12 @@ def closed_at(t: dict) -> float | None:
         return None
 
 
-def replay_weights(ts: list) -> dict:
-    """Weights after learning from these trades, in order, starting from the defaults."""
+def replay_weights(ts: list, group: str | None = None) -> dict:
+    """Weights after learning from these trades, in order, starting from the defaults (only the
+    trades of one group - regular/extended hours by entry time - when given)."""
     w = dict(DEFAULT_WEIGHTS)
     for t in ts:
-        if t.get("status") == "closed" and t.get("exit"):
+        if t.get("status") == "closed" and t.get("exit") and (group is None or trade_group(t) == group):
             w = _update(w, t)
     return w
 
@@ -1229,9 +1280,9 @@ def compare(cycle: str | None = None, events: list | None = None, max_stocks: in
     if cycle not in days:
         return {"error": f"no closed trades in cycle {cycle}; cycles with trades: {', '.join(days)}"}
     prev = ([d for d in days if d < cycle] or [None])[-1]
-    w0 = replay_weights([t for t in ts if cycle_of(t["closed"]) < cycle])
-    w1 = replay_weights([t for t in ts if cycle_of(t["closed"]) <= cycle])
-    stored = (read_json(WEIGHTS_FILE) or {}).get("w", {})
+    w0 = {g: replay_weights([t for t in ts if cycle_of(t["closed"]) < cycle], g) for g in GROUPS}
+    w1 = {g: replay_weights([t for t in ts if cycle_of(t["closed"]) <= cycle], g) for g in GROUPS}
+    stored = (_weights_data().get("groups") or {})
     in_cycle = [t for t in ts if cycle_of(t["closed"]) == cycle]
     prev_ts = [t for t in ts if prev and cycle_of(t["closed"]) == prev]
     events = events or []
@@ -1246,6 +1297,9 @@ def compare(cycle: str | None = None, events: list | None = None, max_stocks: in
             "cash": cash_counts(events, cycle), "cash_prev": cash_counts(events, prev) if prev else None,
             "equity": equity, "windows": window_record(in_cycle), "windows_all": window_record(ts),
             "w_before": w0, "w_after": w1,
-            "replay_matches": cycle != days[-1] or all(abs(w1.get(k, 0) - v) < 1e-6 for k, v in stored.items()),
+            "replay_matches": cycle != days[-1] or all(abs(w1[g].get(k, 0) - v) < 1e-6
+                                                       for g in GROUPS for k, v in (stored.get(g) or {}).items()),
+            "groups_n": {g: sum(1 for t in ts if t.get("exit") and cycle_of(t["closed"]) == cycle and trade_group(t) == g)
+                         for g in GROUPS},
             "signals": signal_results(in_cycle), "lessons": new_lessons,
             "plan": plan_check(ts, cycle, events, max_stocks), "cycles": days}
