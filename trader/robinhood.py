@@ -812,6 +812,42 @@ class RobinhoodBroker(Broker):
             out[sym] = px
         return out
 
+    def index_change(self, symbol: str = "VIX") -> float | None:
+        """(r69) % change of an index (e.g. VIX) vs its previous daily close; ids and closes cached."""
+        import datetime as _dt
+        cache = self.__dict__.setdefault("_index_cache", {})
+        c = cache.get(symbol) or {}
+        if not c.get("id"):
+            d = self._rh("get_indexes", {"symbols": symbol})
+            for x in _walk(d):
+                if str(x.get("symbol", "")).upper() == symbol.upper() and x.get("id"):
+                    c["id"] = x["id"]
+            cache[symbol] = c
+        if not c.get("id"):
+            return None
+        today = _dt.date.today().isoformat()
+        if c.get("prev_day") != today:
+            end = _dt.datetime.now(_dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+            h = self._rh("get_index_historicals", {"instrument_ids": [c["id"]], "interval": "day",
+                                                   "start_time": (end - _dt.timedelta(days=10)).isoformat().replace("+00:00", "Z"),
+                                                   "end_time": end.isoformat().replace("+00:00", "Z")})
+            closes = [(_get(x, ["begins_at"]), _num(x, ["close_value", "close_price", "close", "value"]))
+                      for x in _walk(h) if not x.get("interpolated")]
+            closes = sorted((t, v) for t, v in closes if t and v)
+            c["prev"], c["prev_day"] = (closes[-1][1] if closes else None), today
+        q = self._rh("get_index_quotes", {"instrument_ids": [c["id"]]})
+        val = next((_num(x, ["value"]) for x in _walk(q) if x.get("instrument_id") == c["id"]), None)
+        return (val / c["prev"] - 1) * 100 if val and c.get("prev") else None
+
+    def crypto_change(self, pair: str = "BTC-USD") -> float | None:
+        """(r69) % change of a crypto pair: mark price vs the day's open."""
+        d = self._rh("get_crypto_quotes", {"symbols": [pair]})
+        for x in _walk(d):
+            m, o = _num(x, ["mark_price"]), _num(x, ["open_price"])
+            if m and o:
+                return (m / o - 1) * 100
+        return None
+
     def prev_close(self, t):
         """Previous session's close from the latest quote (for the day's % change)."""
         return (getattr(self, "quote_info", {}).get(t) or {}).get("prev_close")

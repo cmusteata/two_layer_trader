@@ -135,7 +135,8 @@ def summarize(recs: list) -> dict:
         if i.get("kind"):
             ctx.setdefault(f"{i['kind']}|{i.get('group')}|{i.get('daytype')}", []).append(r)
     return {"all": agg(recs), "regime": split("regime"), "leader": split("leader"), "group": split("group"),
-            "kind": split("kind"), "daytype": split("daytype"), "context": {k: agg(v) for k, v in ctx.items()},
+            "kind": split("kind"), "daytype": split("daytype"), "macro_side": split("macro_side"),
+            "context": {k: agg(v) for k, v in ctx.items()},
             "n": len(recs)}
 
 

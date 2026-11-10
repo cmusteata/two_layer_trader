@@ -18,13 +18,24 @@ SPY_DOWN_PCT = -0.3                        # SPY this far down on the day = down
 CONFIRM_READINGS = 2                       # a new day type needs 2 readings in a row (every 5 min)
 
 
-def classify(breadth: float | None, spy_pct: float | None) -> str:
-    """'up', 'down' or 'neutral' from breadth and SPY's change on the day (unknown -> neutral)."""
+MACRO_STRONG = 0.5                         # (r69) macro risk-appetite score this strong tips the day
+
+
+def classify(breadth: float | None, spy_pct: float | None, macro: float | None = None) -> str:
+    """'up', 'down' or 'neutral' from breadth, SPY's day change and (r69) the macro risk-appetite score.
+    Down: breadth <= 40%, SPY <= -0.3%, or macro <= -0.5. Up: breadth >= 55% with SPY >= 0 and macro not
+    risk-off, or macro >= +0.5 with breadth >= 45%. Without breadth, a strong macro score decides."""
     if breadth is None:
+        if macro is not None and macro >= MACRO_STRONG:
+            return "up"
+        if macro is not None and macro <= -MACRO_STRONG:
+            return "down"
         return "neutral"
-    if breadth <= DOWN_BREADTH or (spy_pct is not None and spy_pct <= SPY_DOWN_PCT):
+    if breadth <= DOWN_BREADTH or (spy_pct is not None and spy_pct <= SPY_DOWN_PCT) \
+            or (macro is not None and macro <= -MACRO_STRONG):
         return "down"
-    if breadth >= UP_BREADTH and (spy_pct is None or spy_pct >= 0):
+    if (breadth >= UP_BREADTH and (spy_pct is None or spy_pct >= 0) and (macro is None or macro > -0.2)) \
+            or (macro is not None and macro >= MACRO_STRONG and breadth >= 0.45):
         return "up"
     return "neutral"
 

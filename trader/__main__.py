@@ -920,7 +920,7 @@ def cmd_show(cycle: str | None = None):
                 best = max(pols.items(), key=lambda kv: kv[1]["avg"]) if pols else None
                 if best:
                     print(f"    {key:<30} n={best[1]['n']:>4}  live {live['avg'] if live else 0:+.3f}%   best {best[0]} {best[1]['avg']:+.3f}%")
-        for key, label in (("regime", "market"), ("leader", "leader"), ("group", "hours")):
+        for key, label in (("regime", "market"), ("macro_side", "macro"), ("leader", "leader"), ("group", "hours")):
             parts = []
             for k, agg in sh_a[key].items():
                 live = agg.get(LS.LIVE_RULE)
@@ -993,6 +993,10 @@ def cmd_status_learning():
           f"(up to {PB.MAX_POSITIONS[PB.mode('regular', dt_)]} positions); extended hours: defensive (up to 3)")
     for key, v in sorted((st.get("policies") or {}).items()):
         print(f"  exits {key:<28} {v.get('policy'):<11} {v.get('why', '')[:70]}")
+    mc = st.get("macro") or {}
+    if mc:
+        from . import macro as MC
+        print(f"Macro:       {mc.get('side')} ({mc.get('score')}): {MC.describe(mc.get('ch') or {})[:150]}")
     o = st.get("orb") or {}
     if o.get("cycle"):
         print(f"Opening:     {len(o.get('range', {}))} gappers ranged, {len(o.get('done', []))} setups taken or shadowed today")

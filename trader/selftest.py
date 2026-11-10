@@ -1598,6 +1598,26 @@ def playbook_tests(base):
     check("day type needs 2 agreeing readings to change (no flip on one dip)",
           a1 == ("up", True) and a2 == ("up", False) and a3 == ("up", False) and a4 == ("up", False) and a5 == ("down", True),
           str([a1, a2, a3, a4, a5]))
+    # -- (r69) macro risk appetite
+    from . import macro as MC
+    fri = {"SPY": 0.21, "QQQ": 1.63, "IWM": 0.32, "HYG": -0.02, "RSP": -0.61, "XLY": 2.36, "XLP": 0.0, "IEF": -0.17, "SHY": -0.08}
+    mon = {"SPY": 0.89, "QQQ": 1.00, "IWM": 1.39, "HYG": 0.18, "RSP": 1.23, "XLY": 1.35, "XLP": 0.0, "IEF": 0.20, "SHY": 0.01}
+    tue = {"SPY": -0.63, "QQQ": -0.92, "IWM": -0.95, "HYG": -0.39, "RSP": -0.51, "XLY": -1.14, "XLP": 0.0, "IEF": -0.70, "SHY": -0.25}
+    sf, sm, stt = MC.score(fri)[0], MC.score(mon)[0], MC.score(tue)[0]
+    check("macro score at 9:25 on the real days: Fri and Mon risk-on, Tue risk-off (credit, consumer, 10Y yield spike)",
+          sf >= 0.3 and sm >= 0.3 and stt <= -0.3 and MC.side(stt) == "risk-off", f"{sf} {sm} {stt}")
+    check("macro tips the day type: neutral breadth + strong risk-on = up; risk-off overrides breadth; no breadth -> macro",
+          PB.classify(0.5, 0.1, 0.7) == "up" and PB.classify(0.6, 0.1, -0.6) == "down" and PB.classify(None, None, 0.6) == "up"
+          and PB.classify(0.5, 0.1, 0.1) == "neutral" and PB.classify(0.7, 0.3) == "up")
+
+    class MB:
+        quote_info = {"SPY": {"price": 601.0, "prev_close": 600.0}, "HYG": {"price": 77.0, "prev_close": 77.5}}
+        def quotes(self, t): return {}
+        def index_change(self, s_): return 6.0
+        def crypto_change(self, p_): return -2.0
+    chm = MC.changes(MB())
+    check("macro readings: ETF quotes (even slightly old), VIX index change and bitcoin from the broker",
+          abs(chm["SPY"] - 1 / 6) < 1e-6 and chm["VIX"] == 6.0 and chm["BTC"] == -2.0 and "HYG" in chm, str(chm))
     # -- exit policies
     ps = {}
     e1 = PB.policy_exit("patient", 100, 99.4, 5, 600, ps)
@@ -1755,6 +1775,19 @@ def playbook_tests(base):
     check("the day turns down (2 readings): the open patient trade switches to the fast exit",
           tr._daytype() == "down" and tr.state["positions"].get("HELD", {}).get("policy") == "fast",
           f"{tr._daytype()} {tr.state['positions'].get('HELD', {}).get('policy')}")
+    # (r69) macro decides a neutral-breadth day: 6 of 12 up (50%) + strong risk-on macro -> up
+    b = broker({**uni, "SPY": 600.6}, {**{s_: (9.9 if k < 6 else 10.1) for k, s_ in enumerate(uni)}, "SPY": 600.0})
+    tr = trader(b)
+    tr._macro_read = lambda: 0.7
+    at(10, 0)
+    tr.tick("regular", list(uni))
+    up_by_macro = tr._daytype()
+    b = broker({**uni, "SPY": 600.6}, {**{s_: (9.9 if k < 6 else 10.1) for k, s_ in enumerate(uni)}, "SPY": 600.0})
+    tr = trader(b)
+    tr._macro_read = lambda: 0.0
+    tr.tick("regular", list(uni))
+    check("with 50% breadth the day is neutral, but up when macro risk appetite is strong (+0.7)",
+          up_by_macro == "up" and tr._daytype() == "neutral", f"{up_by_macro} {tr._daytype()}")
     # Fridays: keep trading, still flat for the weekend
     fri = lambda h, m: dt.datetime(2026, 11, 13, h, m, tzinfo=ny)
     fr = [LM.friday_rule(fri(*x), playbook=True) for x in ((14, 45), (15, 35), (15, 51), (17, 0), (19, 35), (19, 46))]

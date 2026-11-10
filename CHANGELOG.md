@@ -1,5 +1,8 @@
 # Changelog
 
+## r69 (2026-11-10)
+Macro risk appetite (`trader/macro.py`), read every 5 min with the market check, also before the open: SPY, QQQ, IWM, RSP-SPY (breadth), HYG (credit), XLY-XLP (consumer), IEF/SHY/TLT (10Y/2Y proxies, curve), VIX (index quote vs previous daily close), bitcoin (crypto quote), USO (oil proxy for CL, recorded). Score in [-1, +1] from votes; it joins breadth and SPY in the day type: macro <= -0.5 makes a down day, >= +0.5 with breadth >= 45% an up day, and without breadth (early premarket) a strong macro score decides. On 11-06/09/10 the 9:25 reading separated the days (credit, consumer and a 10Y yield spike agreed with the down day; bitcoin and oil did not). Logged as `macro`; stored on every shadow trade (macro side) so `show` measures its value; shown in `status`.
+
 ## r68 (2026-11-10)
 The playbook (`trader/playbook.py`, default `exit_mode: policy`; `regime`/`classic` kept for rollback), from the 11-06/09/10 analyses:
 - Trend awareness: day type every 5 min from breadth (share of watched stocks above yesterday's close; premarket: gapping up) and SPY's day change: up (>=55%, SPY >= 0), down (<=40% or SPY <= -0.3%), neutral; 2 agreeing readings to change. A turn to down moves open trades to faster exits.

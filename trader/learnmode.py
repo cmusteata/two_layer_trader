@@ -566,13 +566,14 @@ class LearnTrader:
         self._daymap = daymap
         breadth = up / n if n >= 10 else None
         self._breadth = (breadth, up, n) if breadth is not None else None
-        reading = PB.classify(breadth, daymap.get("SPY"))
+        mscore = self._macro_read()
+        reading = PB.classify(breadth, daymap.get("SPY"), mscore)
         st = self.state.setdefault("daytype", {})
         before = st.get("type")
         typ, changed = PB.update_daytype(st, reading, cycle_of(self.clock()))
         if changed:
             log("day_type", type=typ, was=before, breadth=round(breadth, 2) if breadth is not None else None,
-                stocks=n, spy_day_pct=round(daymap["SPY"], 2) if "SPY" in daymap else None,
+                stocks=n, spy_day_pct=round(daymap["SPY"], 2) if "SPY" in daymap else None, macro=mscore,
                 mode_regular=PB.mode("regular", typ))
             if before and typ != before:
                 for sym, p in self.state["positions"].items():          # the day turned: adapt open trades
@@ -582,6 +583,26 @@ class LearnTrader:
                         p["policy"], p["pstate"] = new, {}
             self._save()
         return typ
+
+    def _macro_read(self) -> float | None:
+        """(r69) Macro risk appetite (SPY, QQQ, IWM, RSP, HYG, XLY/XLP, IEF/SHY/TLT, VIX, BTC, USO), every 5 min
+        with the market check; logged every 30 min and on a change of side."""
+        from . import macro as MC
+        try:
+            ch = MC.changes(self.broker)
+        except Exception as e:
+            log("macro_error", error=repr(e)[:120])
+            return (self.state.get("macro") or {}).get("score")
+        sc, votes = MC.score(ch)
+        prev = self.state.get("macro") or {}
+        self.state["macro"] = {"score": sc, "side": MC.side(sc), "ch": {k: round(v, 3) for k, v in ch.items()},
+                               "votes": votes, "at": self.clock()}
+        if MC.side(sc) != prev.get("side") or self.clock() - prev.get("logged", 0) >= 1800:
+            log("macro", score=sc, side=MC.side(sc), detail=MC.describe(ch)[:300])
+            self.state["macro"]["logged"] = self.clock()
+        else:
+            self.state["macro"]["logged"] = prev.get("logged", 0)
+        return sc
 
     def _policy_for(self, kind: str, group: str) -> str:
         """(r68) The exit policy for a context, chosen from shadow results (default until enough data)."""
@@ -712,6 +733,8 @@ class LearnTrader:
             sp = self._spread(sym)
             cost = round(sp * 100, 4) if sp is not None else (0.05 if group == "regular" else 0.15)
             inf = {"kind": kind, "group": group, "daytype": self._daytype(), "regime": self._daytype(),
+                   "macro": (self.state.get("macro") or {}).get("score"),
+                   "macro_side": (self.state.get("macro") or {}).get("side"),
                    "window": window_of(self.clock()), "leader": True, "spread_pct": cost,
                    "day_pct": round((getattr(self, "_daymap", {}) or {}).get(sym, 0), 2), **(info or {})}
             opened[key] = LS.new(sym, self.clock(), px, cost, inf, stop_px=stop_px,
@@ -820,6 +843,8 @@ class LearnTrader:
                 ek = PB.entry_kind(kind, self._daytype())
                 opened[sym] = LS.new(sym, self.clock(), px, cost, {
                     "kind": ek, "daytype": self._daytype(),
+                    "macro": (self.state.get("macro") or {}).get("score"),
+                    "macro_side": (self.state.get("macro") or {}).get("side"),
                     "regime": regime, "group": kind, "window": window_of(self.clock()), "leader": bool(lead),
                     "day_pct": round(day, 2) if day is not None else None, "vs_spy": round(vs, 2) if vs is not None else None,
                     "vwap_atr": round(m["vwap_atr"], 2) if m.get("vwap_atr") is not None else None,

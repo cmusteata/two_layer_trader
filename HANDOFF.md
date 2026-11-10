@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.10-r68)
+# Two-Layer Trader: Handoff (version 2026.11.10-r69)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -30,6 +30,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Trade
 
 ## The playbook (r68, `trader/playbook.py`, default `exit_mode: policy`)
 - **Day type** every 5 min: breadth (share of watched stocks above yesterday's close; premarket = gapping up) + SPY day %: up (>=55%, SPY>=0) / down (<=40% or SPY<=-0.3%) / neutral; 2 readings to change (`state["daytype"]`, event `day_type`).
+- **Macro (r69, `macro.py`):** SPY/QQQ/IWM, RSP-SPY, HYG, XLY-XLP, IEF/SHY/TLT (10Y/2Y proxies; IEF <= -0.3% = yield spike), VIX (index), BTC (crypto), USO (recorded) -> score [-1,+1]; day type: macro <= -0.5 -> down, >= +0.5 with breadth >= 45% -> up; premarket without breadth -> macro decides. `state["macro"]`, event `macro`.
 - **Modes:** full = regular hours on up/neutral days (max 15 positions); defensive = down days and all extended hours (max 3, tightest spreads, bid entries cancelled after 1/3 min, fast exits). Giving back half the day's best -> max 3 (never 0).
 - **Opening (up/neutral):** 9:20-9:29 premarket starters (3 strongest gappers >=1%, active, spread<=0.5%); 9:30-9:35 record ranges from quotes; 9:35-11:00 breakout above range high -> buy at the ask, stop range low (max -3%), hold to 15:55 (`state["orb"]`).
 - **Exit policies:** patient (judge 15 min: cut<=-0.5% / trail 1%; -1% emergency; 120 min), fast (1 min, -0.2%, trail 0.5%), fast_ext (3 min, cut at a loss, trail 0.1%), hold_close (structural stop, sell 15:55). Defaults: momentum->patient, defensive->fast/fast_ext, opening->hold_close. Day turns down: patient->fast, hold_close->patient.
@@ -98,4 +99,4 @@ Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (t
 `universe.py` lists/filters/refresh; `usage.py` Claude budget/backup; `analyst.py` Claude calls (plans, reviews, explanations);
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
-`selftest.py` ~329 checks (`python -m trader test`).
+`selftest.py` ~333 checks (`python -m trader test`).
