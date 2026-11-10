@@ -3,8 +3,13 @@
 This is a LIVE trading system (Robinhood agentic account, real money). Read HANDOFF.md first.
 
 ## Working agreement
-- Keep replies short. Don't fix things that weren't asked: propose, then wait for a go-ahead.
-- Batch requested changes into one build.
+- Keep replies short.
+- The user's standing instruction (2026-11-10): improve the trader on your own. Analyse the data, decide,
+  build, test and ship rule changes without asking for a go-ahead; the user only provides resources.
+- The trader must trade every day and every session (regular, premarket, after hours, overnight) so it keeps
+  learning. Never add rules that switch trading off; manage risk with size, number of positions, stops,
+  order type and context-specific exits. Base changes on data (shadow trades, bar replays), not on one session.
+- Batch changes into one build.
 - Never place, cancel, or modify orders, and never call Robinhood write tools yourself.
 - Never start, stop, or restart the trader. The user restarts it after reviewing the build.
 - Never commit secrets or records: .robinhood_*.json, config.yaml, data/ (see .gitignore).

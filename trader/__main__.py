@@ -912,6 +912,14 @@ def cmd_show(cycle: str | None = None):
                                         key=lambda n: -sh_a["all"][n]["avg"])[:6]
         for n in names:
             print(f"  {n:<30}{f_(sh_c['all'].get(n)):>26}{f_(sh_a['all'].get(n)):>22}")
+        if sh_a.get("context"):
+            print("  by context (entry kind | hours | day type): live policy and the best policy so far")
+            for key, agg in sorted(sh_a["context"].items()):
+                live = agg.get(LS.LIVE_RULE)
+                pols = {n: agg[n] for n in LS.POLICY_RULES if n in agg}
+                best = max(pols.items(), key=lambda kv: kv[1]["avg"]) if pols else None
+                if best:
+                    print(f"    {key:<30} n={best[1]['n']:>4}  live {live['avg'] if live else 0:+.3f}%   best {best[0]} {best[1]['avg']:+.3f}%")
         for key, label in (("regime", "market"), ("leader", "leader"), ("group", "hours")):
             parts = []
             for k, agg in sh_a[key].items():
@@ -979,8 +987,15 @@ def cmd_status_learning():
         lim = rec["n"] >= LM.WINDOW_MIN_TRADES and rec["net"] < 0
         print(f"Time window: {win}: {rec['n']} trades so far, net ${rec['net']:+.2f}"
               + (f" -> at most {LM.WINDOW_LOSING_MAX} positions while in it" if lim else ""))
-    print(f"Market:      {st.get('regime', '?')} (exits: " + ("stop -1%, trail 1% after +1%, max 120 min)"
-          if st.get("regime") == "up" else "take +0.3%, stop -0.25%, max 15 min)"))
+    from . import playbook as PB
+    dt_ = (st.get("daytype") or {}).get("type") or "neutral"
+    print(f"Day type:    {dt_}   -> regular hours: {PB.mode('regular', dt_)} mode "
+          f"(up to {PB.MAX_POSITIONS[PB.mode('regular', dt_)]} positions); extended hours: defensive (up to 3)")
+    for key, v in sorted((st.get("policies") or {}).items()):
+        print(f"  exits {key:<28} {v.get('policy'):<11} {v.get('why', '')[:70]}")
+    o = st.get("orb") or {}
+    if o.get("cycle"):
+        print(f"Opening:     {len(o.get('range', {}))} gappers ranged, {len(o.get('done', []))} setups taken or shadowed today")
     from . import learnshadow as LS
     sa = LS.summarize(LS.done())["all"].get(LS.LIVE_RULE)
     print(f"Shadow:      {len(LS.load_open())} open, " + (f"{sa['n']} closed, live rule {sa['avg']:+.3f}% avg" if sa else "none closed yet"))

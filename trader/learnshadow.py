@@ -38,9 +38,16 @@ def save_open(d: dict) -> None:
     write_json(OPEN_FILE, d)
 
 
-def new(sym: str, t: float, px: float, cost_pct: float, info: dict) -> dict:
-    return {"sym": sym, "t": t, "px": px, "hi": px, "cost": cost_pct, "info": info,
-            "rules": {n: None for n in list(RULES) + [LIVE_RULE]}}
+POLICY_RULES = ("patient", "fast", "fast_ext", "hold_close")    # (r68) the playbook's exit policies
+
+
+def new(sym: str, t: float, px: float, cost_pct: float, info: dict, stop_px: float | None = None,
+        live_policy: str | None = None) -> dict:
+    """A virtual entry. With `live_policy` (r68) the live rule's result is the result of the policy the
+    trader would use in this context; the four playbook policies are scored on every shadow."""
+    return {"sym": sym, "t": t, "px": px, "hi": px, "cost": cost_pct, "info": info, "stop_px": stop_px,
+            "live_policy": live_policy, "pstate": {n: {} for n in POLICY_RULES},
+            "rules": {n: None for n in list(RULES) + list(POLICY_RULES) + [LIVE_RULE]}}
 
 
 def _rule(kind, a, b, lim, ret, hi_ret, held):
@@ -60,15 +67,25 @@ def _rule(kind, a, b, lim, ret, hi_ret, held):
     return None
 
 
-def step(sh: dict, t: float, px: float, regime: str, regime_exit) -> bool:
+def step(sh: dict, t: float, px: float, regime: str, regime_exit, now_hm: int | None = None,
+         regular_now: bool = True) -> bool:
     """Advance one shadow by one price; True once every rule has closed (or the horizon is reached)."""
+    from . import playbook as PB
     held = (t - sh["t"]) / 60
     sh["hi"] = max(sh["hi"], px)
     ret, hi_ret = (px / sh["px"] - 1) * 100, (sh["hi"] / sh["px"] - 1) * 100
     for name, (kind, a, b, lim) in RULES.items():
         if sh["rules"][name] is None:
             sh["rules"][name] = _rule(kind, a, b, lim, ret, hi_ret, held)
-    if sh["rules"][LIVE_RULE] is None and regime_exit(sh["px"], px, sh["hi"], held, regime) is not None:
+    for name in POLICY_RULES:
+        if name in sh["rules"] and sh["rules"][name] is None:
+            ps = sh.setdefault("pstate", {}).setdefault(name, {})
+            if PB.policy_exit(name, sh["px"], px, held, now_hm if now_hm is not None else 0, ps,
+                              stop_px=sh.get("stop_px"), regular_now=regular_now and now_hm is not None):
+                sh["rules"][name] = ret
+    if sh.get("live_policy") in sh["rules"]:
+        sh["rules"][LIVE_RULE] = sh["rules"][sh["live_policy"]]
+    elif sh["rules"][LIVE_RULE] is None and regime_exit(sh["px"], px, sh["hi"], held, regime) is not None:
         sh["rules"][LIVE_RULE] = ret
     if held >= HORIZON_MIN:
         for name in sh["rules"]:
@@ -105,14 +122,21 @@ def summarize(recs: list) -> dict:
     """{rule: {"n", "avg", "won"}} plus the same split by market direction, leaders and hours."""
     def agg(rs):
         out = {}
-        for n in list(RULES) + [LIVE_RULE]:
+        for n in list(RULES) + list(POLICY_RULES) + [LIVE_RULE]:
             v = [r["res"][n] for r in rs if r["res"].get(n) is not None]
             if v:
                 out[n] = {"n": len(v), "avg": sum(v) / len(v), "won": sum(1 for x in v if x > 0) / len(v)}
         return out
     split = lambda key: {k: agg([r for r in recs if r["info"].get(key) == k])
                          for k in sorted({r["info"].get(key) for r in recs if r["info"].get(key) is not None}, key=str)}
-    return {"all": agg(recs), "regime": split("regime"), "leader": split("leader"), "group": split("group"), "n": len(recs)}
+    ctx = {}
+    for r in recs:
+        i = r["info"]
+        if i.get("kind"):
+            ctx.setdefault(f"{i['kind']}|{i.get('group')}|{i.get('daytype')}", []).append(r)
+    return {"all": agg(recs), "regime": split("regime"), "leader": split("leader"), "group": split("group"),
+            "kind": split("kind"), "daytype": split("daytype"), "context": {k: agg(v) for k, v in ctx.items()},
+            "n": len(recs)}
 
 
 def live_rule_ok() -> tuple[bool, str]:

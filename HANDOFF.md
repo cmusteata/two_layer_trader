@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.10-r67)
+# Two-Layer Trader: Handoff (version 2026.11.10-r68)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -25,7 +25,19 @@ Updating: Claude Code edits the repository in place; the user restarts the trade
 `go --live --code` (start/restart; always live), `python -m trader` (status), `watch` (live feed),
 `why` (today: picks, buys by kind, exits by reason, failed orders), `show [YYYY-MM-DD]` (what was learned this cycle vs the previous one: results, weight changes, signal results, new lessons, plan check), `stop`, `report`, `lessons`, `bars --live` (read-only Robinhood bars check).
 
-## What runs now: momentum learning mode (`trader/learnmode.py`)
+## Standing instruction (2026-11-10)
+Improve the trader on my own: analyse, decide, build, ship without asking. Trade every day and every session; never add rules that switch trading off; manage risk by size, positions, stops, order type, context exits.
+
+## The playbook (r68, `trader/playbook.py`, default `exit_mode: policy`)
+- **Day type** every 5 min: breadth (share of watched stocks above yesterday's close; premarket = gapping up) + SPY day %: up (>=55%, SPY>=0) / down (<=40% or SPY<=-0.3%) / neutral; 2 readings to change (`state["daytype"]`, event `day_type`).
+- **Modes:** full = regular hours on up/neutral days (max 15 positions); defensive = down days and all extended hours (max 3, tightest spreads, bid entries cancelled after 1/3 min, fast exits). Giving back half the day's best -> max 3 (never 0).
+- **Opening (up/neutral):** 9:20-9:29 premarket starters (3 strongest gappers >=1%, active, spread<=0.5%); 9:30-9:35 record ranges from quotes; 9:35-11:00 breakout above range high -> buy at the ask, stop range low (max -3%), hold to 15:55 (`state["orb"]`).
+- **Exit policies:** patient (judge 15 min: cut<=-0.5% / trail 1%; -1% emergency; 120 min), fast (1 min, -0.2%, trail 0.5%), fast_ext (3 min, cut at a loss, trail 0.1%), hold_close (structural stop, sell 15:55). Defaults: momentum->patient, defensive->fast/fast_ext, opening->hold_close. Day turns down: patient->fast, hold_close->patient.
+- **Self-tuning:** per context (kind|hours|day type) the live policy is the shadow-best if it beats the default by 0.05%/trade with 50+ results each (`PB.choose`, event `policy_choice`, `state["policies"]`).
+- **Fridays:** buys until 3:30 pm and in after hours; flat 3:50-4 pm and 7:45-8 pm.
+- Evidence (11-06/09/10 replays): breakouts on gap-ups +2.4%/trade (41, both up days positive, none on the down day); premarket at 9:25 +1.6%; holding to 15:55 beat 11:00/12:30 exits and tight trails; extended hours and down days negative under every exit (traded defensively to keep learning).
+
+## Older learning-mode rules (`trader/learnmode.py`; still used for momentum picks and by exit_mode classic/regime)
 - **Universe:** the user's Robinhood list(s) (`get_watchlists`, `get_watchlist_items`), stocks/ETFs only; generic filters (price >= $2, one share fits, >= $20M/day, daily range 1.5-8%; no top-N cut for user lists). Re-read every 30 min (`universe.refresh`); new day rebuilds. Stocks not eligible overnight (`get_equity_tradability`) stay in the universe but are skipped 8 pm-7 am.
 - **Bars:** Robinhood `get_equity_historicals` (interval `5minute`, `bounds` = `24_5`, fallback `extended`, then Yahoo). Answers must stay under 1 MB (~5,000 bars): requests are sized (`MAX_BARS_PER_CALL` 2400; scan uses a 30-hour lookback, ~6 stocks per call; 7-day context 1 stock per call) and halved if rejected. Yahoo has NO premarket/overnight volume, so a Yahoo fallback makes every stock "too thin" outside 9:30-4 (logged as `bars_fallback`/`bars_error`). Before r60 the scan always fell back to Yahoo: no premarket entries and none before 10:00. Session keys: `YYYY-MM-DD`, `... pre`, `... post`, `... night` (8 pm-4 am).
 - **Leaders only (r66):** a pick needs momentum on, volume rising, day gain >= 1% and >= 1 point over SPY (quote previous close); ranked by strength vs SPY, learned score breaks ties; re-checked at the buy. Pacing: max 2 buys per 15 min. Weak market (< 25% of active stocks up on the day): max 3 positions.
@@ -74,6 +86,7 @@ Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (t
 4. Watch whether the 60-min stall rule cuts winners too early (many exits are +/- a few cents).
 5. Built in r60 (approved): break-even stop, day-gain protection, losing-window limit, failed-buy back-off, day-total logging. Watch next sessions: premarket/open entries now possible (first real data for those windows); whether break-even exits cut winners.
 6. r61: several picks watched at once; review runaway on the API backup fixed. Watch: number of exploration buys (each pick can trigger one after 60 min).
+12. r68: playbook built after the user's standing instruction. Watch: day-type flips, opening fills (spread caps), bid-order fill rate, policy_choice switches, defensive-mode losses vs learning value. Live trader must be restarted to run it.
 11. r67 (user-approved plan): live rules frozen except bug fixes; tune exits/entries from shadow results (100+ samples, out-of-sample) and propose changes weekly via `show`, not after single sessions. Exit search 11-06..11-10 (110 entries): best possible exit +1.09%/trade, but no fixed rule positive and nothing survived a leave-one-day-out check; holding paid on rally days, fast exits on the down day -> market-direction exits.
 10. 11-10 review (r66): 33 trades since r62, net -$11.12, no meaningful win; weak market (9 of 68 up at 10:30); 9 buys 10:16-10:32 on one SPY bounce (-$7.17); bought stocks flat on the day; re-entries 15 (-$4.81); extended hours 20 trades -$2.63. A SPY-below-VWAP filter would have saved only $1.16. Built A-E. Expect far fewer trades, mostly in strong-market/leader conditions.
 9. 11-10 overnight (r62): 8 trades, all small "momentum gone" losses (about the spread: spreads 1-3x the 5-min move; VWAP meaningless 30-90 min into a session). Fixed in r64 (spread vs move; separate extended-hours learning).
@@ -85,4 +98,4 @@ Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (t
 `universe.py` lists/filters/refresh; `usage.py` Claude budget/backup; `analyst.py` Claude calls (plans, reviews, explanations);
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
-`selftest.py` ~312 checks (`python -m trader test`).
+`selftest.py` ~329 checks (`python -m trader test`).

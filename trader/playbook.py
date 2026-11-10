@@ -1,0 +1,170 @@
+"""The playbook (r68): trend awareness, the opening, exits by context, and self-tuning from shadow trades.
+
+Built from the 11-06/11-09/11-10 analyses (72 stocks, 1-min and 5-min Robinhood bars, spread charged):
+- The kind of day decides what works. Up days paid for patience (holding 15 min before judging, wide
+  trails, holding opening breakouts to the close); the down day punished everything, fast exits least.
+- The money on up days was made at the open: opening-range breakouts in stocks gapping up >= 1% averaged
+  +2.4%/trade (41 trades, both up days positive); buying the premarket gappers at 9:25 +1.6%/trade.
+  Holding to 15:55 beat taking profits at 11:00/12:30 and beat tight trails; a 3% stop beat 1.5%.
+- Extended hours and down days had no edge after the spread; they are traded small and defensively
+  (few positions, tightest spreads, bid orders, fast exits) so the trader keeps learning at low cost.
+Nothing here switches trading off: risk is managed by size, number of positions, stops and order type.
+"""
+from __future__ import annotations
+
+# ---------------------------------------------------------------- day type (trend awareness)
+UP_BREADTH, DOWN_BREADTH = 0.55, 0.40      # share of watched stocks above yesterday's close
+SPY_DOWN_PCT = -0.3                        # SPY this far down on the day = down day, whatever the breadth
+CONFIRM_READINGS = 2                       # a new day type needs 2 readings in a row (every 5 min)
+
+
+def classify(breadth: float | None, spy_pct: float | None) -> str:
+    """'up', 'down' or 'neutral' from breadth and SPY's change on the day (unknown -> neutral)."""
+    if breadth is None:
+        return "neutral"
+    if breadth <= DOWN_BREADTH or (spy_pct is not None and spy_pct <= SPY_DOWN_PCT):
+        return "down"
+    if breadth >= UP_BREADTH and (spy_pct is None or spy_pct >= 0):
+        return "up"
+    return "neutral"
+
+
+def update_daytype(st: dict, reading: str, cycle: str) -> tuple[str, bool]:
+    """Hysteresis: the day type changes only after CONFIRM_READINGS agreeing readings. A new trading
+    day starts from the first reading. Returns (day type, changed)."""
+    if st.get("cycle") != cycle:
+        st.clear()
+        st.update({"cycle": cycle, "type": reading, "pending": None, "count": 0})
+        return reading, True
+    if reading == st.get("type"):
+        st["pending"], st["count"] = None, 0
+        return st["type"], False
+    if reading == st.get("pending"):
+        st["count"] += 1
+    else:
+        st["pending"], st["count"] = reading, 1
+    if st["count"] >= CONFIRM_READINGS:
+        st["type"], st["pending"], st["count"] = reading, None, 0
+        return reading, True
+    return st["type"], False
+
+
+# ---------------------------------------------------------------- modes and limits
+MAX_POSITIONS = {"full": 15, "defensive": 3}
+PREMARKET_STARTERS = 3                      # premarket positioning: the 3 strongest gappers
+GAP_MIN_PCT = 1.0
+ORB_RANGE_MIN = 5                           # opening range 9:30-9:35
+ORB_UNTIL_HM = 11 * 60
+ORB_MAX_RISK_PCT = 3.0
+PREMARKET_WINDOW = (9 * 60 + 20, 9 * 60 + 30)
+CLOSE_HM = 15 * 60 + 55
+PASSIVE_WAIT_MIN = {"regular": 1, "extended": 3}   # bid orders: cancel if not filled in time
+
+
+def mode(group: str, daytype: str) -> str:
+    """'full' (regular hours, up/neutral day) or 'defensive' (down day, or any extended session)."""
+    return "full" if group == "regular" and daytype in ("up", "neutral") else "defensive"
+
+
+def entry_kind(group: str, daytype: str) -> str:
+    return "momentum" if mode(group, daytype) == "full" else "defensive"
+
+
+# ---------------------------------------------------------------- exit policies (live and shadow)
+POLICIES = {
+    # wait 15 min before judging; then cut at -0.5% or trail 1% under the price; -1% emergency; max 2 h
+    "patient": {"emerg": -1.0, "judge": 15, "cut": -0.5, "trail": 1.0, "max": 120},
+    # judge after 1 min: cut at -0.2% or trail 0.5% (regular hours, weak days)
+    "fast": {"emerg": -1.0, "judge": 1, "cut": -0.2, "trail": 0.5, "max": 60},
+    # extended hours: judge after 3 min, cut at a loss, trail 0.1%
+    "fast_ext": {"emerg": -1.0, "judge": 3, "cut": 0.0, "trail": 0.1, "max": 60},
+    # opening trades: structural stop (range low, max -3%), hold to 15:55
+    "hold_close": {"stop_pct": ORB_MAX_RISK_PCT, "close_hm": CLOSE_HM},
+}
+CANDIDATES = {"momentum": ["patient", "fast", "fast_ext"], "defensive": ["fast", "fast_ext", "patient"],
+              "orb": ["hold_close", "patient"], "premarket": ["hold_close", "patient"]}
+
+
+def default_policy(kind: str, group: str) -> str:
+    if kind in ("orb", "premarket"):
+        return "hold_close"
+    if kind == "momentum":
+        return "patient"
+    return "fast" if group == "regular" else "fast_ext"
+
+
+def policy_exit(name: str, entry: float, px: float, held_min: float, now_hm: int, ps: dict,
+                stop_px: float | None = None, regular_now: bool = True) -> str | None:
+    """Reason to sell under one exit policy, or None. `ps` keeps the policy's state (trailing stop)."""
+    P = POLICIES[name]
+    ret = (px / entry - 1) * 100
+    if name == "hold_close":
+        stop = stop_px or entry * (1 - P["stop_pct"] / 100)
+        if px <= stop:
+            return f"stop {stop:.2f} hit ({ret:+.2f}%)"
+        if regular_now and now_hm >= P["close_hm"]:
+            return f"time: sold before the close ({ret:+.2f}%)"
+        return None
+    if held_min < P["judge"]:
+        if ret <= P["emerg"]:
+            return f"emergency stop {ret:+.2f}%"
+        return None
+    if not ps.get("judged"):
+        ps["judged"] = True
+        if ret <= P["cut"]:
+            return f"cut at {ret:+.2f}% after {P['judge']} min (no follow-through)"
+        ps["stop"] = px * (1 - P["trail"] / 100)
+        return None
+    ps["stop"] = max(ps.get("stop", 0.0), px * (1 - P["trail"] / 100))
+    if px <= ps["stop"]:
+        return f"trailing stop {P['trail']}% hit ({ret:+.2f}%)"
+    if held_min >= P["max"]:
+        return f"time limit {P['max']} min ({ret:+.2f}%)"
+    return None
+
+
+def protective(why: str) -> bool:
+    """Every exit but a time limit sells at once at the bid (stops and cuts never wait for a better quote)."""
+    return not why.startswith("time")
+
+
+def on_daytype_change(policy: str, new_type: str) -> str:
+    """When the day turns down: patient trades go fast; opening trades switch to patient judging."""
+    if new_type == "down":
+        return {"patient": "fast", "hold_close": "patient"}.get(policy, policy)
+    return policy
+
+
+# ---------------------------------------------------------------- self-tuning from shadow trades
+MIN_SAMPLES = 50
+SWITCH_MARGIN = 0.05                        # % per trade an alternative must beat the default by
+RECENT = 300
+
+
+def context_key(kind: str, group: str, daytype: str) -> str:
+    return f"{kind}|{group}|{daytype}"
+
+
+def choose(kind: str, group: str, daytype: str, shadow_recs: list) -> tuple[str, str]:
+    """Live exit policy for a context: the default, unless an alternative's recent shadow average beats it
+    by SWITCH_MARGIN with MIN_SAMPLES each. Returns (policy, reason)."""
+    dflt = default_policy(kind, group)
+    recs = [r for r in shadow_recs if r.get("info", {}).get("kind") == kind and r["info"].get("group") == group
+            and r["info"].get("daytype") == daytype][-RECENT:]
+
+    def avg(p):
+        v = [r["res"][p] for r in recs if r.get("res", {}).get(p) is not None]
+        return (sum(v) / len(v), len(v)) if len(v) >= MIN_SAMPLES else (None, len(v))
+    base, n0 = avg(dflt)
+    best, why = dflt, f"default ({n0} shadow results so far)"
+    if base is None:
+        return best, why
+    for p in CANDIDATES.get(kind, []):
+        if p == dflt:
+            continue
+        a, n = avg(p)
+        if a is not None and a > base + SWITCH_MARGIN and (best == dflt or a > avg(best)[0]):
+            best, why = p, f"shadow {a:+.3f}% vs default {base:+.3f}% (n={n})"
+    if best == dflt:
+        why = f"default holds: {base:+.3f}% (n={n0})"
+    return best, why

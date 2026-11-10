@@ -20,6 +20,7 @@ import math
 import time
 
 from .common import DATA, log, now, read_json, round_px, write_json
+from . import playbook as PB
 
 STATE_FILE = DATA / "learn_state.json"
 TRADES_FILE = DATA / "learn_trades.jsonl"
@@ -442,15 +443,23 @@ def _et_now():
     return dt.datetime.now(ZoneInfo("America/New_York"))
 
 
-def friday_rule(at=None) -> str | None:
-    """'no_buys' on Fridays from 2:30 pm ET; 'flatten' from 3:50 pm ET Friday until the weekend."""
+def friday_rule(at=None, playbook: bool = False) -> str | None:
+    """Fridays: nothing is held over the weekend. Classic: 'no_buys' from 2:30 pm, 'flatten' from 3:50 pm.
+    Playbook (r68, keeps trading): no buys 3:30-3:50 pm, flatten 3:50-4:00 pm; after hours trade again, no buys
+    from 7:30 pm, flatten from 7:45 pm (no overnight session on Friday night)."""
     t = at or _et_now()
     if t.weekday() != 4:
         return None
     hm = t.hour * 60 + t.minute
-    if hm >= 15 * 60 + 50:
+    if not playbook:
+        if hm >= 15 * 60 + 50:
+            return "flatten"
+        if hm >= 14 * 60 + 30:
+            return "no_buys"
+        return None
+    if 15 * 60 + 50 <= hm < 16 * 60 or hm >= 19 * 60 + 45:
         return "flatten"
-    if hm >= 14 * 60 + 30:
+    if 15 * 60 + 30 <= hm < 15 * 60 + 50 or hm >= 19 * 60 + 30:
         return "no_buys"
     return None
 
@@ -522,6 +531,210 @@ class LearnTrader:
                 self._fallback_logged = self.clock()
         self._batch_cache = (self.clock(), data)
         return data
+
+    # ---------------------------------------------------------------- r68 playbook
+    def _playbook(self) -> bool:
+        return (self.cfg.get("management") or {}).get("exit_mode", "policy") == "policy"
+
+    def _et_hm(self) -> int:
+        t = self.et_now()
+        return t.hour * 60 + t.minute
+
+    def _daytype(self) -> str:
+        return (self.state.get("daytype") or {}).get("type") or "neutral"
+
+    def _market(self, candidates: list) -> str:
+        """(r68) Trend awareness every 5 min: breadth (share of watched stocks above yesterday's close; in
+        premarket the share gapping up) + SPY's day change -> up / neutral / down, two agreeing readings to
+        change. Keeps each stock's day change for the opening (gappers)."""
+        if self.clock() - getattr(self, "_market_at", -1e9) < BREADTH_EVERY_SECONDS or not candidates:
+            return self._daytype()
+        self._market_at = self.clock()
+        up = n = 0
+        daymap = {}
+        syms = list(dict.fromkeys(list(candidates) + ["SPY"]))[:160]
+        for k in range(0, len(syms), 50):
+            q = self.broker.quotes(syms[k:k + 50]) or {}
+            for s_, px in q.items():
+                f = getattr(self.broker, "prev_close", None)
+                pc = f(s_) if f else None
+                if pc and px:
+                    daymap[s_] = (px / pc - 1) * 100
+                    if s_ != "SPY":
+                        n += 1
+                        up += px > pc
+        self._daymap = daymap
+        breadth = up / n if n >= 10 else None
+        self._breadth = (breadth, up, n) if breadth is not None else None
+        reading = PB.classify(breadth, daymap.get("SPY"))
+        st = self.state.setdefault("daytype", {})
+        before = st.get("type")
+        typ, changed = PB.update_daytype(st, reading, cycle_of(self.clock()))
+        if changed:
+            log("day_type", type=typ, was=before, breadth=round(breadth, 2) if breadth is not None else None,
+                stocks=n, spy_day_pct=round(daymap["SPY"], 2) if "SPY" in daymap else None,
+                mode_regular=PB.mode("regular", typ))
+            if before and typ != before:
+                for sym, p in self.state["positions"].items():          # the day turned: adapt open trades
+                    new = PB.on_daytype_change(p.get("policy") or "", typ)
+                    if p.get("policy") and new != p["policy"]:
+                        log("policy_changed", ticker=sym, was=p["policy"], now=new, why=f"day turned {typ}")
+                        p["policy"], p["pstate"] = new, {}
+            self._save()
+        return typ
+
+    def _policy_for(self, kind: str, group: str) -> str:
+        """(r68) The exit policy for a context, chosen from shadow results (default until enough data)."""
+        from . import learnshadow as LS
+        key = PB.context_key(kind, group, self._daytype())
+        cache = getattr(self, "_pol_cache", {})
+        hit = cache.get(key)
+        if hit and self.clock() - hit[1] < 600:
+            return hit[0]
+        pol, why = PB.choose(kind, group, self._daytype(), LS.done())
+        cache[key] = (pol, self.clock())
+        self._pol_cache = cache
+        chosen = self.state.setdefault("policies", {})
+        if chosen.get(key, {}).get("policy") != pol:
+            log("policy_choice", context=key, policy=pol, why=why)
+            chosen[key] = {"policy": pol, "why": why, "at": self.clock()}
+            self._save()
+        return pol
+
+    def _opening(self, candidates: list, session, max_pos: int) -> bool:
+        """(r68) The opening on up/neutral days. 9:20-9:29 premarket: buy the 3 strongest gappers (>= 1%,
+        trading actively, spread <= 0.5%), stop -3%, hold to 15:55. 9:30-9:35: record each gapper's opening
+        range from live quotes. 9:35-11:00: buy a breakout above the range high at the ask; stop at the range
+        low (max -3%), hold to 15:55. Every breakout and every starter also becomes a shadow trade.
+        Returns True when an order was sent this loop."""
+        if not self._playbook() or self._daytype() == "down":
+            return False
+        hm_ = self._et_hm()
+        daymap = getattr(self, "_daymap", {}) or {}
+        o = self.state.setdefault("orb", {})
+        if o.get("cycle") != cycle_of(self.clock()):
+            o.clear()
+            o.update({"cycle": cycle_of(self.clock()), "range": {}, "done": []})
+        gappers = sorted((s_ for s_, d in daymap.items() if s_ != "SPY" and d >= PB.GAP_MIN_PCT),
+                         key=lambda s_: -daymap[s_])[:40]
+        if not gappers:
+            return False
+        if session == "premarket" and PB.PREMARKET_WINDOW[0] <= hm_ < PB.PREMARKET_WINDOW[1]:
+            bars = self._batch_bars(gappers)
+            top = [s_ for s_ in gappers if liquidity_ok(bars.get(s_) or [], "premarket", self.cfg)[0]][:PB.PREMARKET_STARTERS]
+            q = self.broker.quotes(top) if top else {}
+            for s_ in top:
+                if s_ in o["done"] or not q.get(s_):
+                    continue
+                o["done"].append(s_)
+                self._shadow_add(s_, q[s_], "premarket", "extended", stop_px=q[s_] * (1 - PB.ORB_MAX_RISK_PCT / 100))
+                if len(self.state["positions"]) < max_pos and self._buy_now(s_, q[s_], session, "premarket",
+                                                                          "premarket starter (gap {:+.1f}%)".format(daymap[s_]),
+                                                                          q[s_] * (1 - PB.ORB_MAX_RISK_PCT / 100), 0.005):
+                    self._save()
+                    return True
+            self._save()
+            return False
+        if session != "regular" or hm_ >= PB.ORB_UNTIL_HM:
+            return False
+        q = self.broker.quotes(gappers) or {}
+        if hm_ < 9 * 60 + 30 + PB.ORB_RANGE_MIN:                     # building the opening range
+            for s_, px in q.items():
+                r = o["range"].setdefault(s_, [px, px])
+                r[0], r[1] = max(r[0], px), min(r[1], px)
+            self._save()
+            return False
+        for s_ in gappers:
+            px, rng = q.get(s_), o["range"].get(s_)
+            if not px or not rng or s_ in o["done"] or px <= rng[0]:
+                continue
+            o["done"].append(s_)
+            stop = max(rng[1], px * (1 - PB.ORB_MAX_RISK_PCT / 100))
+            self._shadow_add(s_, px, "orb", "regular", stop_px=stop)
+            if len(self.state["positions"]) < max_pos and self._buy_now(
+                    s_, px, session, "orb", f"opening-range breakout (range {rng[1]:.2f}-{rng[0]:.2f}, gap {daymap.get(s_, 0):+.1f}%)",
+                    stop, None):
+                self._save()
+                return True
+        self._save()
+        return False
+
+    def _buy_now(self, sym, px, session, ekind, why, stop_px, spread_cap) -> bool:
+        """(r68) Buy 1 unit for the opening at the ask (breakouts run away from bid orders)."""
+        if sym in self.state["positions"]:
+            return False
+        if self.clock() < (self.state.get("backoff") or {}).get(sym, 0):
+            return False
+        sp = self._spread(sym)
+        cap = spread_cap if spread_cap is not None else SPREAD_MAX["regular"]
+        if sp is not None and sp > cap:
+            log("buy_waiting", ticker=sym, why=f"{why}: spread {sp:.2%} over {cap:.2%}")
+            return False
+        cash_now = self.broker.cash()
+        if px * 1.003 > cash_now:
+            self._cash_short("buy_skipped_cash", sym, price=px, cash=round(cash_now, 2), why=why)
+            return False
+        if hasattr(self.broker, "_pf_time"):
+            self.broker._pf_time = 0.0
+        if sym in self.broker.positions():
+            return False
+        bid, ask = self._bid_ask(sym)
+        limit = round_px(min(ask, px * (1 + cap)) if ask and sp is not None else px * 1.002)
+        want, why_q = shares_per_position()
+        qty = max(1, min(want, int(cash_now // (px * 1.003))))
+        r = self.broker.place_order(sym, "buy", qty, limit, session or "regular")
+        log("ORDER " + ("sent" if r.ok else "FAILED"), ticker=sym, side="buy", qty=qty, limit=limit, size=why_q,
+            session=session, why=f"playbook: {why}", note=(r.message or "")[:100])
+        if not r.ok:
+            self.state.setdefault("backoff", {})[sym] = self.clock() + FAILED_BUY_BACKOFF_MIN * 60
+            return False
+        group = self._kind(session)
+        pol = self._policy_for(ekind, group)
+        self.state["positions"][sym] = {"entry": r.fill_price or px, "at": self.clock(), "kind": why, "ekind": ekind,
+                                        "policy": pol, "pstate": {}, "stop_px": stop_px, "qty": qty,
+                                        "filled": bool(r.fill_price), "buy_order": r.order_id,
+                                        "entry_context": {"features": {}, "levels": {}}, "last_assess": self.clock(),
+                                        "id": f"{sym}-{int(self.clock())}", "daytype": self._daytype(),
+                                        "spread_pct": round(sp * 100, 3) if sp is not None else None,
+                                        "day_pct": round((getattr(self, "_daymap", {}) or {}).get(sym, 0), 2)}
+        self.state["buy_times"] = [t_ for t_ in self.state.get("buy_times", [])
+                                   if self.clock() - t_ < PACE_WINDOW_MIN * 60] + [self.clock()]
+        return True
+
+    def _shadow_add(self, sym, px, kind, group, stop_px=None, info=None):
+        """(r68) A shadow trade for an opening setup (bought or not)."""
+        from . import learnshadow as LS
+        try:
+            opened = LS.load_open()
+            key = f"{sym}:{kind}"
+            if key in opened or len(opened) >= LS.MAX_OPEN:
+                return
+            sp = self._spread(sym)
+            cost = round(sp * 100, 4) if sp is not None else (0.05 if group == "regular" else 0.15)
+            inf = {"kind": kind, "group": group, "daytype": self._daytype(), "regime": self._daytype(),
+                   "window": window_of(self.clock()), "leader": True, "spread_pct": cost,
+                   "day_pct": round((getattr(self, "_daymap", {}) or {}).get(sym, 0), 2), **(info or {})}
+            opened[key] = LS.new(sym, self.clock(), px, cost, inf, stop_px=stop_px,
+                                 live_policy=self._policy_for(kind, group))
+            LS.save_open(opened)
+        except Exception as e:
+            log("shadow_error", where="opening", error=repr(e)[:150])
+
+    def _cancel_unfilled(self) -> None:
+        """(r68) Bid orders not filled in time are cancelled; the position is dropped (no trade)."""
+        for sym, p in list(self.state["positions"].items()):
+            if p.get("filled") or not p.get("passive_until") or self.clock() < p["passive_until"]:
+                continue
+            ok = self.broker.cancel_order(p.get("buy_order")) if hasattr(self.broker, "cancel_order") else False
+            if hasattr(self.broker, "_pf_time"):
+                self.broker._pf_time = 0.0
+            if sym in self.broker.positions():
+                p["filled"] = True                       # it filled after all
+                continue
+            self.state["positions"].pop(sym, None)
+            self.state.setdefault("backoff", {})[sym] = self.clock() + 10 * 60
+            log("buy_unfilled", ticker=sym, cancelled=ok, why="bid order not filled in time: cancelled, no trade")
+            self._save()
 
     def _spy_bars(self):
         c = getattr(self, "_spy_cache", None)
@@ -595,7 +808,7 @@ class LearnTrader:
             syms = [s_ for s_, _ in on] + ["SPY"]
             for k in range(0, len(syms), 50):
                 q.update(self.broker.quotes(syms[k:k + 50]) or {})
-            regime = self._regime()
+            regime = self._daytype() if self._playbook() else self._regime()
             for sym, m in on:
                 px = q.get(sym)
                 if not px:
@@ -604,13 +817,15 @@ class LearnTrader:
                 kind = self._kind(session)
                 cost = round(sp * 100, 4) if sp is not None else (0.05 if kind == "regular" else 0.15)
                 lead, day, vs = self._leader(sym, px)
+                ek = PB.entry_kind(kind, self._daytype())
                 opened[sym] = LS.new(sym, self.clock(), px, cost, {
+                    "kind": ek, "daytype": self._daytype(),
                     "regime": regime, "group": kind, "window": window_of(self.clock()), "leader": bool(lead),
                     "day_pct": round(day, 2) if day is not None else None, "vs_spy": round(vs, 2) if vs is not None else None,
                     "vwap_atr": round(m["vwap_atr"], 2) if m.get("vwap_atr") is not None else None,
                     "range_pos": round(m["range_pos"], 2) if m.get("range_pos") is not None else None,
                     "pullback": bool(m.get("pullback")), "rel_volume": round(m.get("rel_volume") or 0, 2),
-                    "spread_pct": cost})
+                    "spread_pct": cost}, live_policy=self._policy_for(ek, kind) if self._playbook() else None)
             LS.save_open(opened)
         except Exception as e:
             log("shadow_error", where="scan", error=repr(e)[:150])
@@ -626,16 +841,18 @@ class LearnTrader:
             if not opened:
                 return
             q = {}
-            syms = list(opened)
+            syms = sorted({sh_["sym"] for sh_ in opened.values()})       # keys may be "SYM:orb" (r68)
             for k in range(0, len(syms), 50):
                 q.update(self.broker.quotes(syms[k:k + 50]) or {})
-            regime = self._regime()
+            regime = self._regime() if not self._playbook() else self._daytype()
             for sym in list(opened):
                 sh = opened[sym]
-                px = q.get(sym)
+                px = q.get(sh["sym"])
                 if px is None and (self.clock() - sh["t"]) / 60 < LS.HORIZON_MIN:
                     continue
-                if LS.step(sh, self.clock(), px if px is not None else sh["px"], regime, regime_exit):
+                hm_ = self._et_hm()
+                if LS.step(sh, self.clock(), px if px is not None else sh["px"], regime, regime_exit,
+                           now_hm=hm_, regular_now=9 * 60 + 30 <= hm_ < 16 * 60):
                     LS.finish(sh, self.clock())
                     opened.pop(sym)
             LS.save_open(opened)
@@ -780,6 +997,16 @@ class LearnTrader:
                 continue
             f_ = c["features"]
             lead, day, vs = self._leader(sym, px)
+            if self._playbook():
+                # (r68) leaders are preferred, not required (the trader keeps trading); momentum stays required
+                if not f_.get("momentum_on"):
+                    not_leading += 1
+                    continue
+                sp_ = self._spread(sym)
+                defensive = PB.mode(self._kind(session), self._daytype()) == "defensive"
+                rank = (-(sp_ if sp_ is not None else 0.01) * 1000) if defensive else ((1 if lead else 0) * 100 + (vs or 0))
+                scored.append((score(f_, w), sym, c, day, rank))
+                continue
             # (A) a momentum trader's candidates: momentum on, volume rising, leading the market today
             if not f_.get("momentum_on") or f_.get("volume_rising") is False or not lead:
                 not_leading += 1
@@ -855,7 +1082,10 @@ class LearnTrader:
                 self._save()
                 continue
             self._closed(sym, None, "no longer in the account (closed outside the trader, or never filled)")
-        if any(not p.get("filled") for p in self.state["positions"].values()):
+        pb = self._playbook()
+        if pb:
+            self._cancel_unfilled()
+        elif any(not p.get("filled") for p in self.state["positions"].values()):
             return                                    # wait for the fill before anything new
         n_before = len(self.state["positions"])
         for sym, p in list(self.state["positions"].items()):
@@ -866,7 +1096,7 @@ class LearnTrader:
             picks.pop(s_)
         wanted = list(self.state["positions"]) + list(picks) + ["SPY"]
         self._px = self.broker.quotes(list(dict.fromkeys(wanted))) if wanted else {}   # ONE request per loop
-        rule = friday_rule(self.et_now())
+        rule = friday_rule(self.et_now(), playbook=pb)
         if rule == "flatten":                          # never hold over the weekend
             for sym in list(self.state["positions"]):
                 px = self._px.get(sym)
@@ -874,10 +1104,16 @@ class LearnTrader:
                     self._sell(sym, px, "Friday close: no positions over the weekend", session, protective=True)
             return
         for sym, p in list(self.state["positions"].items()):
-            self._hold(sym, p, session)
+            if p.get("filled") or not pb:
+                self._hold(sym, p, session)
+        if pb:
+            self._market(candidates)                   # (r68) day type: up / neutral / down
         self._shadow_step()                            # (r67) virtual trades keep learning ...
         self._shadow_scan(candidates, session)         # ... even when the guards below block real buys
         protected = self._day_guard()                  # day's total (realized + open), logged every 5 min
+        if pb:
+            self._playbook_buys(candidates, session, rule, protected, n_before, picks)
+            return
         if rule == "no_buys":
             return                                     # Friday afternoon: too late for new trades
         if protected:
@@ -893,6 +1129,39 @@ class LearnTrader:
         # several candidates are watched at once (not one at a time for up to an hour); still at most
         # ONE buy per loop, and nothing new until that buy has filled
         want = min(self.max_picks(), allowed_stocks(self.cfg) - len(self.state["positions"]))
+        if len(picks) < want and self.clock() >= getattr(self, "_next_scan", 0):
+            if not self.pick_many(candidates, session, want - len(picks)):
+                self._next_scan = self.clock() + PICK_RESCAN_SECONDS
+        n0 = len(self.state["positions"])
+        for sym in sorted(picks, key=lambda s_: -(picks[s_].get("score") or 0)):
+            if sym in picks:
+                self._maybe_enter(picks[sym], session)
+            if len(self.state["positions"]) > n0:
+                break
+
+    def _playbook_buys(self, candidates, session, rule, reduced, n_before, picks) -> None:
+        """(r68) New buys under the playbook: never switched off, only sized. Full mode (regular hours,
+        up/neutral day): up to 15 positions, opening setups first, then momentum with patient exits. Defensive
+        mode (down day, extended hours): up to 3 positions, tightest spreads, bid orders, fast exits. Giving
+        back half the day's best total cuts the limit to 3 instead of stopping."""
+        if rule == "no_buys":
+            return
+        if any(not p.get("filled") for p in self.state["positions"].values()):
+            return                                     # one pending order at a time
+        if len(self.state["positions"]) < n_before:
+            return
+        group = self._kind(session)
+        md = PB.mode(group, self._daytype())
+        max_pos = min(PB.MAX_POSITIONS[md], allowed_stocks(self.cfg))
+        if reduced:
+            max_pos = min(max_pos, PB.MAX_POSITIONS["defensive"])
+        if session == "premarket" and PB.PREMARKET_WINDOW[0] <= self._et_hm() < PB.PREMARKET_WINDOW[1]:
+            max_pos = max(max_pos, PB.PREMARKET_STARTERS)
+        if len(self.state["positions"]) >= max_pos:
+            return
+        if self._opening(candidates, session, max_pos):
+            return
+        want = min(self.max_picks(), max_pos - len(self.state["positions"]))
         if len(picks) < want and self.clock() >= getattr(self, "_next_scan", 0):
             if not self.pick_many(candidates, session, want - len(picks)):
                 self._next_scan = self.clock() + PICK_RESCAN_SECONDS
@@ -930,8 +1199,10 @@ class LearnTrader:
         gb = float((self.cfg.get("management") or {}).get("learn_protect_giveback", PROTECT_GIVEBACK))
         if not d.get("stopped") and d["best"] >= mn and total <= d["best"] * (1 - gb):
             d["stopped"] = f"best ${d['best']:+.2f}, now ${total:+.2f}: gave back {gb:.0%}"
-            log("buys_stopped", why=f"protecting the day's gains ({d['stopped']})",
-                effect="no new buys until the next trading day; open positions still managed")
+            log("buys_stopped" if not self._playbook() else "positions_reduced",
+                why=f"protecting the day's gains ({d['stopped']})",
+                effect=("no new buys until the next trading day; open positions still managed" if not self._playbook()
+                        else "at most 3 positions for the rest of the day; trading continues"))
         self.state["day"] = d
         return bool(d.get("stopped"))
 
@@ -1029,7 +1300,7 @@ class LearnTrader:
             return
         atr_pct = (m.get("atr") or 0) / px if px else 0
         r_max = float((self.cfg.get("management") or {}).get("spread_atr_max", SPREAD_ATR_MAX))
-        if sp is not None and atr_pct > 0 and sp > r_max * atr_pct:
+        if sp is not None and atr_pct > 0 and sp > r_max * atr_pct and not (self._playbook() and self._kind(session) == "extended"):
             # (r64) the spread must be small next to the stock's normal 5-minute move; overnight on 11-10 it was
             # 1-3x the move, so every normal wiggle triggered an exit that lost the spread (8 of 8 trades)
             last = (self.state.setdefault("spread_logged", {})).get(sym, 0)
@@ -1039,7 +1310,7 @@ class LearnTrader:
                 self.state["spread_logged"][sym] = self.clock()
             return
         lead, day, vs = self._leader(sym, px)
-        if not lead:                                    # (A) faded since it was picked
+        if not lead and not self._playbook():           # (A) faded since it was picked
             log("learn_repick", ticker=sym, why=f"no longer leading (day {day:+.1f}%, {vs:+.1f} vs SPY)")
             self._drop_pick(sym)
             self._save()
@@ -1073,6 +1344,12 @@ class LearnTrader:
                 "pullback in momentum" if good else "momentum, no pullback (exploration)")
         bid, ask = self._bid_ask(sym)
         limit = round_px(min(ask, px * (1 + cap)) if ask and sp is not None else px * 1.002)   # pay the ask, capped
+        passive = None
+        if self._playbook() and bid and sp is not None:
+            # (r68) momentum and defensive entries rest at the bid and are cancelled if not filled in time
+            # (11-06..11-10: halved the loss of entries without an edge; breakouts still pay the ask)
+            limit = round_px(bid)
+            passive = self.clock() + PB.PASSIVE_WAIT_MIN[self._kind(session)] * 60
         want, why_q = shares_per_position()
         qty = max(1, min(want, int(self.broker.cash() // (px * 1.003))))     # never more than buying power allows
         if qty < want:
@@ -1095,6 +1372,10 @@ class LearnTrader:
                                         "spread_pct": round(sp * 100, 3) if sp is not None else None,
                                         "day_pct": round(day, 2) if day is not None else None,
                                         "vs_spy": round(vs, 2) if vs is not None else None}
+        if self._playbook():
+            ek = PB.entry_kind(self._kind(session), self._daytype())
+            self.state["positions"][sym].update({"ekind": ek, "policy": self._policy_for(ek, self._kind(session)),
+                                                 "pstate": {}, "daytype": self._daytype(), "passive_until": passive})
         self.state["buy_times"] = [t_ for t_ in self.state.get("buy_times", [])
                                    if self.clock() - t_ < PACE_WINDOW_MIN * 60] + [self.clock()]
         if pk.get("reentry"):
@@ -1116,6 +1397,18 @@ class LearnTrader:
             p["stop"] = round_px(p["entry"] * (1 - 3 * rng0))         # ~3 daily ranges below entry
             p["high"] = p["entry"]
         p["high"] = max(p.get("high", p["entry"]), px)
+        if self._playbook():
+            # (r68) exits by policy (chosen per context from shadow results); stops and cuts sell at once
+            pol = p.get("policy") or PB.default_policy(
+                "momentum" if PB.mode(self._kind(session), self._daytype()) == "full" else "defensive", self._kind(session))
+            p["policy"] = pol
+            held_min = (self.clock() - p.get("at", self.clock())) / 60
+            why = PB.policy_exit(pol, p["entry"], px, held_min, self._et_hm(), p.setdefault("pstate", {}),
+                                 stop_px=p.get("stop_px"), regular_now=(session or "regular") == "regular")
+            self._save()
+            if why:
+                self._sell(sym, px, f"{why} [{pol}]", session, protective=PB.protective(why))
+            return
         if (self.cfg.get("management") or {}).get("exit_mode", "regime") == "regime":
             # (r67) exits follow the market's direction; the classic exits below stay available
             # (management.exit_mode: classic) for comparison or rollback
