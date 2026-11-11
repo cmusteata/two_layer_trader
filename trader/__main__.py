@@ -1,16 +1,16 @@
 """Two-layer trader.
 
-Everyday use - three commands:
-  python -m trader go        trade LIVE on autopilot with the Claude API, market hours
-  python -m trader go        trade LIVE on autopilot, 24/5: Claude Code first, Claude API as backup
-  python -m trader           one-screen status: running?, stock, today's results, goal
+Everyday use:
+  python -m trader start     trade LIVE on autopilot, 24/5: Claude Code first, Claude API as backup
+  python -m trader restart   stop the running trader and start it again (loads new code)
   python -m trader stop      stop trading
+  python -m trader           one-screen status: running?, stock, today's results, goal
   python -m trader watch     live feed of what it's doing (Ctrl+C stops watching, not trading)
   python -m trader why       why it did or didn't trade today (blockers, skipped setups, errors)
   python -m trader macro     market direction now from macro indicators (fresh read-only reading)
 
 Everything else below is optional, for inspection or manual control:
-  symbol GRML | scan | setup | analyze | run | start | status | log | report | lessons | review |
+  symbol GRML | scan | setup | analyze | run | status | log | report | lessons | review |
   backtest | tune | evolve | quote | tools | test | pause | resume
   Options: --paper (paper records), --api (API only), --auto, --sessions ..., --rounds N, --apply, --price X
   (--live and --code are the defaults now; still accepted and ignored)
@@ -23,7 +23,7 @@ import tempfile
 import threading
 import time
 
-COMMANDS = ("go", "watch", "why", "show", "macro", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "start", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
+COMMANDS = ("start", "restart", "watch", "why", "show", "macro", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
 
 
 def get_broker(cfg, live):
@@ -480,11 +480,17 @@ def _tradable(b, sym: str, cfg, prefetched: dict | None = None, max_price: float
         return False, str(e)[:120]
 
 
-def cmd_go(code: bool = True):
-    """One command, always LIVE, all sessions (24/5): self-test, verify the account, start autopilot.
-    Claude Code (Claude Pro subscription) first; the Claude API is the backup whenever Claude Code is
-    unavailable or at its limit (r70: no --live / --code options needed)."""
+def cmd_go(code: bool = True, restart: bool = True):
+    """`start` / `restart` (r76; was `go`). Always LIVE, all sessions (24/5): self-test, verify the account,
+    start autopilot. Claude Code (Claude Pro subscription) first; the Claude API is the backup whenever
+    Claude Code is unavailable or at its limit. `start` refuses if a trader is already running; `restart`
+    stops it first."""
     import subprocess
+    if not restart and run_in_progress():
+        rv = _running_version()
+        sys.exit("The trader is already running" + (f" (version {rv}, older than this code)" if rv else "")
+                 + ".\n  python -m trader restart   stop it and start again (loads new code)\n"
+                 "  python -m trader stop      stop it")
     from . import analyst, scanner
     from .common import SYMBOL_FILE, load_config, read_json
     say = lambda n, msg: print(f"[{n}/5] {msg}")
@@ -522,7 +528,7 @@ def cmd_go(code: bool = True):
             __import__("time").sleep(1)
         if run_in_progress():
             sys.exit("      The previous trader didn't stop, so nothing new was started (it would run with "
-                     "its OLD settings).\n      Run  python -m trader stop  and then  go  again.")
+                     "its OLD settings).\n      Run  python -m trader stop  and then  start  again.")
         print("      stopped.")
     cfg = load_config()
     cfg["analyst"]["engine"] = "claude_code"
@@ -548,7 +554,7 @@ def cmd_go(code: bool = True):
         cash = b.cash()
     except (SystemExit, Exception) as e:
         sys.exit(f"      Robinhood connection failed: {str(e)[:200]}\n      Nothing can trade without it; "
-                 "run  python -m trader go  again once the connection works.")
+                 "run  python -m trader start  again once the connection works.")
     try:
         eq = b.equity({})
     except Exception:
@@ -595,7 +601,7 @@ def cmd_go(code: bool = True):
                 break
     if not chosen:
         sys.exit("      No stock passed the live checks (the connection may be limited right now). "
-                 "Run  python -m trader go  again in a few minutes.")
+                 "Run  python -m trader start  again in a few minutes.")
     scanner.save_symbols(chosen)
     cfg["tickers"] = chosen
     print(f"      trading: {', '.join(chosen)}   (step took {time.time() - t4:.0f} s)")
@@ -608,6 +614,7 @@ def cmd_go(code: bool = True):
           " It trades, protects positions and learns on its own.")
     print("  python -m trader        status")
     print("  python -m trader stop   stop")
+    print("  python -m trader restart  restart (after a new build)")
 
 
 def cmd_watch():
@@ -631,9 +638,9 @@ def cmd_watch():
               + ". Below is the LAST feed it wrote (old).")
         if last_crash():
             print(f"!! It crashed: {last_crash()}")
-        print("!! Start it with:  python -m trader go\n")
+        print("!! Start it with:  python -m trader start\n")
     if not path.exists():
-        sys.exit("No feed yet. Start trading with:  python -m trader go")
+        sys.exit("No feed yet. Start trading with:  python -m trader start")
     print(f"Following {path}  (Ctrl+C stops watching; trading continues)\n")
     with open(path, errors="replace") as f:
         lines = f.readlines()
@@ -662,7 +669,7 @@ def cmd_why():
         info = {}
     jpath = home / "data" / info.get("mode", "live") / "journal.jsonl"
     if not jpath.exists():
-        sys.exit("No records yet. Start trading with:  python -m trader go")
+        sys.exit("No records yet. Start trading with:  python -m trader start")
     if info.get("learn", True):
         return _why_learning(jpath, info)
     from zoneinfo import ZoneInfo
@@ -1043,9 +1050,9 @@ def cmd_dashboard():
     elif h == "stalled":
         age, _ = heartbeat_age()
         print(f"Trader:   NOT RESPONDING (last sign of life {age / 60 if age else 0:.0f} min ago)  ->  "
-              "python -m trader stop, then go")
+              "python -m trader restart")
     else:
-        print("Trader:   STOPPED  ->  python -m trader go")
+        print("Trader:   STOPPED  ->  python -m trader start")
         crash = last_crash()
         if crash:
             print(f"Last crash: {crash}")
@@ -1629,12 +1636,15 @@ def main():
         rest = [x for x in argv[1:] if not x.startswith("-")]
         cmd_show(rest[0] if rest else None)
         return
-    if argv[0] == "go":
+    if argv[0] == "go":                                   # r76: renamed
+        sys.exit("`go` is now:  python -m trader start   (or  restart  to stop and start again)")
+    if argv[0] in ("start", "restart"):
         unknown = [x for x in argv[1:] if x not in ("--code", "--live")]       # old flags: accepted, ignored
         if unknown:
-            sys.exit(f"go takes no options (live, Claude Code first, API backup). Unknown: {' '.join(unknown)}")
+            sys.exit(f"{argv[0]} takes no options (live, Claude Code first, API backup). "
+                     f"Unknown: {' '.join(unknown)}")
         os.environ["TRADER_MODE"] = "live"            # before any module computes file paths
-        cmd_go()
+        cmd_go(restart=argv[0] == "restart")
         return
     if argv and argv[0] == "test":
         _test_isolated(argv)
@@ -1804,8 +1814,6 @@ def main():
             sys.exit(msg)
         analyst.review(cfg)
         cmd_lessons(cfg)
-    elif a.command == "start":
-        cmd_start(a.live, not a.api, a.auto, a.learn)
 
 
 if __name__ == "__main__":

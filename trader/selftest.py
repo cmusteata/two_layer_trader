@@ -1319,23 +1319,40 @@ def engine_tests(base):
     import sys as _sys
     real_go, real_argv, real_mode = M.cmd_go, list(_sys.argv), os.environ.get("TRADER_MODE")
     went = []
-    M.cmd_go = lambda code=True: went.append(code)
-    try:
-        for argv_ in (["trader", "go"], ["trader", "go", "--live", "--code"]):
-            _sys.argv = argv_
-            M.main()
-        _sys.argv = ["trader", "go", "--fast"]
+    M.cmd_go = lambda code=True, restart=True: went.append(restart)
+    def _exits(argv_):
+        _sys.argv = argv_
         try:
             M.main()
-            bad_rejected = False
+            return False
         except SystemExit:
-            bad_rejected = True
+            return True
+    try:
+        for argv_ in (["trader", "start"], ["trader", "restart"], ["trader", "start", "--live", "--code"]):
+            _sys.argv = argv_
+            M.main()
+        bad_rejected = _exits(["trader", "start", "--fast"])
+        go_renamed = _exits(["trader", "go"]) and len(went) == 3
     finally:
         M.cmd_go, _sys.argv = real_go, real_argv
         if real_mode is not None:
             os.environ["TRADER_MODE"] = real_mode
-    check("`python -m trader go` needs no options; old --live/--code are accepted and ignored; unknown ones refused",
-          went == [True, True] and bad_rejected, f"{went} {bad_rejected}")
+    check("(r76) `start` / `restart` need no options (old --live/--code ignored, unknown refused); `go` only "
+          "says it was renamed", went == [False, True, False] and bad_rejected and go_renamed,
+          f"{went} {bad_rejected} {go_renamed}")
+    # (r76) `start` while a trader runs: refuses before the self-test, points to restart
+    _rip = M.run_in_progress
+    M.run_in_progress = lambda: True
+    try:
+        try:
+            real_go(restart=False)
+            start_msg = ""
+        except SystemExit as e:
+            start_msg = str(e)
+    finally:
+        M.run_in_progress = _rip
+    check("(r76) `start` when a trader is already running refuses and points to `restart`",
+          "already running" in start_msg and "restart" in start_msg, start_msg[:120])
     cfg = copy.deepcopy(base); cfg["analyst"]["engine"] = "api"
     usage.USAGE_FILE.unlink(missing_ok=True)
     used = []

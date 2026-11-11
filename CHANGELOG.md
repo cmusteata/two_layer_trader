@@ -1,5 +1,8 @@
 # Changelog
 
+## r76 (2026-11-11)
+`go` is replaced by `start`, `restart` and `stop` (user's request). `start` refuses if a trader is already running and points to `restart`; `restart` stops the running trader, then starts (what `go` did). The old low-level `start` (background launch with flags) is gone; `go` now only prints the new names. Same self-test, checks and startup as before.
+
 ## r75 (2026-11-11)
 - `go` on a new version took ~8 min: the self-test of the start command waited the full 3-minute startup wait twice for a heartbeat a faked process never writes (since r70). The test now uses a 1-second wait; the full suite runs in ~70 s.
 - A failed Robinhood reconnect now logs `network`: this PC offline / DNS failing / Robinhood not answering / login failed. On 11-11 the 5:50-6:53 am ET "Robinhood outage" was this PC's Wi-Fi (adapter roamed at 5:49 and 6:52; Windows DNS failed too); the 8:40 drop was Robinhood closing an 11.7-hour session (reconnected at once). No rate-limit or permission errors since 11-05: nothing points to the trader being flagged.

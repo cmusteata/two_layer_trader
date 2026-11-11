@@ -1,6 +1,6 @@
 # Two-layer trader
 
-## Learning mode (what `go` runs)
+## Learning mode (what `start` runs)
 
 One stock per run from your Robinhood lists, where one share fits the buying power, picked by its
 market context (yesterday's range/POC/VWAP, overnight and premarket range/POC, today's VWAP vs
@@ -12,15 +12,15 @@ resistance with a weaker setup than at entry, overextended above VWAP with the s
 bullish, or the context turning bearish. After any exit, no re-entry in that stock for 60 minutes. Each closed trade updates how much each context feature is trusted,
 and Claude explains why it moved. After 5+ closed trades with net profit: 2 stocks, then more.
 
-## Everyday use: three commands
+## Everyday use
 
-    python -m trader go          LIVE autopilot 24/5: Claude Code first, Claude API as backup (no options)
-    python -m trader go          LIVE autopilot, Claude API (paid per call), market hours only
+    python -m trader start       LIVE autopilot 24/5: Claude Code first, Claude API as backup (no options)
+    python -m trader restart     stop and start again (after a new build)
     python -m trader             one-screen status
     python -m trader watch       live feed of what it's doing (Ctrl+C stops watching only)
     python -m trader stop        stop
 
-`go` is always live. It self-tests, checks candidate
+`start` is always live. It self-tests, checks candidate
 stocks live on Robinhood (price, actively trading, spread, affordable, order format) and trades up
 to 3 that pass, falling back through a list of very liquid stocks; then runs in the background with
 all protections and learning on. Every morning before the open the stock list is re-picked the
@@ -240,17 +240,17 @@ After a regular session with no buys: one level up. When recent trades lose mone
 
 ## Stock universe: your Robinhood lists
 
-When connected to Robinhood (go / live), the universe is your Robinhood lists (all of them, or only
+When connected to Robinhood (start / live), the universe is your Robinhood lists (all of them, or only
 those named under `management: robinhood_lists: ["..."]`), stocks/ETFs only. In 24/5 mode (--code)
 only stocks Robinhood reports as eligible for the overnight session are kept (get_equity_tradability).
 Generic filters only (tradable, affordable, liquid enough); then the strategy's record and live
-checks decide. Yahoo is used only for 5-minute price history. `go` also warns if Robinhood requires
+checks decide. Yahoo is used only for 5-minute price history. `start` also warns if Robinhood requires
 your manual approval for agent orders (then they would never execute on their own).
 Without Robinhood lists, the Yahoo-screen universe below is used.
 
 ## Dynamic stock universe (no fixed list)
 
-Each morning (and at `go`), the universe is rebuilt from the live market: Yahoo's most-active,
+Each morning (and at `start`), the universe is rebuilt from the live market: Yahoo's most-active,
 gainers, losers, small-cap and growth screens (hundreds of symbols), then one batch of daily bars
 filters to stocks that are affordable (one share within the max order), >= $2, >= $20M traded per
 day and moving 1.5-8% a day; the top 40 by liquidity x movement are backtested on 5-minute bars

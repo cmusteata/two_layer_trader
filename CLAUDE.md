@@ -27,7 +27,7 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
 6. Commit with message `rNN: <summary>` and tag `rNN`; push both (`git push` then `git push origin rNN`;
    `--follow-tags` skips our lightweight tags).
 7. Tell the user: what changed, test result, and to restart with
-   `python -m trader stop` then `python -m trader go`.
+   `python -m trader restart`.
 
 ## Rollback
 `git checkout rNN -- trader/` restores an earlier version's code (then restart).

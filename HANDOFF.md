@@ -1,11 +1,11 @@
-# Two-Layer Trader: Handoff (version 2026.11.11-r75)
+# Two-Layer Trader: Handoff (version 2026.11.11-r76)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
 ## Working agreement
 See CLAUDE.md: short replies; improve the trader autonomously (analyse, decide, build, test, ship without asking; standing instruction 2026-11-10); never switch trading off; batched builds; tests before every commit; never place/cancel orders; never restart the trader.
 Updating: Claude Code edits the repository in place; the user restarts the trader:
-`python -m trader stop` then `python -m trader go`.
+`python -m trader restart` (r76; `go` was renamed: `start`, `restart`, `stop`).
 
 ## Environment
 - Windows, PowerShell, project at `C:\Users\muste\robin\two_layer_trader`, Python venv `.venv` (trader re-runs itself with `.venv` if not activated).
@@ -22,7 +22,7 @@ Updating: Claude Code edits the repository in place; the user restarts the trade
   Missing settings get defaults in `common.load_config`.
 
 ## Everyday commands
-`go` (start/restart; always live, Claude Code first, API backup; no options), `python -m trader` (status), `watch` (live feed),
+`start` (always live, Claude Code first, API backup; no options; refuses if one is running), `restart` (stop + start; after a build), `stop`, `python -m trader` (status), `watch` (live feed),
 `why` (today: picks, buys by kind, exits by reason, failed orders), `macro` (r73: fresh read-only macro reading; r74: retries, falls back to the trader's last saved reading if Robinhood is unreachable: each indicator's vote, score, day type it points to alone and with fresh breadth, trader's day type, today's logged readings), `show [YYYY-MM-DD]` (what was learned this cycle vs the previous one: results, weight changes, signal results, new lessons, plan check), `stop`, `report`, `lessons`, `bars --live` (read-only Robinhood bars check).
 
 ## Standing instruction (2026-11-10)
@@ -71,7 +71,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Trade
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-11 8:55 am ET, r74 running live; r75 built)
+## Current state (2026-11-11, r74 running live; r76 built: `go` renamed to `start` / `restart`)
 - 168+ closed trades, net about -$12.5; Claude expenses ~$5.24. Size 1 share. 3 positions open at restart. 122+ shadow trades.
 - r71 first evening (11-10 7:36-8:52 pm ET): 6 trades +$0.72, worst -0.09%; bid->midpoint entries filled below the recorded price; fast_ext cut losers within 3 min.
 - 11-11 overnight/premarket: realized -$2.37 by 8:45 am. 5:50-6:53 am ET the PC's Wi-Fi was offline (adapter roam; positions unmanaged for an hour; user advised: Ethernet or low Wi-Fi roaming aggressiveness). 8:40 am Robinhood closed an 11.7-h session; reconnected at once. No 429/permission errors since 11-05.
@@ -96,7 +96,7 @@ Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (t
 - r66 (11-10 review): 33 trades -$11.12; 9 buys on one SPY bounce (-$7.17); stocks flat on the day; 15 re-entries -$4.81 -> leaders only, pacing, weak-market limit, stricter re-entries.
 
 ## Code map (`trader/`)
-`__main__.py` CLI, go/start/run loop, status/why/watch/report; `learnmode.py` learning-mode trader; `robinhood.py` MCP adapter;
+`__main__.py` CLI, start/restart/run loop, status/why/watch/report; `learnmode.py` learning-mode trader; `robinhood.py` MCP adapter;
 `universe.py` lists/filters/refresh; `usage.py` Claude budget/backup; `analyst.py` Claude calls (plans, reviews, explanations);
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
