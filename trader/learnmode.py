@@ -584,6 +584,26 @@ class LearnTrader:
             self._save()
         return typ
 
+    def _rollover(self, session) -> bool:
+        """(r79) Market rollover (QQQ off its day high after a rally): winners trail tight, new momentum
+        entries use fast exits. Logged when it starts and ends."""
+        on, changed = PB.rollover(self.state.setdefault("roll", {}), (getattr(self, "_px", {}) or {}).get("QQQ"),
+                                  session == "regular", cycle_of(self.clock()))
+        self._roll_on = on
+        if changed:
+            st = self.state["roll"]
+            log("rollover" if on else "rollover_over", qqq=(self._px or {}).get("QQQ"), qqq_high=st.get("hi"),
+                qqq_open=st.get("open"),
+                effect=(f"winners up >= {PB.ROLL_MIN_GAIN_PCT}% trail {PB.ROLL_TRAIL_PCT}% under the price; new "
+                        "momentum entries use fast exits") if on else "QQQ made a new high: normal exits")
+            self._save()
+        return on
+
+    def _risk_on(self) -> bool:
+        """(r79) Up day with a strong risk-on macro reading: the opening dip is bought, not sold."""
+        sc = (self.state.get("macro") or {}).get("score")
+        return self._daytype() == "up" and sc is not None and sc >= PB.MACRO_STRONG
+
     def _macro_read(self) -> float | None:
         """(r69) Macro risk appetite (SPY, QQQ, IWM, RSP, HYG, XLY/XLP, IEF/SHY/TLT, VIX, BTC, USO), every 5 min
         with the market check; logged every 30 min and on a change of side."""
@@ -623,10 +643,11 @@ class LearnTrader:
         return pol
 
     def _opening(self, candidates: list, session, max_pos: int) -> bool:
-        """(r68) The opening on up/neutral days. 9:20-9:29 premarket: buy the 3 strongest gappers (>= 1%,
-        trading actively, spread <= 0.5%), stop -3%, hold to 15:55. 9:30-9:35: record each gapper's opening
-        range from live quotes. 9:35-11:00: buy a breakout above the range high at the ask; stop at the range
-        low (max -3%), hold to 15:55. Every breakout and every starter also becomes a shadow trade.
+        """(r68/r79) The opening on up/neutral days. 9:20-9:29 premarket: buy the 3 strongest gappers (>= 1%,
+        trading actively, spread <= 0.5%), stop -3%. Risk-on up day (r79): 9:30-10:30 buy a gapper's opening dip
+        (>= 0.5% under its 9:30 price) once it bounces 0.3% off the low, stop 0.5% under the low. 9:30-9:45: record
+        each gapper's opening range; 9:45-11:00: buy a breakout above the range high at the ask, stop at the range
+        low (max -3%). Exits by signals only (profit lock, rollover trail). Every setup is also a shadow trade.
         Returns True when an order was sent this loop."""
         if not self._playbook() or self._daytype() == "down":
             return False
@@ -659,10 +680,33 @@ class LearnTrader:
         if session != "regular" or hm_ >= PB.ORB_UNTIL_HM:
             return False
         q = self.broker.quotes(gappers) or {}
-        if hm_ < 9 * 60 + 30 + PB.ORB_RANGE_MIN:                     # building the opening range
-            for s_, px in q.items():
+        building = hm_ < 9 * 60 + 30 + PB.ORB_RANGE_MIN
+        for s_, px in q.items():
+            if building:                                              # the opening range (9:30-9:45)
                 r = o["range"].setdefault(s_, [px, px])
                 r[0], r[1] = max(r[0], px), min(r[1], px)
+            d = o.setdefault("dip", {}).setdefault(s_, {"open": px, "low": px})
+            d["low"] = min(d["low"], px)
+        if self._risk_on() and hm_ < PB.DIP_UNTIL_HM:
+            # (r79) risk-on up day: the opening dip is most likely fake (11-11): buy the reclaim after it
+            for s_ in gappers:
+                px, d = q.get(s_), o["dip"].get(s_)
+                if not px or not d or s_ in o["done"]:
+                    continue
+                dipped = d["low"] <= d["open"] * (1 - PB.DIP_MIN_PCT / 100)
+                reclaimed = px >= d["low"] * (1 + PB.DIP_RECLAIM_PCT / 100)
+                if not (dipped and reclaimed and px <= d["open"] * (1 + PB.DIP_MAX_ABOVE_OPEN_PCT / 100)):
+                    continue
+                o["done"].append(s_)
+                stop = max(d["low"] * (1 - PB.DIP_STOP_BUFFER_PCT / 100), px * (1 - PB.ORB_MAX_RISK_PCT / 100))
+                self._shadow_add(s_, px, "dip", "regular", stop_px=stop)
+                if len(self.state["positions"]) < max_pos and self._buy_now(
+                        s_, px, session, "dip",
+                        f"opening dip bought on a risk-on day (9:30 {d['open']:.2f}, low {d['low']:.2f}, "
+                        f"gap {daymap.get(s_, 0):+.1f}%)", stop, None):
+                    self._save()
+                    return True
+        if building:
             self._save()
             return False
         for s_ in gappers:
@@ -891,7 +935,8 @@ class LearnTrader:
                     continue
                 hm_ = self._et_hm()
                 if LS.step(sh, self.clock(), px if px is not None else sh["px"], regime, regime_exit,
-                           now_hm=hm_, regular_now=9 * 60 + 30 <= hm_ < 16 * 60):
+                           now_hm=hm_, regular_now=9 * 60 + 30 <= hm_ < 16 * 60,
+                           roll=bool(getattr(self, "_roll_on", False))):
                     LS.finish(sh, self.clock())
                     opened.pop(sym)
             LS.save_open(opened)
@@ -1007,13 +1052,15 @@ class LearnTrader:
             if sym in cooled:
                 if not (m and m.get("on") and m.get("vwap_atr") is not None and m["vwap_atr"] <= REENTRY_VWAP_ATR):
                     continue
-                # (D) once per stock per day, and only after a new session high since the exit
-                if (self.state.get("reentered") or {}).get(sym) == cyc:
+                # (r79) after a profitable exit (gain locked): back in on the pullback, no new high needed
+                won = (self.state.get("exit_won") or {}).get(sym) == cyc
+                # (D) after a losing exit: once per stock per day, and only after a new session high
+                if not won and (self.state.get("reentered") or {}).get(sym) == cyc:
                     continue
                 hi_exit = (self.state.get("exit_high") or {}).get(sym)
                 b_ = bars.get(sym) or []
                 hi_now = max((x[1] for x in b_ if x[5] == b_[-1][5]), default=None) if b_ else None
-                if hi_exit is not None and (hi_now is None or hi_now <= hi_exit):
+                if not won and hi_exit is not None and (hi_now is None or hi_now <= hi_exit):
                     continue
                 reentry.add(sym)
             if m:
@@ -1133,8 +1180,10 @@ class LearnTrader:
         picks = self._picks()
         for s_ in [s_ for s_ in picks if s_ in self.state["positions"]]:
             picks.pop(s_)
-        wanted = list(self.state["positions"]) + list(picks) + ["SPY"]
+        wanted = list(self.state["positions"]) + list(picks) + ["SPY", "QQQ"]
         self._px = self.broker.quotes(list(dict.fromkeys(wanted))) if wanted else {}   # ONE request per loop
+        if pb:
+            self._rollover(session)
         rule = friday_rule(self.et_now(), playbook=pb)
         if rule == "flatten":                          # never hold over the weekend
             for sym in list(self.state["positions"]):
@@ -1416,7 +1465,10 @@ class LearnTrader:
                                         "vs_spy": round(vs, 2) if vs is not None else None}
         if self._playbook():
             ek = PB.entry_kind(self._kind(session), self._daytype())
-            self.state["positions"][sym].update({"ekind": ek, "policy": self._policy_for(ek, self._kind(session)),
+            pol_ = self._policy_for(ek, self._kind(session))
+            if getattr(self, "_roll_on", False) and pol_ == "patient":
+                pol_ = "fast"                            # (r79) market rolling over: take quick gains only
+            self.state["positions"][sym].update({"ekind": ek, "policy": pol_,
                                                  "pstate": {}, "daytype": self._daytype(), "passive_until": passive,
                                                  "passive_stage": 1 if passive else None, "session": session})
         self.state["buy_times"] = [t_ for t_ in self.state.get("buy_times", [])
@@ -1447,7 +1499,8 @@ class LearnTrader:
             p["policy"] = pol
             held_min = (self.clock() - p.get("at", self.clock())) / 60
             why = PB.policy_exit(pol, p["entry"], px, held_min, self._et_hm(), p.setdefault("pstate", {}),
-                                 stop_px=p.get("stop_px"), regular_now=(session or "regular") == "regular")
+                                 stop_px=p.get("stop_px"), regular_now=(session or "regular") == "regular",
+                                 roll=bool(getattr(self, "_roll_on", False)))
             self._save()
             if why:
                 self._sell(sym, px, f"{why} [{pol}]", session, protective=PB.protective(why))
@@ -1637,6 +1690,8 @@ class LearnTrader:
             self.state.setdefault("exit_high", {})[sym] = hi     # (D) a re-entry needs a new high above this
         p = self.state["positions"].pop(sym, None)
         self.state.setdefault("cooldown", {})[sym] = self.clock()   # no immediate re-entry in this stock
+        won = bool(p and exit_px and exit_px > p["entry"])
+        self.state.setdefault("exit_won", {})[sym] = cycle_of(self.clock()) if won else None
         self._save()
         if not p:
             return

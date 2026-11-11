@@ -68,7 +68,7 @@ def _rule(kind, a, b, lim, ret, hi_ret, held):
 
 
 def step(sh: dict, t: float, px: float, regime: str, regime_exit, now_hm: int | None = None,
-         regular_now: bool = True) -> bool:
+         regular_now: bool = True, roll: bool = False) -> bool:
     """Advance one shadow by one price; True once every rule has closed (or the horizon is reached)."""
     from . import playbook as PB
     held = (t - sh["t"]) / 60
@@ -81,7 +81,8 @@ def step(sh: dict, t: float, px: float, regime: str, regime_exit, now_hm: int | 
         if name in sh["rules"] and sh["rules"][name] is None:
             ps = sh.setdefault("pstate", {}).setdefault(name, {})
             if PB.policy_exit(name, sh["px"], px, held, now_hm if now_hm is not None else 0, ps,
-                              stop_px=sh.get("stop_px"), regular_now=regular_now and now_hm is not None):
+                              stop_px=sh.get("stop_px"), regular_now=regular_now and now_hm is not None,
+                              roll=roll):
                 sh["rules"][name] = ret
     if sh.get("live_policy") in sh["rules"]:
         sh["rules"][LIVE_RULE] = sh["rules"][sh["live_policy"]]

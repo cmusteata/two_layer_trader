@@ -1813,10 +1813,38 @@ def playbook_tests(base):
     check("fast: judged after 1 min (cut at -0.2%); extended fast: after 3 min, cut at a loss",
           f1.startswith("cut") and f2.startswith("cut"), str([f1, f2]))
     h1 = PB.policy_exit("hold_close", 100, 98.5, 30, 600, {}, stop_px=98.6)
-    h2 = PB.policy_exit("hold_close", 100, 104.0, 300, 15 * 60 + 55, {}, stop_px=98.6)
-    h3 = PB.policy_exit("hold_close", 100, 104.0, 300, 15 * 60 + 54, {}, stop_px=98.6)
-    check("opening trades: structural stop, otherwise held until 15:55; only time exits may wait for the quote",
-          h1.startswith("stop") and h2.startswith("time") and h3 is None and PB.protective(h1) and not PB.protective(h2))
+    h2 = PB.policy_exit("hold_close", 100, 101.5, 300, 15 * 60 + 55, {}, stop_px=98.6)
+    check("(r79) opening trades: structural stop sells at once; no longer sold at 15:55 (signals only)",
+          h1.startswith("stop") and h2 is None and PB.protective(h1), str([h1, h2]))
+    ps = {"judged": True, "stop": 99.0}
+    t1 = PB.policy_exit("patient", 100, 100.5, 500, 900, ps)
+    t2 = PB.policy_exit("fast", 100, 100.3, 300, 900, {"judged": True, "stop": 99.8})
+    check("(r79) no time limits: a patient trade after 500 min and a fast one after 300 min stay open",
+          t1 is None and t2 is None, str([t1, t2]))
+    ps = {}
+    l1 = PB.policy_exit("hold_close", 100, 102.5, 60, 700, ps, stop_px=98)
+    l2 = PB.policy_exit("hold_close", 100, 100.15, 70, 710, ps, stop_px=98)
+    ps = {}
+    l3 = PB.policy_exit("hold_close", 100, 104.0, 60, 700, ps, stop_px=98)
+    l4 = PB.policy_exit("hold_close", 100, 102.9, 70, 710, ps, stop_px=98)
+    l5 = PB.policy_exit("hold_close", 100, 102.7, 75, 715, ps, stop_px=98)
+    check("(r79) profit lock: best +2% -> a loss is no longer possible (stop +0.2%); best +4% -> keeps 70% (102.80)",
+          l1 is None and l2 and l2.startswith("profit lock 100.20") and l3 is None and l4 is None
+          and l5 and l5.startswith("profit lock 102.80") and PB.protective(l5), str([l1, l2, l3, l4, l5]))
+    ps = {}
+    r1 = PB.policy_exit("hold_close", 100, 101.0, 60, 840, ps, stop_px=98, roll=True)
+    r2 = PB.policy_exit("hold_close", 100, 100.4, 65, 845, ps, stop_px=98, roll=True)
+    r3 = PB.policy_exit("hold_close", 100, 99.6, 65, 845, {}, stop_px=98, roll=True)
+    check("(r79) market rolling over: a winner (+1%) trails 0.5% under the price and is sold on the dip; a loser keeps its own stop",
+          r1 is None and r2 and "rolling over" in r2 and r3 is None, str([r1, r2, r3]))
+    rs = {}
+    seq = [PB.rollover(rs, x, True, "c1")[0] for x in (100, 100.5, 100.3, 100.2, 100.6)]
+    rs2 = {}
+    seq2 = [PB.rollover(rs2, x, True, "c1")[0] for x in (100, 99.7, 99.5)]
+    off_hours = PB.rollover(rs, 90.0, False, "c1")[0]
+    check("(r79) rollover: QQQ rallies >= 0.3% then falls >= 0.25% off its high; ends at a new high; a weak open alone isn't one",
+          seq == [False, False, False, True, False] and seq2 == [False, False, False] and off_hours is False,
+          f"{seq} {seq2} {off_hours}")
     check("day turns down: patient trades go fast, opening trades switch to patient judging",
           PB.on_daytype_change("patient", "down") == "fast" and PB.on_daytype_change("hold_close", "down") == "patient"
           and PB.on_daytype_change("patient", "up") == "patient")
@@ -1875,15 +1903,19 @@ def playbook_tests(base):
     at(9, 33)
     tr._market_at = -1e9
     tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
-    check("up day detected from breadth (11 of 14 up, SPY +0.1%); gappers' opening range recorded 9:30-9:35",
+    check("up day detected from breadth (11 of 14 up, SPY +0.1%); gappers' opening range recorded (r79: 9:30-9:45)",
           dt1 == "up" and set(rng) >= {"GAP1", "GAP2"} and tr.state["orb"]["range"]["GAP1"] == [10.3, 10.25],
           f"{dt1} {tr.state.get('orb')}")
+    at(9, 40)
+    tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
+    early = "GAP1" in b.positions()
     b.prices.px["GAP1"] = 10.4
     b.quote_info["GAP1"] = {"bid": 10.399, "ask": 10.401}
-    at(9, 36)
+    at(9, 46)
     tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
     pos = tr.state["positions"].get("GAP1") or {}
-    check("breakout above the opening-range high after 9:35: bought at the ask, held to 15:55 with the range-low stop",
+    check("(r79) no breakout buy before 9:45 (15-min range); after it, bought at the ask with the range-low stop",
+          not early and
           "GAP1" in b.positions() and pos.get("ekind") == "orb" and pos.get("policy") == "hold_close"
           and abs(pos.get("stop_px", 0) - 10.25) < 1e-9, str(pos)[:200])
     check("...and the breakout became a shadow trade too (bought or not)", "GAP1:orb" in LS.load_open(), str(list(LS.load_open())))
@@ -1892,6 +1924,41 @@ def playbook_tests(base):
     tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
     check("the breakout fails back below the range low: sold at the stop", "GAP1" not in b.positions()
           and "stop" in LM.trades()[-1]["why"], str(LM.trades()[-1:])[:200])
+    # (r79) risk-on up day: the opening dip is bought on the reclaim, not sold
+    b = broker(dict(px), prev)
+    tr = trader(b)
+    tr.state["macro"] = {"score": 0.7, "side": "risk-on", "at": clock["t"]}
+    tr._macro_read = lambda: 0.7
+    at(9, 31)
+    tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
+    b.prices.px["GAP1"] = 10.2                     # the dip: -1% under the 9:30 price
+    at(9, 33)
+    tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
+    in_fall = "GAP1" in b.positions()
+    b.prices.px["GAP1"] = 10.25                    # the reclaim: +0.5% off the low, still under 10.30
+    b.quote_info["GAP1"] = {"bid": 10.249, "ask": 10.251}
+    at(9, 35)
+    tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
+    dp = tr.state["positions"].get("GAP1") or {}
+    check("(r79) risk-on up day: no buy while the opening dip falls; bought on the reclaim, stop 0.5% under the dip low",
+          tr._risk_on() and not in_fall and "GAP1" in b.positions() and dp.get("ekind") == "dip"
+          and dp.get("policy") == "hold_close" and abs(dp.get("stop_px", 0) - 10.2 * 0.995) < 1e-6
+          and "GAP1:dip" in LS.load_open(), str(dp)[:200])
+    for q_ in (600.0, 602.0, 600.4):
+        tr._px = {"QQQ": q_}
+        tr._rollover("regular")
+    rolled = tr._roll_on
+    tr.state["positions"]["GAP1"].update({"entry": 10.0, "filled": True, "pstate": {}})
+    tr._px = {"QQQ": 600.4, "GAP1": 10.2}
+    tr._hold("GAP1", tr.state["positions"]["GAP1"], "regular")
+    tr._px = {"QQQ": 600.4, "GAP1": 10.14}
+    tr._hold("GAP1", tr.state["positions"]["GAP1"], "regular")
+    last = LM.trades()[-1] if LM.trades() else {}
+    check("(r79) QQQ rolls over (+0.33% then -0.27% off the high): the winner (+2%) is sold on a 0.5% dip, gain kept",
+          rolled and last.get("ticker") == "GAP1" and "rolling over" in last.get("why", "") and last.get("pnl", 0) > 0,
+          str(last.get("why")))
+    check("(r79) a winning exit allows a pullback re-entry the same day (no new high needed)",
+          (tr.state.get("exit_won") or {}).get("GAP1") == LM.cycle_of(clock["t"]), str(tr.state.get("exit_won")))
     # down day: no opening buys, defensive limit 3, trading continues
     px_d = {**uni, "GAP1": 10.3, "SPY": 597.0}
     prev_d = {**{s_: 10.2 for s_ in uni}, "GAP1": 10.0, "SPY": 600.0}

@@ -1,5 +1,14 @@
 # Changelog
 
+## r79 (2026-11-11)
+From the 11-11 analysis and the user's direction ("no more fixed timing, signals only"; "on a risk-on day the opening dip is most likely fake"):
+- **Exits are signals only:** removed the patient 120-min, fast/fast_ext 60-min limits and the 15:55 sale of opening trades.
+- **Profit lock on every policy:** best gain >= 2% -> stop at entry +0.2% (MP went +2.5% -> loss); >= 3% -> keep 70% of the best gain. Replays: looser than this shook out ARM/ZM/ORCL.
+- **Market rollover:** QQQ rallies >= 0.3% then falls >= 0.25% off its day high (11-11: ~2:00 pm) -> trades up >= 0.5% trail 0.5% under the price; new momentum entries take fast exits. 11-11 replay: open positions +$7.52 -> ~+$13.6.
+- **Risk-on opening:** day type up + macro >= +0.5 -> buy the gappers' opening dip on the reclaim (stop 0.5% under the low), instead of breakouts bought before the dip (-$5.60 on 11-11). Breakout range 15 min (was 5).
+- **Re-entry after a winning exit:** allowed on the pullback the same day (no new high needed).
+- Shadow trades use the same exits (incl. the rollover) and record `dip` setups.
+
 ## r78 (2026-11-11)
 Trade explanations (`trade_explained` in the feed) were cut at 400 characters mid-sentence. Now kept up to 1200, ending at a whole word with "..." if longer; the prompt asks for at most 90 words. Per-trade lesson lines use the 500-char lesson limit (was 220). Shared helper `learning.clip`.
 

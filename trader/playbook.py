@@ -64,11 +64,22 @@ def update_daytype(st: dict, reading: str, cycle: str) -> tuple[str, bool]:
 MAX_POSITIONS = {"full": 15, "defensive": 3}
 PREMARKET_STARTERS = 3                      # premarket positioning: the 3 strongest gappers
 GAP_MIN_PCT = 1.0
-ORB_RANGE_MIN = 5                           # opening range 9:30-9:35
+ORB_RANGE_MIN = 15                          # (r79) opening range 9:30-9:45 (5 min: the opening dip hit 6 stops on 11-11)
+DIP_MIN_PCT = 0.5                           # (r79) risk-on opening: a gapper must dip this far below its 9:30 price
+DIP_RECLAIM_PCT = 0.3                       # ... and bounce this far off the dip low (buy the reclaim, not the fall)
+DIP_MAX_ABOVE_OPEN_PCT = 0.2                # ... while still at/below the 9:30 price (buying the dip, not a chase)
+DIP_STOP_BUFFER_PCT = 0.5                   # stop this far below the dip low (max ORB_MAX_RISK_PCT)
+DIP_UNTIL_HM = 10 * 60 + 30
 ORB_UNTIL_HM = 11 * 60
 ORB_MAX_RISK_PCT = 3.0
 PREMARKET_WINDOW = (9 * 60 + 20, 9 * 60 + 30)
-CLOSE_HM = 15 * 60 + 55
+# (r79) exits are signals only, no time limits (user, 11-11): profit-lock ladder + market rollover trail
+LOCK_BE_AT, LOCK_BE_KEEP = 2.0, 0.2         # best gain >= 2%: stop at entry +0.2% (a +2% trade never becomes a loss)
+LOCK_AT, LOCK_KEEP = 3.0, 0.7               # best gain >= 3%: keep 70% of the best gain (ARM 11-11: no shake-out)
+ROLL_MIN_RUN_PCT = 0.3                      # rollover: QQQ first rallied this far above its 9:30 price ...
+ROLL_OFF_HIGH_PCT = 0.25                    # ... then fell this far below its day high (11-11: 14:00-14:05)
+ROLL_TRAIL_PCT = 0.5                        # in a rollover, winners trail 0.5% under the price
+ROLL_MIN_GAIN_PCT = 0.5                     # ... once up at least this much (losers keep their own stops)
 PASSIVE_WAIT_MIN = {"regular": 1, "extended": 3}   # bid orders: cancel if not filled in time
 
 
@@ -83,38 +94,63 @@ def entry_kind(group: str, daytype: str) -> str:
 
 # ---------------------------------------------------------------- exit policies (live and shadow)
 POLICIES = {
-    # wait 15 min before judging; then cut at -0.5% or trail 1% under the price; -1% emergency; max 2 h
-    "patient": {"emerg": -1.0, "judge": 15, "cut": -0.5, "trail": 1.0, "max": 120},
+    # wait 15 min before judging; then cut at -0.5% or trail 1% under the price; -1% emergency (r79: no 2 h limit)
+    "patient": {"emerg": -1.0, "judge": 15, "cut": -0.5, "trail": 1.0},
     # judge after 1 min: cut at -0.2% or trail 0.5% (regular hours, weak days)
-    "fast": {"emerg": -1.0, "judge": 1, "cut": -0.2, "trail": 0.5, "max": 60},
+    "fast": {"emerg": -1.0, "judge": 1, "cut": -0.2, "trail": 0.5},
     # extended hours: judge after 3 min, cut at a loss, trail 0.1%
-    "fast_ext": {"emerg": -1.0, "judge": 3, "cut": 0.0, "trail": 0.1, "max": 60},
-    # opening trades: structural stop (range low, max -3%), hold to 15:55
-    "hold_close": {"stop_pct": ORB_MAX_RISK_PCT, "close_hm": CLOSE_HM},
+    "fast_ext": {"emerg": -1.0, "judge": 3, "cut": 0.0, "trail": 0.1},
+    # opening trades (name kept for the shadow history): structural stop (range/dip low, max -3%), then the
+    # profit-lock ladder and the rollover trail; r79: no longer sold at 15:55
+    "hold_close": {"stop_pct": ORB_MAX_RISK_PCT},
 }
 CANDIDATES = {"momentum": ["patient", "fast", "fast_ext"], "defensive": ["fast", "fast_ext", "patient"],
-              "orb": ["hold_close", "patient"], "premarket": ["hold_close", "patient"]}
+              "orb": ["hold_close", "patient"], "premarket": ["hold_close", "patient"],
+              "dip": ["hold_close", "patient"]}
 
 
 def default_policy(kind: str, group: str) -> str:
-    if kind in ("orb", "premarket"):
+    if kind in ("orb", "premarket", "dip"):
         return "hold_close"
     if kind == "momentum":
         return "patient"
     return "fast" if group == "regular" else "fast_ext"
 
 
+def lock_stop(entry: float, best: float, px: float, roll: bool, ps: dict) -> float | None:
+    """(r79) Profit protection shared by every policy, signals only: breakeven+ once the best gain is 2%,
+    70% of the best gain once it is 3%, and in a market rollover a 0.5% trail under the price for any
+    trade up 0.5% or more. Ratchets up in `ps["lock"]`; None until one applies."""
+    g = (best / entry - 1) * 100
+    lock = ps.get("lock")
+    cand = []
+    if g >= LOCK_BE_AT:
+        cand.append(entry * (1 + LOCK_BE_KEEP / 100))
+    if g >= LOCK_AT:
+        cand.append(entry + LOCK_KEEP * (best - entry))
+    if roll and (px / entry - 1) * 100 >= ROLL_MIN_GAIN_PCT:
+        cand.append(px * (1 - ROLL_TRAIL_PCT / 100))
+    if cand:
+        lock = max([lock or 0.0] + cand)
+        ps["lock"] = lock
+    return lock
+
+
 def policy_exit(name: str, entry: float, px: float, held_min: float, now_hm: int, ps: dict,
-                stop_px: float | None = None, regular_now: bool = True) -> str | None:
-    """Reason to sell under one exit policy, or None. `ps` keeps the policy's state (trailing stop)."""
+                stop_px: float | None = None, regular_now: bool = True, roll: bool = False) -> str | None:
+    """Reason to sell under one exit policy, or None. `ps` keeps the policy's state (trailing stop, best
+    price, profit lock). (r79) Signals only: no time limits; `roll` = the market is rolling over."""
     P = POLICIES[name]
     ret = (px / entry - 1) * 100
+    ps["best"] = max(ps.get("best", entry), px)
+    lock = lock_stop(entry, ps["best"], px, roll, ps)
+    if lock is not None and px <= lock:
+        return (f"profit lock {lock:.2f} hit ({ret:+.2f}%, best {(ps['best'] / entry - 1) * 100:+.2f}%"
+                + (", market rolling over)" if roll else ")"))
     if name == "hold_close":
         stop = stop_px or entry * (1 - P["stop_pct"] / 100)
         if px <= stop:
             return f"stop {stop:.2f} hit ({ret:+.2f}%)"
-        if regular_now and now_hm >= P["close_hm"]:
-            return f"time: sold before the close ({ret:+.2f}%)"
         return None
     if held_min < P["judge"]:
         if ret <= P["emerg"]:
@@ -129,14 +165,31 @@ def policy_exit(name: str, entry: float, px: float, held_min: float, now_hm: int
     ps["stop"] = max(ps.get("stop", 0.0), px * (1 - P["trail"] / 100))
     if px <= ps["stop"]:
         return f"trailing stop {P['trail']}% hit ({ret:+.2f}%)"
-    if held_min >= P["max"]:
-        return f"time limit {P['max']} min ({ret:+.2f}%)"
     return None
 
 
 def protective(why: str) -> bool:
-    """Every exit but a time limit sells at once at the bid (stops and cuts never wait for a better quote)."""
+    """Every exit sells at once at the bid (stops, cuts and profit locks never wait for a better quote)."""
     return not why.startswith("time")
+
+
+def rollover(st: dict, px: float | None, regular: bool, cycle: str) -> tuple[bool, bool]:
+    """(r79) Market rollover from QQQ quotes in regular hours: QQQ rallied >= ROLL_MIN_RUN_PCT above its first
+    regular-hours price, then fell >= ROLL_OFF_HIGH_PCT below its day high. Ends when QQQ makes a new high.
+    `st` keeps the state. Returns (rolling over now, changed)."""
+    if st.get("cycle") != cycle:
+        st.clear()
+        st.update({"cycle": cycle, "open": None, "hi": None, "on": False})
+    if not regular or not px:
+        return bool(st.get("on")), False
+    if st["open"] is None:
+        st["open"] = st["hi"] = px
+    was = bool(st.get("on"))
+    if px > st["hi"]:
+        st["hi"], st["on"] = px, False
+    elif st["hi"] >= st["open"] * (1 + ROLL_MIN_RUN_PCT / 100) and px <= st["hi"] * (1 - ROLL_OFF_HIGH_PCT / 100):
+        st["on"] = True
+    return st["on"], st["on"] != was
 
 
 def on_daytype_change(policy: str, new_type: str) -> str:
