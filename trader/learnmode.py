@@ -574,6 +574,7 @@ class LearnTrader:
         if changed:
             log("day_type", type=typ, was=before, breadth=round(breadth, 2) if breadth is not None else None,
                 stocks=n, spy_day_pct=round(daymap["SPY"], 2) if "SPY" in daymap else None, macro=mscore,
+                mag7=(self.state.get("mag7") or {}).get("score"),
                 mode_regular=PB.mode("regular", typ))
             if before and typ != before:
                 for sym, p in self.state["positions"].items():          # the day turned: adapt open trades
@@ -611,6 +612,7 @@ class LearnTrader:
         if st.get("cycle") != cycle_of(self.clock()) or st.get("tier") != tier:
             st.update({"cycle": cycle_of(self.clock()), "tier": tier})
             log("open_tier", tier=tier, premarket_macro=pm, macro_now=(self.state.get("macro") or {}).get("score"),
+                mag7=(self.state.get("mag7") or {}).get("score"),
                 effect={"strong": "buy the opening dip on the reclaim",
                         "riskoff": "no opening setups; new regular-hours buys wait until QQQ holds above its low 30 min",
                         "normal": "15-min opening-range breakouts"}[tier])
@@ -636,7 +638,7 @@ class LearnTrader:
         if ev:
             st = self.state["reopen"]
             log(ev, qqq=(self._px or {}).get("QQQ"), qqq_1755=st.get("ref"), qqq_low=st.get("lo"),
-                macro=(self.state.get("macro") or {}).get("score"),
+                macro=(self.state.get("macro") or {}).get("score"), mag7=(self.state.get("mag7") or {}).get("score"),
                 effect={"reopen_dip": "futures reopen dip: new buys wait for QQQ to reclaim its 17:55 price",
                         "reopen_reclaimed": "fake dip: QQQ back above its 17:55 price, buys resume",
                         "reopen_stabilized": "QQQ held above its low 30 min: buys resume",
@@ -677,13 +679,19 @@ class LearnTrader:
             log("macro_error", error=repr(e)[:120])
             return (self.state.get("macro") or {}).get("score")
         sc, votes = MC.score(ch)
+        m7, _ = MC.mag7_score(ch)                         # (r82) MAG7: own score, tracked next to macro
+        self.state["mag7"] = {"score": m7, "ch": {s: round(ch[s], 2) for s in MC.MAG7 if s in ch}, "at": self.clock()}
+        hist = self.state.setdefault("mag7_hist", [])
+        for s_, move, day_ in MC.mag7_shocks(hist, self.clock(), ch):
+            log("mag7_shock", ticker=s_, move_pct=move, day_pct=day_, minutes=MC.MAG7_SHOCK_MIN, mag7=m7, macro=sc,
+                effect="recorded (r82: MAG7 news moves are tracked and compared by context; no rule yet)")
         if sc is not None and 9 * 60 <= self._et_hm() < 9 * 60 + 30:     # (r80) the premarket reading anchors the opening
             self.state["open_macro"] = {"cycle": cycle_of(self.clock()), "pm": sc}
         prev = self.state.get("macro") or {}
         self.state["macro"] = {"score": sc, "side": MC.side(sc), "ch": {k: round(v, 3) for k, v in ch.items()},
                                "votes": votes, "at": self.clock()}
         if MC.side(sc) != prev.get("side") or self.clock() - prev.get("logged", 0) >= 1800:
-            log("macro", score=sc, side=MC.side(sc), detail=MC.describe(ch)[:300])
+            log("macro", score=sc, side=MC.side(sc), mag7=m7, detail=MC.describe(ch)[:300])
             self.state["macro"]["logged"] = self.clock()
         else:
             self.state["macro"]["logged"] = prev.get("logged", 0)
@@ -846,6 +854,7 @@ class LearnTrader:
             inf = {"kind": kind, "group": group, "daytype": self._daytype(), "regime": self._daytype(),
                    "macro": (self.state.get("macro") or {}).get("score"),
                    "macro_side": (self.state.get("macro") or {}).get("side"),
+                   "mag7": (self.state.get("mag7") or {}).get("score"),
                    "window": window_of(self.clock()), "leader": True, "spread_pct": cost,
                    "day_pct": round((getattr(self, "_daymap", {}) or {}).get(sym, 0), 2), **(info or {})}
             opened[key] = LS.new(sym, self.clock(), px, cost, inf, stop_px=stop_px,
@@ -970,6 +979,8 @@ class LearnTrader:
                     "kind": ek, "daytype": self._daytype(),
                     "macro": (self.state.get("macro") or {}).get("score"),
                     "macro_side": (self.state.get("macro") or {}).get("side"),
+                    "mag7": (self.state.get("mag7") or {}).get("score"),
+                    "roll": bool(getattr(self, "_roll_on", False)),
                     "regime": regime, "group": kind, "window": window_of(self.clock()), "leader": bool(lead),
                     "day_pct": round(day, 2) if day is not None else None, "vs_spy": round(vs, 2) if vs is not None else None,
                     "vwap_atr": round(m["vwap_atr"], 2) if m.get("vwap_atr") is not None else None,

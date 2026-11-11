@@ -20,16 +20,50 @@ from __future__ import annotations
 ETFS = ["SPY", "QQQ", "IWM", "RSP", "HYG", "TLT", "IEF", "SHY", "USO", "IBIT", "XLY", "XLP"]
 
 
+# (r82) the 7 largest stocks move the indexes on their own (e.g. NVDA on news after 18:00 on 11-11): their own
+# score, tracked next to the macro score (recorded and compared by context; not yet used in decisions)
+MAG7 = ["AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA"]
+MAG7_VOTE_PCT = 0.3              # a name up/down more than this on the day votes risk-on/off
+MAG7_SHOCK_PCT = 1.5             # a name moving this much within MAG7_SHOCK_MIN = a news shock
+MAG7_SHOCK_MIN = 15
+
+
+def mag7_score(ch: dict) -> tuple[float | None, dict]:
+    """(r82) MAG7 score in [-1, +1]: the average vote of the 7 names (+1 up > 0.3%, -1 down > 0.3%, 0 flat),
+    flat names included, so 7 of 7 up = +1. None if fewer than 4 are priced."""
+    votes = {s: (1 if ch[s] > MAG7_VOTE_PCT else -1 if ch[s] < -MAG7_VOTE_PCT else 0) for s in MAG7 if s in ch}
+    if len(votes) < 4:
+        return None, votes
+    return round(sum(votes.values()) / len(votes), 2), votes
+
+
+def mag7_shocks(hist: list, t: float, ch: dict) -> list:
+    """(r82) Names whose day change moved >= MAG7_SHOCK_PCT points since a reading within the last
+    MAG7_SHOCK_MIN minutes. `hist` = [(t, {sym: change}), ...], oldest first (updated here)."""
+    hist[:] = [h for h in hist if t - h[0] <= MAG7_SHOCK_MIN * 60]
+    out = []
+    for s in MAG7:
+        if s not in ch:
+            continue
+        old = [h[1][s] for h in hist if s in h[1]]
+        if old:
+            move = ch[s] - max(old, key=lambda v: abs(ch[s] - v))
+            if abs(move) >= MAG7_SHOCK_PCT:
+                out.append((s, round(move, 2), round(ch[s], 2)))
+    hist.append((t, {s: ch[s] for s in MAG7 if s in ch}))
+    return out
+
+
 def changes(broker) -> dict:
     """% change vs the previous close for every macro instrument the broker can price."""
     out = {}
     try:
-        q = broker.quotes(ETFS) or {}
+        q = broker.quotes(ETFS + MAG7) or {}           # one request (r82: MAG7 too)
     except Exception:
         q = {}
     info = getattr(broker, "quote_info", {}) or {}
     pcf = getattr(broker, "prev_close", None)
-    for s in ETFS:
+    for s in ETFS + MAG7:
         px = (info.get(s) or {}).get("price") or q.get(s)        # macro readings may use a slightly old quote
         pc = (info.get(s) or {}).get("prev_close") or (pcf(s) if pcf else None)
         if px and pc:
@@ -133,6 +167,10 @@ def report(ch: dict, *, breadth: float | None = None, spy_pct: float | None = No
     else:
         lines.append(f"Score: {sc:+.2f}  ->  {side(sc).upper()}   ({on} risk-on, {off} risk-off, "
                      f"{len(votes) - on - off} neutral; score = average of the non-neutral votes)")
+    m7, m7v = mag7_score(ch)
+    if m7v:
+        lines.append("MAG7 (own score, r82): " + ", ".join(f"{s} {ch[s]:+.2f}%" for s in MAG7 if s in ch)
+                     + (f"  ->  {m7:+.2f}" if m7 is not None else "  ->  unknown"))
     alone = PB.classify(None, None, sc)
     lines.append(f"Macro alone points to: {alone.upper()} day"
                  + ("" if alone != "neutral" else f" (needs a score >= +{PB.MACRO_STRONG} or <= -{PB.MACRO_STRONG} to decide)"))

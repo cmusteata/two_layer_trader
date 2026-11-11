@@ -11,7 +11,9 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
   order type and context-specific exits. Base changes on data (shadow trades, bar replays), not on one session.
 - Batch changes into one build.
 - Never place, cancel, or modify orders, and never call Robinhood write tools yourself.
-- Never start, stop, or restart the trader. The user restarts it after reviewing the build.
+- Do not start, stop, or restart the trader on your own. Only when the user asks for it in the conversation
+  (e.g. "restart once committed", 2026-11-11): commit and push first, then `python -m trader restart`, and
+  confirm with `python -m trader` that the new version is RUNNING.
 - Never commit secrets or records: .robinhood_*.json, config.yaml, data/ (see .gitignore).
 
 ## Build routine (every change)
@@ -20,14 +22,15 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
    `python -m trader test --price 25` - all checks must pass.
 3. Bump `__version__` in trader/__init__.py (format `YYYY.MM.DD-rNN`, NN = previous + 1).
 4. Add a short entry at the top of CHANGELOG.md (version, date, what changed and why).
-5. Update HANDOFF.md so it describes the system as it now is. Do not only append lines: rewrite
+5. Update HANDOFF.md (and CLAUDE.md when the working agreement or routine changes) so they describe the
+   system as it now is. Do not only append lines: rewrite
    "Current state" (latest numbers from `python -m trader` / `why`), "Open items" (numbered in
    order, remove closed ones) and any rule text your change makes outdated. Keep it concise;
    it is used to start new conversations.
 6. Commit with message `rNN: <summary>` and tag `rNN`; push both (`git push` then `git push origin rNN`;
    `--follow-tags` skips our lightweight tags).
-7. Tell the user: what changed, test result, and to restart with
-   `python -m trader restart`.
+7. Tell the user: what changed, test result, and to restart with `python -m trader restart`
+   (or that you restarted it, if they asked you to).
 
 ## Rollback
 `git checkout rNN -- trader/` restores an earlier version's code (then restart).

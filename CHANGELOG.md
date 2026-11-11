@@ -1,5 +1,8 @@
 # Changelog
 
+## r82 (2026-11-11)
+MAG7 tracked as its own score (user: the 7 largest stocks can move the market like a macro indicator; NVDA dropped on news after 18:00 today). AAPL, MSFT, NVDA, GOOGL, AMZN, META, TSLA are fetched with the macro ETFs; score = average vote (+/-0.3% on the day); a >= 1.5-point move within 15 min logs `mag7_shock`. Recorded with macro on macro/day_type/open_tier/reopen events and every shadow trade (with the rollover flag) so both are compared by context; `macro` shows it. Not used in decisions until the data supports it. CLAUDE.md: restarting is allowed when the user asks (commit first, verify the running version); builds update CLAUDE.md when the routine changes.
+
 ## r81 (2026-11-11)
 18:00 ET futures reopen (/ES, /NQ; QQQ stands in, no futures quotes via the MCP): from 18:00 new buys wait until the reopen dip proves fake (QQQ back above its 17:55 price), QQQ holds 30 min above its post-18:00 low, or 15 min pass without a dip. 10-29..11-10: the dip was reclaimed by 19:00 on 4 evenings and kept drifting on 2 risk-on evenings, so the reclaim (not risk-on alone) is the signal. Open positions keep their exits.
 

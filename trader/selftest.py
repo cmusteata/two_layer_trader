@@ -1988,6 +1988,21 @@ def playbook_tests(base):
     clock["t"] -= 31 * 60
     check("(r80) risk-off open: regular-hours buys wait until QQQ stabilizes, then resume for the day; extended hours never wait",
           w1 is True and w_ext is False and w2 is False, str([w1, w_ext, w2]))
+    # (r82) MAG7 score and news shocks
+    from . import macro as MC7
+    m_up = MC7.mag7_score({"AAPL": 1.0, "MSFT": 0.5, "NVDA": 2.0, "GOOGL": 0.4, "AMZN": 0.1, "META": 0.8, "TSLA": -1.0})
+    m_few = MC7.mag7_score({"AAPL": 1.0, "NVDA": -2.0})
+    h7 = []
+    s_a = MC7.mag7_shocks(h7, 0, {"NVDA": 1.0, "AAPL": 0.2})
+    s_b = MC7.mag7_shocks(h7, 300, {"NVDA": -0.8, "AAPL": 0.3})
+    s_c = MC7.mag7_shocks(h7, 2000, {"NVDA": -0.9, "AAPL": 0.3})
+    check("(r82) MAG7 score: 5 up, 1 flat, 1 down -> +0.57; under 4 priced -> unknown; a 1.8-point NVDA drop in 5 min "
+          "is a shock, the same level 30 min later is not",
+          m_up[0] == 0.57 and m_few[0] is None and s_a == [] and s_b == [("NVDA", -1.8, -0.8)] and s_c == [],
+          f"{m_up} {m_few} {s_b} {s_c}")
+    rep_ = MC7.report({"SPY": 0.5, "QQQ": 0.6, "IWM": 0.3, "NVDA": -2.1, "AAPL": 0.5, "MSFT": 0.4, "META": 0.1})
+    check("(r82) `macro` shows the MAG7 names and their own score", any("MAG7" in l and "NVDA -2.10%" in l for l in rep_),
+          str([l for l in rep_ if "MAG7" in l]))
     # (r81) futures reopen at 18:00 ET
     def ro(seq):
         st_, out_ = {}, []
