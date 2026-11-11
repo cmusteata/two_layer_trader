@@ -1270,6 +1270,8 @@ def engine_tests(base):
         def __init__(self, args, **kw): seen["args"] = args
         def poll(self): return None
     real_popen, real_rip = subprocess.Popen, M.run_in_progress
+    _old_wait = os.environ.get("TRADER_START_WAIT")
+    os.environ["TRADER_START_WAIT"] = "1"          # (r75) fake process never reports: don't wait 3 min each
     subprocess.Popen = P
     calls = {"n": 0}
     M.run_in_progress = lambda: (calls.__setitem__("n", calls["n"] + 1) or calls["n"] > 1)
@@ -1296,6 +1298,24 @@ def engine_tests(base):
     a2 = seen.get("args", [])
     check("default start: the background trader runs live with Claude Code first (no options given)",
           "--live" in a2 and "--code" in a2 and "--api" not in a2, str(a2[3:]))
+    _rh_, _hba_ = M.health, M.heartbeat_age
+    try:
+        M.health, M.heartbeat_age = (lambda: "running"), (lambda: (5.0, {"version": "2000.01.01-r1"}))
+        rv_old = M._running_version()
+        from . import __version__ as _cur
+        M.heartbeat_age = lambda: (5.0, {"version": _cur})
+        rv_same = M._running_version()
+        M.health = lambda: "stopped"
+        M.heartbeat_age = lambda: (5.0, {"version": "2000.01.01-r1"})
+        rv_stopped = M._running_version()
+    finally:
+        M.health, M.heartbeat_age = _rh_, _hba_
+    check("(r75) status flags a running trader still on an older version (restart needed)",
+          rv_old == "2000.01.01-r1" and rv_same is None and rv_stopped is None, f"{rv_old} {rv_same} {rv_stopped}")
+    if _old_wait is None:
+        os.environ.pop("TRADER_START_WAIT", None)
+    else:
+        os.environ["TRADER_START_WAIT"] = _old_wait
     import sys as _sys
     real_go, real_argv, real_mode = M.cmd_go, list(_sys.argv), os.environ.get("TRADER_MODE")
     went = []
@@ -1500,6 +1520,24 @@ def robinhood_list_tests(base):
         except TimeoutError:
             pass
     check("...at most one new session per minute (no reconnect storm)", len(once) == 1, str(len(once)))
+    import socket as _sk
+    _real_cc, _real_gai = _sk.create_connection, _sk.getaddrinfo
+    def _cc_off(addr, timeout=None): raise OSError("unreachable")
+    def _cc_rh_down(addr, timeout=None):
+        if addr[0] == "agent.robinhood.com":
+            raise OSError("timeout")
+        class _C:
+            def close(self): pass
+        return _C()
+    try:
+        _sk.create_connection = _cc_off
+        n_off = _R.network_check()
+        _sk.create_connection, _sk.getaddrinfo = _cc_rh_down, (lambda *a, **k: [("ok",)])
+        n_rh = _R.network_check()
+    finally:
+        _sk.create_connection, _sk.getaddrinfo = _real_cc, _real_gai
+    check("(r75) failed reconnect says whose fault: PC offline vs Robinhood not answering",
+          "PC is offline" in n_off and "Robinhood not answering" in n_rh, f"{n_off} | {n_rh}")
     check("a rejected request is not mistaken for a dead session",
           not _R._connection_dead(RuntimeError("get_quote: invalid symbol")) and _R._connection_dead(TimeoutError()))
 

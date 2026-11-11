@@ -954,7 +954,9 @@ def cmd_status_learning():
     h = health()
     now_s = current_session() or "closed"
     sess = info.get("sessions", [])
-    print(f"Version:     {__version__}   ({MODE.upper()} records, learning mode)")
+    running_ver = _running_version()
+    print(f"Version:     {__version__}   ({MODE.upper()} records, learning mode)"
+          + (f"   (RUNNING {running_ver}: restart to use the new code)" if running_ver else ""))
     print(f"Trader:      {'RUNNING' if h == 'running' else 'NOT RESPONDING' if h == 'stalled' else 'not running'}")
     print(f"Sessions:    {', '.join(sess) or '?'}   (now: {now_s}, {'ACTIVE' if now_s in sess else 'inactive'})")
     print(f"Orders:      {'PAUSED' if PAUSE_FILE.exists() else 'allowed'}")
@@ -1028,7 +1030,8 @@ def cmd_dashboard():
     sym = ", ".join(active_symbols()) or "none"
     st = read_json(STATE_FILE) or {}
     from . import __version__
-    print(f"Version:  {__version__}")
+    running_ver = _running_version()
+    print(f"Version:  {__version__}" + (f"   (RUNNING {running_ver}: restart to use the new code)" if running_ver else ""))
     running = health() == "running"
     how = ("Claude Code + API backup, " + ", ".join(info.get("sessions", []))
            if info.get("engine") == "claude_code" else "Claude API, regular hours")
@@ -1166,6 +1169,18 @@ def _heartbeat(**extra):
                                              "version": __version__, **extra})
     except OSError:
         pass
+
+
+def _running_version() -> str | None:
+    """(r75) The running trader's version when it differs from the code on disk (not restarted yet)."""
+    from . import __version__
+    try:
+        hb = heartbeat_age()[1]
+        if health() == "running" and hb.get("version") and hb["version"] != __version__:
+            return hb["version"]
+    except Exception:
+        pass
+    return None
 
 
 def heartbeat_age() -> tuple[float | None, dict]:

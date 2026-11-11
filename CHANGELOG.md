@@ -1,5 +1,11 @@
 # Changelog
 
+## r75 (2026-11-11)
+- `go` on a new version took ~8 min: the self-test of the start command waited the full 3-minute startup wait twice for a heartbeat a faked process never writes (since r70). The test now uses a 1-second wait; the full suite runs in ~70 s.
+- A failed Robinhood reconnect now logs `network`: this PC offline / DNS failing / Robinhood not answering / login failed. On 11-11 the 5:50-6:53 am ET "Robinhood outage" was this PC's Wi-Fi (adapter roamed at 5:49 and 6:52; Windows DNS failed too); the 8:40 drop was Robinhood closing an 11.7-hour session (reconnected at once). No rate-limit or permission errors since 11-05: nothing points to the trader being flagged.
+- `status` / `python -m trader` show when the running trader is an older version than the code on disk (restart needed); it used to print the code's version only.
+No trading-rule change.
+
 ## r74 (2026-11-11)
 `python -m trader macro` no longer fails when Robinhood is unreachable: it retries the connection 3 times (10 s apart), then shows the trader's last saved macro reading and its age. On 11-11 Robinhood's server was unreachable 5:50-6:53 am ET (live trader: 53 failed reconnects, then reconnected by itself); a `macro` run in that hour stopped with ConnectTimeout. No trading-rule change.
 

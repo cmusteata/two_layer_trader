@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.11-r74)
+# Two-Layer Trader: Handoff (version 2026.11.11-r75)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -65,15 +65,16 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Trade
 - Positions come from `get_equity_positions` (paginated via `cursor`); `get_portfolio` has totals/buying power only.
 - `place_equity_order` returns "submitted" with the order id (no fill price). Quantities must be `1`, not `1.0`.
 - `get_equity_historicals`: `bounds` options are listed only in the description (`regular`, `extended`, `trading`, `24_5`, `24_7`, `hyper_trading`); up to 10 symbols per call.
+- r75: a failed reconnect logs `network` (PC offline / DNS / Robinhood not answering / login failed).
 - Rate limits (429 "throttled ... available in N seconds") are honored; portfolio/positions cached 30 s.
 - The MCP session can die silently (every call times out after 30 s). r65 reconnects after 2 dead-session errors in a row (at most once a minute, saved login); events `connection_lost`, `reconnected`, `reconnect_failed`.
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-11 premarket, r73 running live)
-- 167 closed trades, net -$11.30; Claude expenses ~$5.24. Size 1 share. Open: MSTR, SOUN. 122 shadow trades recorded.
+## Current state (2026-11-11 8:55 am ET, r74 running live; r75 built)
+- 168+ closed trades, net about -$12.5; Claude expenses ~$5.24. Size 1 share. 3 positions open at restart. 122+ shadow trades.
 - r71 first evening (11-10 7:36-8:52 pm ET): 6 trades +$0.72, worst -0.09%; bid->midpoint entries filled below the recorded price; fast_ext cut losers within 3 min.
-- 11-11 so far (overnight/premarket): 47 trades, realized -$1.18. Robinhood unreachable 5:50-6:53 am ET (53 failed reconnects, then recovered by itself).
+- 11-11 overnight/premarket: realized -$2.37 by 8:45 am. 5:50-6:53 am ET the PC's Wi-Fi was offline (adapter roam; positions unmanaged for an hour; user advised: Ethernet or low Wi-Fi roaming aggressiveness). 8:40 am Robinhood closed an 11.7-h session; reconnected at once. No 429/permission errors since 11-05.
 - 11-06: 19 trades +$2.81 (rally). 11-09: 64 trades -$0.61 (rally; 9:30-11 entries +$10.21, after 1 pm -$7.57). 11-10: 37 trades -$12.32 (down day; 28 closed by 6 pm: 2 winners, 25 "momentum gone" exits), mostly before r66-r68 took effect.
 - Shadow thresholds: 100+ with a positive live-rule average before size can rise; 50+ per context before exit self-tuning switches.
 - Most trusted features (regular): above_sma200, pre_poc_above_y_poc, inside_lvn; least: volume_rising, near_vwap.

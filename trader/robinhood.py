@@ -366,6 +366,27 @@ class Connection:
 
 RECONNECT_AFTER = 2                # consecutive dead-session errors before a new session
 RECONNECT_MIN_SECONDS = 60
+
+
+def network_check(timeout: float = 3.0) -> str:
+    """(r75) Why can't we reach Robinhood: this PC's internet, or Robinhood itself? On 11-11 a Wi-Fi
+    roam left the PC offline 5:50-6:53 am ET and it looked like a Robinhood outage."""
+    import socket
+    def _ok(host):
+        try:
+            socket.create_connection((host, 443), timeout=timeout).close()
+            return True
+        except OSError:
+            return False
+    if not (_ok("1.1.1.1") or _ok("8.8.8.8")):
+        return "this PC is offline (internet unreachable: check Wi-Fi/network)"
+    try:
+        socket.getaddrinfo("agent.robinhood.com", 443)
+    except OSError:
+        return "internet up but DNS failing on this PC (cannot resolve agent.robinhood.com)"
+    if not _ok("agent.robinhood.com"):
+        return "internet up; Robinhood not answering (their side)"
+    return "internet and Robinhood reachable; the login/session itself failed"
 _DEAD_NAMES = ("ClosedResourceError", "BrokenResourceError", "EndOfStream", "RemoteProtocolError",
                "ConnectError", "ReadError", "ReadTimeout", "ConnectTimeout")
 
@@ -523,7 +544,8 @@ class RobinhoodBroker(Broker):
         try:
             self.conn = factory()
         except BaseException as e:                     # Connection raises SystemExit when login fails
-            log("reconnect_failed", error=repr(e)[:150], effect="trying again in a minute; no orders meanwhile")
+            log("reconnect_failed", error=repr(e)[:150], network=network_check(),
+                effect="trying again in a minute; no orders meanwhile")
             return False
         self._dead_calls = 0
         log("reconnected", by="Robinhood", effect="trading continues")
