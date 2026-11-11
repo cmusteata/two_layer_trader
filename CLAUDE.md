@@ -20,8 +20,10 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
    `python -m trader test --price 25` - all checks must pass.
 3. Bump `__version__` in trader/__init__.py (format `YYYY.MM.DD-rNN`, NN = previous + 1).
 4. Add a short entry at the top of CHANGELOG.md (version, date, what changed and why).
-5. Update HANDOFF.md so it describes the system as it now is (current version, rules,
-   open decisions). Keep it concise; it is used to start new conversations.
+5. Update HANDOFF.md so it describes the system as it now is. Do not only append lines: rewrite
+   "Current state" (latest numbers from `python -m trader` / `why`), "Open items" (numbered in
+   order, remove closed ones) and any rule text your change makes outdated. Keep it concise;
+   it is used to start new conversations.
 6. Commit with message `rNN: <summary>` and tag `rNN`; push (`git push --follow-tags`).
 7. Tell the user: what changed, test result, and to restart with
    `python -m trader stop` then `python -m trader go`.

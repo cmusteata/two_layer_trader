@@ -1,5 +1,8 @@
 # Changelog
 
+## r72 (2026-11-10)
+Docs only, no trading-rule change. HANDOFF.md had drifted because builds only appended lines: the working agreement still said "no unasked fixes", open decisions still required user confirmation, "Current state" was frozen at 11-09 (last edited r59), and items were numbered 13..7. Rewritten to the current state (120 trades, net -$10.12, r71 live), open items renumbered and closed ones moved to an evidence log. CLAUDE.md build step 5 now requires rewriting these sections every build. Self-test "real records were not touched" no longer fails while the live trader is running (its own data/live and data/paper writes are excluded when its heartbeat is fresh).
+
 ## r71 (2026-11-10)
 From r68's first live run (11-10 5:36-6:53 pm, after hours, down day, defensive mode): 0 trades - two bid orders (NVDA, PLTR) never filled in 3 min and a pick (ARM) waited an hour for a pullback. Bid orders now step up: bid for half the wait, then the midpoint for the other half, then cancel (still saves part of the spread, fills more often). In defensive mode (down days, extended hours) momentum alone is enough to enter (no wait for a pullback): small learning trades with fast exits. Market-wide quote scans (breadth, macro, shadow) no longer log stale quotes (191 lines in 77 min).
 

@@ -1,9 +1,9 @@
-# Two-Layer Trader: Handoff (version 2026.11.10-r71)
+# Two-Layer Trader: Handoff (version 2026.11.10-r72)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
 ## Working agreement
-See CLAUDE.md (short replies, no unasked fixes, batched builds, tests before every commit, never restart the trader).
+See CLAUDE.md: short replies; improve the trader autonomously (analyse, decide, build, test, ship without asking; standing instruction 2026-11-10); never switch trading off; batched builds; tests before every commit; never place/cancel orders; never restart the trader.
 Updating: Claude Code edits the repository in place; the user restarts the trader:
 `python -m trader stop` then `python -m trader go`.
 
@@ -70,30 +70,29 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Trade
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (end of 2026-11-09)
-- 83 closed trades, net +$2.20; expenses ~$4.1. No open positions.
-- Fri 11-06: 19 trades +$2.81 (best total incl. open positions ~+$8 at 3:05 pm). Mon 11-09: 64 trades -$0.61; best total incl. open ~+$10.6 at 10:50 am, realized best +$3.14 at 2:06 pm. Entries 9:30-11 am: 11 trades +$10.21; 11 am-1 pm: 23 trades -$2.20; after 1 pm: 26 trades -$7.57.
-- Exits Mon: "momentum gone" 43 (-$17.43), "stalled" 20 (+$18.99). Trailing stop never activated (needs +1 daily range). Sum of best prices reached during trades: +$42; realized +$0.44.
-- Plan check Mon: rules followed (cooldown, max 15); late momentum exits on EL, SWKS, RKLB, FIG, GM; RH buy retried 33 times ("can only purchase 0 shares").
-- Most trusted features now: pre_poc_above_y_poc, near_support, above_sma200; volume_rising and above_sma20 negative.
+## Current state (2026-11-10 evening, r71 running live)
+- 120 closed trades, net -$10.12; Claude expenses ~$4.68. Size 1 share. Open: SPCX (r71 bid->midpoint buy filled after hours).
+- 11-06: 19 trades +$2.81 (rally). 11-09: 64 trades -$0.61 (rally; 9:30-11 entries +$10.21, after 1 pm -$7.57). 11-10: 37 trades -$12.32 (down day; 28 closed by 6 pm: 2 winners, 25 "momentum gone" exits), mostly before r66-r68 took effect.
+- r68 playbook first live 11-10 after hours: 0 trades until r71; r71 filled SPCX at the midpoint.
+- 41 shadow trades recorded so far (100+ needed before size can rise; 50+ per context before exit self-tuning switches).
+- 11-10: 207 Robinhood timeouts logged (mostly the 04:09 dead session, fixed by r65's reconnect).
+- Most trusted features (regular): above_sma200, pre_poc_above_y_poc, inside_lvn; least: volume_rising, near_vwap.
 
 ## Risk controls NOT active in learning mode
 Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (they belong to the paused strategy mode in `executor.py`/`risk.py`).
 
-## Open decisions / next steps (user to confirm before building)
-1. **Scale-up rule based on portfolio gains, not trade counts** (user's direction). Proposal: net gains = realized P&L from the trader's closed trades minus its own costs (API + Pro share). Step up one share only when net gains >= cushion = open positions (up to 15) x average price x **3%** (bad day) x extra shares; ~$36 for 2 shares at ~$80 average. Step back down when gains fall below the current size's cushion. Also require buying power for the new size. User was choosing between 3% (option 1) and another percentage (option 2). Under this rule, the trader would currently go back to 1 share.
-2. Consider daily loss and drawdown limits for learning mode before any scale-up.
-3. Strategy layer (written strategy, daily plan, champion/challenger evolution) once ~50 closed trades exist.
-4. Watch whether the 60-min stall rule cuts winners too early (many exits are +/- a few cents).
-5. Built in r60 (approved): break-even stop, day-gain protection, losing-window limit, failed-buy back-off, day-total logging. Watch next sessions: premarket/open entries now possible (first real data for those windows); whether break-even exits cut winners.
-6. r61: several picks watched at once; review runaway on the API backup fixed. Watch: number of exploration buys (each pick can trigger one after 60 min).
-13. r68 first live run (11-10 after hours, 77 min): day type down, defensive; 0 trades (bids unfilled, pullback wait) -> r71 fixes. Watch fill rate of bid->mid orders and number of trades per session.
-12. r68: playbook built after the user's standing instruction. Watch: day-type flips, opening fills (spread caps), bid-order fill rate, policy_choice switches, defensive-mode losses vs learning value. Live trader must be restarted to run it.
-11. r67 (user-approved plan): live rules frozen except bug fixes; tune exits/entries from shadow results (100+ samples, out-of-sample) and propose changes weekly via `show`, not after single sessions. Exit search 11-06..11-10 (110 entries): best possible exit +1.09%/trade, but no fixed rule positive and nothing survived a leave-one-day-out check; holding paid on rally days, fast exits on the down day -> market-direction exits.
-10. 11-10 review (r66): 33 trades since r62, net -$11.12, no meaningful win; weak market (9 of 68 up at 10:30); 9 buys 10:16-10:32 on one SPY bounce (-$7.17); bought stocks flat on the day; re-entries 15 (-$4.81); extended hours 20 trades -$2.63. A SPY-below-VWAP filter would have saved only $1.16. Built A-E. Expect far fewer trades, mostly in strong-market/leader conditions.
-9. 11-10 overnight (r62): 8 trades, all small "momentum gone" losses (about the spread: spreads 1-3x the 5-min move; VWAP meaningless 30-90 min into a session). Fixed in r64 (spread vs move; separate extended-hours learning).
-8. Buying power (user asked to keep this in mind): not the limit on consistency so far (edge ~+0.08%/trade, 42% wins; capital fully used only at Monday's peak, $1,886, plus 33 RH rejections). From r63 every shortfall is counted: `show` / `why` "Buying power" line. Revisit once the per-trade edge is positive (then capital/size turns it into dollars).
-7. r62 findings (11-06/11-09, both rally days, so early evidence): pullbacks were tiny (median 1 five-minute ATR = 0.33% vs a 5.2% daily range; 22/64 entries in the top 10% of the day's range); VWAP distance separated winners from losers; holding 60-120 min beat the old exits; re-entries after exits had too few cases to judge (now tagged to measure). Live after-hours spreads: 0.06-0.9% typical, RVLV 12%, TOL 5.6%, PCAR 2.1%.
+## Open items (decided by Claude from data; see standing instruction)
+1. **Scale-up rule on net gains** (user's direction): step up one share only when net gains (realized minus Claude costs) >= open positions x average price x 3% x extra shares; step down below the cushion; needs buying power. Not built; net gains are negative, so it would hold 1 share anyway. Decide once shadow results are positive.
+2. **Daily loss / drawdown limits** for learning mode: if built, they must cut size or positions, never stop trading.
+3. **Watch the r68-r71 playbook:** bid->midpoint fill rate and trades per session (r71); day-type flips; opening fills (spread caps); policy_choice switches; defensive-mode losses vs learning value.
+4. **Tuning cadence (r67):** tune entries/exits from shadow results (100+ samples, out-of-sample, leave-one-day-out), reported via `show`, not from single sessions. Exit search 11-06..11-10 (110 entries): best possible exit +1.09%/trade, no fixed rule robust; holding paid on rally days, fast exits on the down day.
+5. **Strategy layer** (written strategy, daily plan, champion/challenger) once shadow + live data show a positive edge.
+6. **Buying power:** not the constraint yet (counted in `show`/`why`); revisit when the per-trade edge is positive.
+
+## Evidence log (past findings that shaped the rules)
+- r62 (11-06/11-09): pullbacks tiny (median 0.33% vs 5.2% daily range); VWAP distance separated winners/losers; holding 60-120 min beat old exits. After-hours spreads 0.06-0.9% typical, some 2-12%.
+- r64 (11-10 overnight): 8 small losses about the spread (spreads 1-3x the 5-min move) -> spread vs ATR rule, separate extended-hours learning.
+- r66 (11-10 review): 33 trades -$11.12; 9 buys on one SPY bounce (-$7.17); stocks flat on the day; 15 re-entries -$4.81 -> leaders only, pacing, weak-market limit, stricter re-entries.
 
 ## Code map (`trader/`)
 `__main__.py` CLI, go/start/run loop, status/why/watch/report; `learnmode.py` learning-mode trader; `robinhood.py` MCP adapter;

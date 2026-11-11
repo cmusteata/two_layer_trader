@@ -2971,7 +2971,18 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     if real_home is not None:
         touched = [p for p in (real_home / "data").rglob("*") if p.is_file()
                    and p.stat().st_mtime > _START] if (real_home / "data").exists() else []
-        check("your real records were not touched", not touched, str(touched))
+        # A running trader writes its own records (data/<mode>/) every minute; those are not the test's.
+        try:
+            import json as _json
+            hb = _json.loads((real_home / "heartbeat.json").read_text())
+            live_dirs = [real_home / "data" / m for m in ("live", "paper")] \
+                if __import__("time").time() - float(hb["ts"]) < 300 else []
+        except (OSError, ValueError, KeyError):
+            live_dirs = []
+        touched = [p for p in touched if not any(d in p.parents for d in live_dirs)]
+        label = ("your real records were not touched"
+                 + (" (running trader's own files excluded)" if live_dirs else ""))
+        check(label, not touched, str(touched))
     from . import __version__
     print(f"\nversion {__version__}: {sum(results)}/{len(results)} passed")
     return 0 if all(results) else 1
