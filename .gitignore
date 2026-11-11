@@ -31,3 +31,5 @@ state.json
 /selftest.py
 /test_safety.py
 trader/robinhood_mcp.py
+
+.claude/settings.local.json
