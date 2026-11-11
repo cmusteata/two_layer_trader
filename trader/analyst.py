@@ -295,7 +295,7 @@ def run(cfg, broker) -> bool:
 REVIEW_PROMPT = """You are reviewing the completed trades of a two-layer trading system that you plan for.
 Code enforces risk limits, breakeven stops, partial profits and trailing stops; you choose stance,
 entry, stop and take-profit. Find what separated losing trades from winning ones and write at most
-{n} short, specific lessons (one sentence each) that will improve future plans. Only state lessons the
+{n} short, specific lessons (one sentence each, at most 60 words) that will improve future plans. Only state lessons the
 trades below actually support; keep earlier lessons that still hold, drop ones the data contradicts.
 Never suggest changing risk limits or sizes. If there is too little data, return fewer lessons.
 

@@ -15,6 +15,7 @@ from .common import DATA, JOURNAL, now, read_json, write_json
 
 LESSONS_FILE = DATA / "lessons.json"
 MAX_LESSONS = 5
+LESSON_MAX_CHARS = 500       # r77: was 220, which cut reviews mid-sentence; longer ones end at a word + "..."
 
 
 _cache: dict = {}
@@ -108,7 +109,9 @@ def lessons() -> list[str]:
 def save_lessons(items: list, reviewed_trades: int) -> list[str]:
     clean = []
     for x in items[:MAX_LESSONS]:
-        x = " ".join(str(x).split())[:220]
+        x = " ".join(str(x).split())
+        if len(x) > LESSON_MAX_CHARS:
+            x = x[:LESSON_MAX_CHARS - 3].rsplit(" ", 1)[0].rstrip(",;:") + "..."
         if x:
             clean.append(x)
     write_json(LESSONS_FILE, {"lessons": clean, "updated": now().isoformat(timespec="minutes"),

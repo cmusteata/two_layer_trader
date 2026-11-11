@@ -254,6 +254,15 @@ def safety_tests(base, T, PX):
               ok_r and learning.lessons()[0].startswith("Avoid buying") and due_before
               and "reason" in seen["user"])
         check("review runs once per day, not again for the same trades", learning.review_due() is False)
+        long_ = ("Patient trades that reached the 120-minute time limit were mostly winners (ORCL +$3.88, ZM +$2.60, "
+                 "CSCO +$1.93, SWKS +$1.73), so for patient plans set a wide stop and a take-profit target above the "
+                 "next resistance so the move has room to develop.")
+        _sv = learning.lessons(); _upd = learning.read_json(learning.LESSONS_FILE)
+        kept = learning.save_lessons([long_, "word " * 200], 1)
+        learning.write_json(learning.LESSONS_FILE, _upd)
+        check("(r77) review lessons are saved whole (a 270-char lesson isn't cut); very long ones end at a word with ...",
+              kept[0] == long_ and kept[1].endswith("word...") and len(kept[1]) <= learning.LESSON_MAX_CHARS
+              and learning.lessons() == _sv, f"{len(kept[0])} {kept[1][-12:]}")
         check("--code: review after every new trade (not only daily)", learning.review_due(daily=False) is False)
         analyst.run(cfgr, PaperBroker(cfgr["paper_cash"], Prices({T: PX})))
         check("every new plan sees the lessons", "Avoid buying right after a gap down" in seen["system"])

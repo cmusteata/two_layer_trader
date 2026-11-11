@@ -1,5 +1,8 @@
 # Changelog
 
+## r77 (2026-11-11)
+Review lessons were cut at 220 characters when saved, so `show` (and the planner and the next review, which read them back) got half-sentences. Now kept up to 500 characters, longer ones end at a word with "..."; the review prompt asks for at most 60 words per lesson. The current truncated lessons are replaced at the next review.
+
 ## r76 (2026-11-11)
 `go` is replaced by `start`, `restart` and `stop` (user's request). `start` refuses if a trader is already running and points to `restart`; `restart` stops the running trader, then starts (what `go` did). The old low-level `start` (background launch with flags) is gone; `go` now only prints the new names. Same self-test, checks and startup as before.
 

@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.11-r76)
+# Two-Layer Trader: Handoff (version 2026.11.11-r77)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -71,7 +71,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Trade
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-11, r74 running live; r76 built: `go` renamed to `start` / `restart`)
+## Current state (2026-11-11, r74 running live; r77 built: `start`/`restart`/`stop`; review lessons saved whole)
 - 168+ closed trades, net about -$12.5; Claude expenses ~$5.24. Size 1 share. 3 positions open at restart. 122+ shadow trades.
 - r71 first evening (11-10 7:36-8:52 pm ET): 6 trades +$0.72, worst -0.09%; bid->midpoint entries filled below the recorded price; fast_ext cut losers within 3 min.
 - 11-11 overnight/premarket: realized -$2.37 by 8:45 am. 5:50-6:53 am ET the PC's Wi-Fi was offline (adapter roam; positions unmanaged for an hour; user advised: Ethernet or low Wi-Fi roaming aggressiveness). 8:40 am Robinhood closed an 11.7-h session; reconnected at once. No 429/permission errors since 11-05.
