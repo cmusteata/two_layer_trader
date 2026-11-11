@@ -620,6 +620,31 @@ class LearnTrader:
         """(r79/r80) Strong risk-on: the opening dip is bought, not sold."""
         return self._open_tier() == "strong"
 
+    def _reopen_wait(self, session) -> bool:
+        """(r81) 18:00 ET futures reopen: new buys wait until QQQ shows the dip was fake (reclaims its 17:55
+        price), or holds 30 min above its low, or 15 min pass without a dip. Open positions keep their exits."""
+        return session in ("afterhours", "overnight") and bool(getattr(self, "_reopen_waiting", False))
+
+    def _reopen_track(self, session) -> bool:
+        """(r81) Every loop: the 17:50-18:00 QQQ reference and the reopen state (see `_reopen_wait`)."""
+        if session not in ("afterhours", "overnight"):
+            self._reopen_waiting = False
+            return False
+        now_ = self.et_now()
+        wait, ev = PB.reopen(self.state.setdefault("reopen", {}), (getattr(self, "_px", {}) or {}).get("QQQ"),
+                             self._et_hm(), self.clock(), now_.strftime("%Y-%m-%d"))
+        if ev:
+            st = self.state["reopen"]
+            log(ev, qqq=(self._px or {}).get("QQQ"), qqq_1755=st.get("ref"), qqq_low=st.get("lo"),
+                macro=(self.state.get("macro") or {}).get("score"),
+                effect={"reopen_dip": "futures reopen dip: new buys wait for QQQ to reclaim its 17:55 price",
+                        "reopen_reclaimed": "fake dip: QQQ back above its 17:55 price, buys resume",
+                        "reopen_stabilized": "QQQ held above its low 30 min: buys resume",
+                        "reopen_calm": "no dip in 15 min after the reopen: buys resume"}[ev])
+            self._save()
+        self._reopen_waiting = wait
+        return wait
+
     def _waiting_to_stabilize(self, session) -> bool:
         """(r80) After a risk-off open, regular-hours buys wait for the drift to stop: QQQ holds above its
         session low for 30 min. Shadow trades keep recording meanwhile; extended hours are not affected."""
@@ -1226,6 +1251,7 @@ class LearnTrader:
         self._px = self.broker.quotes(list(dict.fromkeys(wanted))) if wanted else {}   # ONE request per loop
         if pb:
             self._rollover(session)
+            self._reopen_track(session)
         rule = friday_rule(self.et_now(), playbook=pb)
         if rule == "flatten":                          # never hold over the weekend
             for sym in list(self.state["positions"]):
@@ -1293,6 +1319,8 @@ class LearnTrader:
             return
         if self._waiting_to_stabilize(session):
             return                                       # (r80) risk-off open: wait for QQQ to stop drifting
+        if self._reopen_wait(session):
+            return                                       # (r81) 18:00 futures reopen: wait for the dip to prove fake
         want = min(self.max_picks(), max_pos - len(self.state["positions"]))
         if len(picks) < want and self.clock() >= getattr(self, "_next_scan", 0):
             if not self.pick_many(candidates, session, want - len(picks)):

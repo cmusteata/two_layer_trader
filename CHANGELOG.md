@@ -1,5 +1,8 @@
 # Changelog
 
+## r81 (2026-11-11)
+18:00 ET futures reopen (/ES, /NQ; QQQ stands in, no futures quotes via the MCP): from 18:00 new buys wait until the reopen dip proves fake (QQQ back above its 17:55 price), QQQ holds 30 min above its post-18:00 low, or 15 min pass without a dip. 10-29..11-10: the dip was reclaimed by 19:00 on 4 evenings and kept drifting on 2 risk-on evenings, so the reclaim (not risk-on alone) is the signal. Open positions keep their exits.
+
 ## r80 (2026-11-11)
 Opening rules by the strength of the macro risk-on signal (user: "+0.71 was strong; know when not to buy and wait for the drift to stabilize"). Replays 10-29..11-11:
 - **Strong** (premarket 9:00-9:29 reading >= +0.6 and >= +0.3 now, not a down day): buy the opening dip (r79). All 5 such days positive (+0.19..+2.46%/trade).

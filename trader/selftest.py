@@ -1988,6 +1988,28 @@ def playbook_tests(base):
     clock["t"] -= 31 * 60
     check("(r80) risk-off open: regular-hours buys wait until QQQ stabilizes, then resume for the day; extended hours never wait",
           w1 is True and w_ext is False and w2 is False, str([w1, w_ext, w2]))
+    # (r81) futures reopen at 18:00 ET
+    def ro(seq):
+        st_, out_ = {}, []
+        for hm_, px_, t_ in seq:
+            out_.append(PB.reopen(st_, px_, hm_, t_, "2026-11-11"))
+        return out_
+    fake = ro([(1075, 600.0, 0), (1080, 600.0, 300), (1085, 599.0, 600), (1095, 599.5, 1200), (1110, 600.1, 2100), (1115, 599.0, 2400)])
+    drift = ro([(1078, 600.0, 0), (1082, 599.3, 240), (1090, 598.8, 720), (1100, 598.6, 1320), (1131, 599.3, 3180)])
+    calm = ro([(1078, 600.0, 0), (1083, 600.2, 300), (1096, 600.3, 1080), (1100, 599.0, 1320)])
+    check("(r81) 18:00 reopen: buys wait from 18:00; a dip reclaimed above the 17:55 price = fake, buys resume",
+          [w for w, _ in fake] == [False, True, True, True, False, False] and fake[2][1] == "reopen_dip"
+          and fake[4][1] == "reopen_reclaimed", str(fake))
+    check("(r81) a drift after the reopen keeps buys waiting until QQQ holds 30 min above its low; no dip in 15 min = calm",
+          [w for w, _ in drift] == [False, True, True, True, False] and drift[4][1] == "reopen_stabilized"
+          and [w for w, _ in calm] == [False, True, False, False] and calm[2][1] == "reopen_calm", f"{drift} {calm}")
+    trr = trader(broker({"QQQ": 600.0, "SPY": 600.0}, {"QQQ": 600.0, "SPY": 600.0}))
+    at(17, 55); trr._px = {"QQQ": 600.0}; trr._reopen_track("afterhours")
+    at(18, 5); trr._px = {"QQQ": 599.0}; trr._reopen_track("afterhours")
+    w_ah, w_reg = trr._reopen_wait("afterhours"), trr._reopen_wait("regular")
+    at(18, 20); trr._px = {"QQQ": 600.2}; trr._reopen_track("afterhours")
+    check("(r81) the trader tracks the reopen every loop: waits in after hours after the dip, resumes on the reclaim",
+          w_ah is True and w_reg is False and trr._reopen_wait("afterhours") is False, str([w_ah, w_reg]))
     check("(r79) a winning exit allows a pullback re-entry the same day (no new high needed)",
           (tr.state.get("exit_won") or {}).get("GAP1") == LM.cycle_of(clock["t"]), str(tr.state.get("exit_won")))
     # down day: no opening buys, defensive limit 3, trading continues

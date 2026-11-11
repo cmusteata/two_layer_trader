@@ -91,6 +91,47 @@ def open_tier(pm: float | None, now: float | None, daytype: str) -> str:
     return "normal"
 
 
+# (r81) 6 pm ET: /ES and /NQ reopen. QQQ (no futures quotes via the MCP) 18:00-18:45, 10-29..11-10: dipped
+# -0.1..-0.95% and was back above its 17:55 price by 19:00 on 4 evenings (11-02, 11-05, 11-09, 11-10: fake
+# dips), kept drifting down on 2 (11-03, 11-04, both risk-on days). So risk-on alone doesn't make it a fake
+# dip; the reclaim does. New buys wait from 18:00 until QQQ reclaims its 17:55 price after a dip, or holds 30
+# min above its post-18:00 low, or 15 min pass without a dip.
+REOPEN_REF_FROM, REOPEN_HM, REOPEN_UNTIL = 17 * 60 + 50, 18 * 60, 20 * 60
+REOPEN_DIP_PCT = 0.1
+REOPEN_CALM_MIN = 15
+
+
+def reopen(st: dict, px: float | None, hm: int, t: float, day: str) -> tuple[bool, str | None]:
+    """(r81) The futures reopen at 18:00 ET from QQQ quotes. Returns (new buys wait, event or None)."""
+    if st.get("day") != day:
+        st.clear()
+        st.update({"day": day, "ref": None, "lo": None, "lo_t": None, "state": "idle"})
+    if not px:
+        return st["state"] in ("idle", "dip") and st["ref"] is not None and REOPEN_HM <= hm < REOPEN_UNTIL, None
+    if REOPEN_REF_FROM <= hm < REOPEN_HM:
+        st["ref"] = px
+        return False, None
+    if not (REOPEN_HM <= hm < REOPEN_UNTIL) or st["ref"] is None or st["state"] == "released":
+        return False, None
+    if st["lo"] is None or px < st["lo"]:
+        st["lo"], st["lo_t"] = px, t
+    if st["state"] == "idle":
+        if px <= st["ref"] * (1 - REOPEN_DIP_PCT / 100):
+            st["state"] = "dip"
+            return True, "reopen_dip"
+        if hm >= REOPEN_HM + REOPEN_CALM_MIN:
+            st["state"] = "released"
+            return False, "reopen_calm"
+        return True, None
+    if px >= st["ref"]:
+        st["state"] = "released"
+        return False, "reopen_reclaimed"
+    if t - st["lo_t"] >= STABLE_MIN * 60 and px >= st["lo"] * (1 + STABLE_BOUNCE_PCT / 100):
+        st["state"] = "released"
+        return False, "reopen_stabilized"
+    return True, None
+
+
 def stabilized(st: dict, px: float | None, t: float, regular: bool, cycle: str) -> bool:
     """(r80) QQQ has held above its regular-hours low for STABLE_MIN minutes and is >= STABLE_BOUNCE_PCT above
     it. `st` keeps the low and when it was made."""
