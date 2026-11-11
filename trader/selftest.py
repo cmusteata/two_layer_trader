@@ -1806,16 +1806,41 @@ def playbook_tests(base):
                                     "levels": {"support": 9.9, "daily_range": 0.03, "price": 10.0},
                                     "momentum": {"on": True, "vwap_atr": 0.5, "atr": 0.05, "vwap": 9.95, "close": 10.0}}
     tr.state["picks"] = {"NEW": {"symbol": "NEW", "at": clock["t"] - 3600, "score": 1, "context": tr._ctx("NEW")}}
+    limits = []
+    real_po = b.place_order
+    b.place_order = lambda t_, side, qty, limit, session="regular": (limits.append((side, limit)), real_po(t_, side, qty, limit, session))[1]
     at(11, 30)
     tr._market_at = clock["t"]
     tr.tick("regular", ["NEW"])
-    sent = tr.state["positions"].get("NEW") or {}
-    at(11, 32)
+    sent = dict(tr.state["positions"].get("NEW") or {})
+    for step_ in (31, 31):                                   # +31 s: move to the midpoint; +31 s more: cancel
+        clock["t"] += step_
+        when["t"] = when["t"] + dt.timedelta(seconds=step_)
+        tr._market_at = clock["t"]
+        tr.tick("regular", ["NEW"])
+        if step_ == 31 and len(limits) == 2:
+            stage2 = (tr.state["positions"].get("NEW") or {}).get("passive_stage")
+    q_ = b.quote_info["NEW"]
+    check("momentum entry rests at the bid, then (r71) at the midpoint; not filled -> cancelled, no trade recorded",
+          sent.get("passive_stage") == 1 and [l_ for _, l_ in limits] == [round_px(q_["bid"]), round_px((q_["bid"] + q_["ask"]) / 2)]
+          and QB.cancels == ["o-NEW", "o-NEW"] and "NEW" not in tr.state["positions"] and not LM.trades(),
+          f"{limits} {QB.cancels} {list(tr.state['positions'])}")
+    # (r71) defensive mode: momentum is enough, no wait for a pullback
+    b = broker({"NEW": 10.0, "SPY": 597.0, **uni}, {**{s_: 10.5 for s_ in uni}, "NEW": 9.8, "SPY": 600.0}, sp={"NEW": 0.001})
+    QB.rest_buys = True                                      # bid orders rest (paper would reject them)
+    tr = trader(b)
+    tr.state["daytype"] = {"cycle": LM.cycle_of(clock["t"]), "type": "down", "pending": None, "count": 0}
+    nopb = {"features": {f_: True for f_ in LM.FEATURES} | {"inside_lvn": False, "pullback_to_trend": False},
+            "levels": {"support": 9.9, "daily_range": 0.03, "price": 10.0},
+            "momentum": {"on": True, "vwap_atr": 3.0, "atr": 0.05, "vwap": 9.8, "close": 10.0}}
+    tr._ctx = lambda s_, px=None: nopb
+    tr.state["picks"] = {"NEW": {"symbol": "NEW", "at": clock["t"], "score": 1, "context": nopb}}
+    at(13, 0)
     tr._market_at = clock["t"]
     tr.tick("regular", ["NEW"])
-    check("momentum entry rests at the bid; not filled within 1 min -> cancelled, no trade recorded",
-          sent.get("passive_until") and not sent.get("filled") and "NEW" not in tr.state["positions"]
-          and QB.cancels == ["o-NEW"] and not LM.trades(), f"{sent.get('passive_until')} {QB.cancels}")
+    pd_ = tr.state["positions"].get("NEW") or {}
+    check("defensive mode (down day): momentum is enough to enter at once (no 60-min wait for a pullback), fast exit",
+          pd_.get("ekind") == "defensive" and pd_.get("policy") == "fast", str(pd_)[:150])
     # day turns down while holding a patient trade -> fast
     b = broker({**uni, "HELD": 20.0, "SPY": 600.0}, {**{s_: 9.0 for s_ in uni}, "HELD": 19.0, "SPY": 599.0})
     b.acct["positions"] = {"HELD": {"qty": 1, "avg_cost": 20.0}}

@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.10-r70)
+# Two-Layer Trader: Handoff (version 2026.11.10-r71)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -31,7 +31,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Trade
 ## The playbook (r68, `trader/playbook.py`, default `exit_mode: policy`)
 - **Day type** every 5 min: breadth (share of watched stocks above yesterday's close; premarket = gapping up) + SPY day %: up (>=55%, SPY>=0) / down (<=40% or SPY<=-0.3%) / neutral; 2 readings to change (`state["daytype"]`, event `day_type`).
 - **Macro (r69, `macro.py`):** SPY/QQQ/IWM, RSP-SPY, HYG, XLY-XLP, IEF/SHY/TLT (10Y/2Y proxies; IEF <= -0.3% = yield spike), VIX (index), BTC (crypto), USO (recorded) -> score [-1,+1]; day type: macro <= -0.5 -> down, >= +0.5 with breadth >= 45% -> up; premarket without breadth -> macro decides. `state["macro"]`, event `macro`.
-- **Modes:** full = regular hours on up/neutral days (max 15 positions); defensive = down days and all extended hours (max 3, tightest spreads, bid entries cancelled after 1/3 min, fast exits). Giving back half the day's best -> max 3 (never 0).
+- **Modes:** full = regular hours on up/neutral days (max 15 positions); defensive = down days and all extended hours (max 3, tightest spreads, momentum alone is enough to enter, entries at the bid then the midpoint, cancelled after 1/3 min in total, fast exits). Giving back half the day's best -> max 3 (never 0).
 - **Opening (up/neutral):** 9:20-9:29 premarket starters (3 strongest gappers >=1%, active, spread<=0.5%); 9:30-9:35 record ranges from quotes; 9:35-11:00 breakout above range high -> buy at the ask, stop range low (max -3%), hold to 15:55 (`state["orb"]`).
 - **Exit policies:** patient (judge 15 min: cut<=-0.5% / trail 1%; -1% emergency; 120 min), fast (1 min, -0.2%, trail 0.5%), fast_ext (3 min, cut at a loss, trail 0.1%), hold_close (structural stop, sell 15:55). Defaults: momentum->patient, defensive->fast/fast_ext, opening->hold_close. Day turns down: patient->fast, hold_close->patient.
 - **Self-tuning:** per context (kind|hours|day type) the live policy is the shadow-best if it beats the default by 0.05%/trade with 50+ results each (`PB.choose`, event `policy_choice`, `state["policies"]`).
@@ -87,6 +87,7 @@ Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (t
 4. Watch whether the 60-min stall rule cuts winners too early (many exits are +/- a few cents).
 5. Built in r60 (approved): break-even stop, day-gain protection, losing-window limit, failed-buy back-off, day-total logging. Watch next sessions: premarket/open entries now possible (first real data for those windows); whether break-even exits cut winners.
 6. r61: several picks watched at once; review runaway on the API backup fixed. Watch: number of exploration buys (each pick can trigger one after 60 min).
+13. r68 first live run (11-10 after hours, 77 min): day type down, defensive; 0 trades (bids unfilled, pullback wait) -> r71 fixes. Watch fill rate of bid->mid orders and number of trades per session.
 12. r68: playbook built after the user's standing instruction. Watch: day-type flips, opening fills (spread caps), bid-order fill rate, policy_choice switches, defensive-mode losses vs learning value. Live trader must be restarted to run it.
 11. r67 (user-approved plan): live rules frozen except bug fixes; tune exits/entries from shadow results (100+ samples, out-of-sample) and propose changes weekly via `show`, not after single sessions. Exit search 11-06..11-10 (110 entries): best possible exit +1.09%/trade, but no fixed rule positive and nothing survived a leave-one-day-out check; holding paid on rally days, fast exits on the down day -> market-direction exits.
 10. 11-10 review (r66): 33 trades since r62, net -$11.12, no meaningful win; weak market (9 of 68 up at 10:30); 9 buys 10:16-10:32 on one SPY bounce (-$7.17); bought stocks flat on the day; re-entries 15 (-$4.81); extended hours 20 trades -$2.63. A SPY-below-VWAP filter would have saved only $1.16. Built A-E. Expect far fewer trades, mostly in strong-market/leader conditions.
@@ -99,4 +100,4 @@ Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (t
 `universe.py` lists/filters/refresh; `usage.py` Claude budget/backup; `analyst.py` Claude calls (plans, reviews, explanations);
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
-`selftest.py` ~336 checks (`python -m trader test`).
+`selftest.py` ~337 checks (`python -m trader test`).

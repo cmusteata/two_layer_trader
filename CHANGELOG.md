@@ -1,5 +1,8 @@
 # Changelog
 
+## r71 (2026-11-10)
+From r68's first live run (11-10 5:36-6:53 pm, after hours, down day, defensive mode): 0 trades - two bid orders (NVDA, PLTR) never filled in 3 min and a pick (ARM) waited an hour for a pullback. Bid orders now step up: bid for half the wait, then the midpoint for the other half, then cancel (still saves part of the spread, fills more often). In defensive mode (down days, extended hours) momentum alone is enough to enter (no wait for a pullback): small learning trades with fast exits. Market-wide quote scans (breadth, macro, shadow) no longer log stale quotes (191 lines in 77 min).
+
 ## r70 (2026-11-10)
 No options needed: `python -m trader go` always starts LIVE, 24/5, with Claude Code first and the Claude API as backup (old --live/--code accepted and ignored). If Claude Code is unavailable, the trader still starts (API backup, or no Claude: trading never depends on it). Any Claude Code failure, not only the usage limit, falls back to the API within the daily backup cap. Read-only commands (status, log, report, lessons, why, show) use the live records by default; `--paper` selects paper records, `--api` forces API-only.
 

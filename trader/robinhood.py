@@ -804,7 +804,7 @@ class RobinhoodBroker(Broker):
             if age is not None and session_open and age > self.max_quote_age:
                 import time as _t
                 last = self._stale_logged.get(sym, 0)
-                if _t.time() - last > 1800:              # once per stock per 30 min, not every loop
+                if len(tickers) <= 10 and _t.time() - last > 1800:   # trading requests only (r71: not scans)
                     log("stale_quote", ticker=sym, price=px, age_min=round(age / 60, 1),
                         effect="ignored; no orders on this price (logged at most every 30 min)")
                     self._stale_logged[sym] = _t.time()

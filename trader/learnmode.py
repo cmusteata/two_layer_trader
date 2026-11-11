@@ -744,7 +744,8 @@ class LearnTrader:
             log("shadow_error", where="opening", error=repr(e)[:150])
 
     def _cancel_unfilled(self) -> None:
-        """(r68) Bid orders not filled in time are cancelled; the position is dropped (no trade)."""
+        """(r68) Bid orders not filled in time are cancelled; the position is dropped (no trade).
+        (r71) Stage 1 (bid) -> stage 2 at the midpoint for the second half of the wait -> cancel."""
         for sym, p in list(self.state["positions"].items()):
             if p.get("filled") or not p.get("passive_until") or self.clock() < p["passive_until"]:
                 continue
@@ -754,6 +755,19 @@ class LearnTrader:
             if sym in self.broker.positions():
                 p["filled"] = True                       # it filled after all
                 continue
+            bid, ask = self._bid_ask(sym)
+            if p.get("passive_stage") == 1 and bid and ask and ask >= bid:
+                mid = round_px((bid + ask) / 2)
+                r = self.broker.place_order(sym, "buy", p.get("qty", 1), mid, p.get("session") or "regular")
+                log("ORDER " + ("sent" if r.ok else "FAILED"), ticker=sym, side="buy", qty=p.get("qty", 1), limit=mid,
+                    session=p.get("session"), why="bid not filled: moved to the midpoint", note=(r.message or "")[:100])
+                if r.ok:
+                    grp = "regular" if (p.get("session") or "regular") == "regular" else "extended"
+                    p.update({"buy_order": r.order_id, "passive_stage": 2, "filled": bool(r.fill_price),
+                              "passive_until": self.clock() + PB.PASSIVE_WAIT_MIN[grp] * 30,
+                              "entry": r.fill_price or mid})
+                    self._save()
+                    continue
             self.state["positions"].pop(sym, None)
             self.state.setdefault("backoff", {})[sym] = self.clock() + 10 * 60
             log("buy_unfilled", ticker=sym, cancelled=ok, why="bid order not filled in time: cancelled, no trade")
@@ -1291,6 +1305,8 @@ class LearnTrader:
         m = c.get("momentum") or {}
         waited = (self.clock() - pk["at"]) / 60
         good = f.get("momentum_on") and f.get("pullback_to_trend") and not f.get("inside_lvn")
+        if self._playbook() and PB.mode(self._kind(session), self._daytype()) == "defensive" and f.get("momentum_on"):
+            good = True        # (r71) defensive learning trades: momentum is enough, fast exits manage the risk
         if pk.get("reentry"):                            # (d) back in after an exit: deep pullback only
             good = good and m.get("vwap_atr") is not None and m["vwap_atr"] <= REENTRY_VWAP_ATR
             if not good:
@@ -1371,10 +1387,11 @@ class LearnTrader:
         limit = round_px(min(ask, px * (1 + cap)) if ask and sp is not None else px * 1.002)   # pay the ask, capped
         passive = None
         if self._playbook() and bid and sp is not None:
-            # (r68) momentum and defensive entries rest at the bid and are cancelled if not filled in time
-            # (11-06..11-10: halved the loss of entries without an edge; breakouts still pay the ask)
+            # (r68) momentum and defensive entries rest at the bid (11-06..11-10: halved the loss of entries
+            # without an edge; breakouts still pay the ask). (r71) after half the wait the order moves to the
+            # midpoint, then it is cancelled: on 11-10 after hours two bid orders never filled.
             limit = round_px(bid)
-            passive = self.clock() + PB.PASSIVE_WAIT_MIN[self._kind(session)] * 60
+            passive = self.clock() + PB.PASSIVE_WAIT_MIN[self._kind(session)] * 30
         want, why_q = shares_per_position()
         qty = max(1, min(want, int(self.broker.cash() // (px * 1.003))))     # never more than buying power allows
         if qty < want:
@@ -1400,7 +1417,8 @@ class LearnTrader:
         if self._playbook():
             ek = PB.entry_kind(self._kind(session), self._daytype())
             self.state["positions"][sym].update({"ekind": ek, "policy": self._policy_for(ek, self._kind(session)),
-                                                 "pstate": {}, "daytype": self._daytype(), "passive_until": passive})
+                                                 "pstate": {}, "daytype": self._daytype(), "passive_until": passive,
+                                                 "passive_stage": 1 if passive else None, "session": session})
         self.state["buy_times"] = [t_ for t_ in self.state.get("buy_times", [])
                                    if self.clock() - t_ < PACE_WINDOW_MIN * 60] + [self.clock()]
         if pk.get("reentry"):
