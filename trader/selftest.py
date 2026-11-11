@@ -263,6 +263,25 @@ def safety_tests(base, T, PX):
         check("(r77) review lessons are saved whole (a 270-char lesson isn't cut); very long ones end at a word with ...",
               kept[0] == long_ and kept[1].endswith("word...") and len(kept[1]) <= learning.LESSON_MAX_CHARS
               and learning.lessons() == _sv, f"{len(kept[0])} {kept[1][-12:]}")
+        expl = ("Price gapped up about 3.5% and the opening range was only 4.80-4.88. I bought the breakout at 4.91, "
+                "just above the range, and the stop sat at the bottom of the range (4.80), so the risk was about 2.2%. "
+                "The breakout didn't hold, and price fell back through the whole range to the stop, which means the "
+                "move was a failed breakout. The entry was poor: it chased a thin pop above a tight range, and the "
+                "context did not support it.")
+        logged = []
+        _rd, _ask, _lg = analyst.ready, analyst.ask, analyst.log
+        analyst.ready = lambda c: (True, "")
+        analyst.ask = lambda *x, **k: f"<explain>{expl}</explain><lesson>Wait for a retest of the range.</lesson>"
+        analyst.log = lambda ev, **kw: logged.append((ev, kw))
+        try:
+            analyst.explain_trade(cfgr, {k: 1 for k in ("ticker", "kind", "entry", "exit", "pnl", "return_pct",
+                                                        "why", "entry_context", "assessments")})
+        finally:
+            analyst.ready, analyst.ask, analyst.log = _rd, _ask, _lg
+            learning.write_json(learning.LESSONS_FILE, _upd)
+        got = [kw.get("explanation") for ev, kw in logged if ev == "trade_explained"]
+        check("(r78) a trade explanation is logged whole (a 420-char one isn't cut at 400)",
+              got == [expl], str(got)[-60:])
         check("--code: review after every new trade (not only daily)", learning.review_due(daily=False) is False)
         analyst.run(cfgr, PaperBroker(cfgr["paper_cash"], Prices({T: PX})))
         check("every new plan sees the lessons", "Avoid buying right after a gap down" in seen["system"])

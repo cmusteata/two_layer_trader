@@ -106,12 +106,18 @@ def lessons() -> list[str]:
     return (read_json(LESSONS_FILE) or {}).get("lessons", [])
 
 
+def clip(text, limit: int) -> str:
+    """One line of text, at most `limit` chars; a longer one ends at a whole word with "..." (r78)."""
+    x = " ".join(str(text).split())
+    if len(x) > limit:
+        x = x[:limit - 3].rsplit(" ", 1)[0].rstrip(",;:") + "..."
+    return x
+
+
 def save_lessons(items: list, reviewed_trades: int) -> list[str]:
     clean = []
     for x in items[:MAX_LESSONS]:
-        x = " ".join(str(x).split())
-        if len(x) > LESSON_MAX_CHARS:
-            x = x[:LESSON_MAX_CHARS - 3].rsplit(" ", 1)[0].rstrip(",;:") + "..."
+        x = clip(x, LESSON_MAX_CHARS)
         if x:
             clean.append(x)
     write_json(LESSONS_FILE, {"lessons": clean, "updated": now().isoformat(timespec="minutes"),

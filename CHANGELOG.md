@@ -1,5 +1,8 @@
 # Changelog
 
+## r78 (2026-11-11)
+Trade explanations (`trade_explained` in the feed) were cut at 400 characters mid-sentence. Now kept up to 1200, ending at a whole word with "..." if longer; the prompt asks for at most 90 words. Per-trade lesson lines use the 500-char lesson limit (was 220). Shared helper `learning.clip`.
+
 ## r77 (2026-11-11)
 Review lessons were cut at 220 characters when saved, so `show` (and the planner and the next review, which read them back) got half-sentences. Now kept up to 500 characters, longer ones end at a word with "..."; the review prompt asks for at most 60 words per lesson. The current truncated lessons are replaced at the next review.
 

@@ -341,9 +341,12 @@ def review(cfg) -> bool:
 EXPLAIN_PROMPT = """You are learning to trade one share at a time. A position just closed. Using the market
 context recorded at entry (yesterday's range/POC/VWAP, overnight and premarket range/POC, today's VWAP
 vs yesterday's, 20/50/150/200 SMAs, support level, HVN/LVN) and the assessments while holding,
-explain in 2-3 plain sentences why price moved the way it did, and whether the entry location was
+explain in 2-3 plain sentences (at most 90 words) why price moved the way it did, and whether the entry location was
 good or bad and why. Then give ONE short lesson for choosing better entry locations.
 Reply as: <explain>...</explain><lesson>...</lesson>"""
+
+
+EXPLAIN_MAX_CHARS = 1200      # r78: was 400, which cut explanations mid-sentence
 
 
 def explain_trade(cfg, trade: dict) -> None:
@@ -357,9 +360,9 @@ def explain_trade(cfg, trade: dict) -> None:
     ex = re.search(r"<explain>(.*?)</explain>", text, re.S)
     le = re.search(r"<lesson>(.*?)</lesson>", text, re.S)
     if ex:
-        log("trade_explained", ticker=trade["ticker"], explanation=" ".join(ex.group(1).split())[:400])
+        log("trade_explained", ticker=trade["ticker"], explanation=learning.clip(ex.group(1), EXPLAIN_MAX_CHARS))
     if le:
         lessons = learning.lessons()
         learning.save_lessons(([" ".join(le.group(1).split())] + lessons)[:learning.MAX_LESSONS],
                               len(learning.closed_trades()))
-        log("lesson", text=" ".join(le.group(1).split())[:220])
+        log("lesson", text=learning.clip(le.group(1), learning.LESSON_MAX_CHARS))
