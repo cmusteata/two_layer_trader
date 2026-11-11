@@ -590,6 +590,8 @@ class LearnTrader:
         on, changed = PB.rollover(self.state.setdefault("roll", {}), (getattr(self, "_px", {}) or {}).get("QQQ"),
                                   session == "regular", cycle_of(self.clock()))
         self._roll_on = on
+        self._stable_ok = PB.stabilized(self.state.setdefault("stable", {}), (self._px or {}).get("QQQ"),
+                                        self.clock(), session == "regular", cycle_of(self.clock()))
         if changed:
             st = self.state["roll"]
             log("rollover" if on else "rollover_over", qqq=(self._px or {}).get("QQQ"), qqq_high=st.get("hi"),
@@ -599,10 +601,46 @@ class LearnTrader:
             self._save()
         return on
 
+    def _open_tier(self) -> str:
+        """(r80) The opening by the strength of the macro signal: strong (premarket >= +0.6, now >= +0.3: buy
+        the dip), riskoff (<= -0.5: no opening setups, wait for QQQ to stabilize), normal (breakouts)."""
+        om = self.state.get("open_macro") or {}
+        pm = om.get("pm") if om.get("cycle") == cycle_of(self.clock()) else None
+        tier = PB.open_tier(pm, (self.state.get("macro") or {}).get("score"), self._daytype())
+        st = self.state.setdefault("open_tier", {})
+        if st.get("cycle") != cycle_of(self.clock()) or st.get("tier") != tier:
+            st.update({"cycle": cycle_of(self.clock()), "tier": tier})
+            log("open_tier", tier=tier, premarket_macro=pm, macro_now=(self.state.get("macro") or {}).get("score"),
+                effect={"strong": "buy the opening dip on the reclaim",
+                        "riskoff": "no opening setups; new regular-hours buys wait until QQQ holds above its low 30 min",
+                        "normal": "15-min opening-range breakouts"}[tier])
+        return tier
+
     def _risk_on(self) -> bool:
-        """(r79) Up day with a strong risk-on macro reading: the opening dip is bought, not sold."""
-        sc = (self.state.get("macro") or {}).get("score")
-        return self._daytype() == "up" and sc is not None and sc >= PB.MACRO_STRONG
+        """(r79/r80) Strong risk-on: the opening dip is bought, not sold."""
+        return self._open_tier() == "strong"
+
+    def _waiting_to_stabilize(self, session) -> bool:
+        """(r80) After a risk-off open, regular-hours buys wait for the drift to stop: QQQ holds above its
+        session low for 30 min. Shadow trades keep recording meanwhile; extended hours are not affected."""
+        if session != "regular":
+            return False
+        cyc = cycle_of(self.clock())
+        st = self.state.setdefault("stable", {})
+        ok = bool(getattr(self, "_stable_ok", False))
+        if st.get("released") == cyc:
+            return False
+        if self._open_tier() != "riskoff":
+            return False
+        if ok:
+            st["released"] = cyc
+            log("stabilized", qqq=(self._px or {}).get("QQQ"), qqq_low=st.get("lo"),
+                effect="QQQ held above its low for 30 min: regular-hours buys resume")
+            return False
+        if st.get("logged") != cyc:
+            st["logged"] = cyc
+            log("buy_waiting", why="risk-off open: waiting for QQQ to stop drifting (30 min above its low)")
+        return True
 
     def _macro_read(self) -> float | None:
         """(r69) Macro risk appetite (SPY, QQQ, IWM, RSP, HYG, XLY/XLP, IEF/SHY/TLT, VIX, BTC, USO), every 5 min
@@ -614,6 +652,8 @@ class LearnTrader:
             log("macro_error", error=repr(e)[:120])
             return (self.state.get("macro") or {}).get("score")
         sc, votes = MC.score(ch)
+        if sc is not None and 9 * 60 <= self._et_hm() < 9 * 60 + 30:     # (r80) the premarket reading anchors the opening
+            self.state["open_macro"] = {"cycle": cycle_of(self.clock()), "pm": sc}
         prev = self.state.get("macro") or {}
         self.state["macro"] = {"score": sc, "side": MC.side(sc), "ch": {k: round(v, 3) for k, v in ch.items()},
                                "votes": votes, "at": self.clock()}
@@ -651,6 +691,8 @@ class LearnTrader:
         Returns True when an order was sent this loop."""
         if not self._playbook() or self._daytype() == "down":
             return False
+        if session == "regular" and self._open_tier() == "riskoff":
+            return False                                 # (r80) risk-off open: no opening setups
         hm_ = self._et_hm()
         daymap = getattr(self, "_daymap", {}) or {}
         o = self.state.setdefault("orb", {})
@@ -1249,6 +1291,8 @@ class LearnTrader:
             return
         if self._opening(candidates, session, max_pos):
             return
+        if self._waiting_to_stabilize(session):
+            return                                       # (r80) risk-off open: wait for QQQ to stop drifting
         want = min(self.max_picks(), max_pos - len(self.state["positions"]))
         if len(picks) < want and self.clock() >= getattr(self, "_next_scan", 0):
             if not self.pick_many(candidates, session, want - len(picks)):

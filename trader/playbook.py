@@ -70,6 +70,38 @@ DIP_RECLAIM_PCT = 0.3                       # ... and bounce this far off the di
 DIP_MAX_ABOVE_OPEN_PCT = 0.2                # ... while still at/below the 9:30 price (buying the dip, not a chase)
 DIP_STOP_BUFFER_PCT = 0.5                   # stop this far below the dip low (max ORB_MAX_RISK_PCT)
 DIP_UNTIL_HM = 10 * 60 + 30
+# (r80) opening tiers by the strength of the macro risk-on signal (replays 10-29..11-11, gappers' dip buys):
+# premarket reading (9:00-9:29) >= +0.6 and still >= +0.3 at the buy: dip buys paid on all 5 such days
+# (11-03 +0.76%, 11-04 +0.56%, 11-06 +2.01%, 11-09 +2.46%, 11-11 +0.19%/trade). 11-02 reached +0.6 only at the
+# open (premarket +0.2) and faded: 13 of 15 dip buys stopped. Risk-off opens (<= -0.5: 10-30, 11-05, 11-10):
+# dip buys lost (-0.8%, -1.2%) and 11-10's 9:45-10:32 entries nearly all lost; QQQ's low came at 12:45.
+TIER_STRONG_PM, TIER_STRONG_NOW = 0.6, 0.3
+TIER_RISKOFF = -0.5
+STABLE_MIN = 30                             # risk-off open: new regular-hours buys wait until QQQ holds above
+STABLE_BOUNCE_PCT = 0.1                     # its session low for 30 min and is >= 0.1% above it
+
+
+def open_tier(pm: float | None, now: float | None, daytype: str) -> str:
+    """(r80) 'strong' (buy the opening dip), 'riskoff' (no opening setups; wait for QQQ to stabilize) or
+    'normal' (15-min range breakouts) from the premarket and current macro scores."""
+    if (pm is not None and pm <= TIER_RISKOFF) or (now is not None and now <= TIER_RISKOFF):
+        return "riskoff"
+    if pm is not None and now is not None and pm >= TIER_STRONG_PM and now >= TIER_STRONG_NOW and daytype != "down":
+        return "strong"
+    return "normal"
+
+
+def stabilized(st: dict, px: float | None, t: float, regular: bool, cycle: str) -> bool:
+    """(r80) QQQ has held above its regular-hours low for STABLE_MIN minutes and is >= STABLE_BOUNCE_PCT above
+    it. `st` keeps the low and when it was made."""
+    if st.get("cycle") != cycle:
+        st.clear()
+        st.update({"cycle": cycle, "lo": None, "lo_t": None})
+    if not regular or not px:
+        return False
+    if st["lo"] is None or px < st["lo"]:
+        st["lo"], st["lo_t"] = px, t
+    return t - st["lo_t"] >= STABLE_MIN * 60 and px >= st["lo"] * (1 + STABLE_BOUNCE_PCT / 100)
 ORB_UNTIL_HM = 11 * 60
 ORB_MAX_RISK_PCT = 3.0
 PREMARKET_WINDOW = (9 * 60 + 20, 9 * 60 + 30)

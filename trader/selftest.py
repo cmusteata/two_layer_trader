@@ -1928,6 +1928,7 @@ def playbook_tests(base):
     b = broker(dict(px), prev)
     tr = trader(b)
     tr.state["macro"] = {"score": 0.7, "side": "risk-on", "at": clock["t"]}
+    tr.state["open_macro"] = {"cycle": LM.cycle_of(clock["t"]), "pm": 0.71}
     tr._macro_read = lambda: 0.7
     at(9, 31)
     tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
@@ -1957,6 +1958,36 @@ def playbook_tests(base):
     check("(r79) QQQ rolls over (+0.33% then -0.27% off the high): the winner (+2%) is sold on a 0.5% dip, gain kept",
           rolled and last.get("ticker") == "GAP1" and "rolling over" in last.get("why", "") and last.get("pnl", 0) > 0,
           str(last.get("why")))
+    # (r80) tiers by the strength of the risk-on signal
+    check("(r80) opening tier: premarket +0.71/now +0.67 strong (11-11); premarket +0.2/now +0.6 normal (11-02); "
+          "-1.0 risk-off (11-10); premarket +0.67/now +0.33 strong (11-06)",
+          PB.open_tier(0.71, 0.67, "up") == "strong" and PB.open_tier(0.2, 0.6, "up") == "normal"
+          and PB.open_tier(-1.0, -1.0, "down") == "riskoff" and PB.open_tier(0.67, 0.33, "up") == "strong"
+          and PB.open_tier(0.8, 0.2, "up") == "normal" and PB.open_tier(None, 0.9, "up") == "normal"
+          and PB.open_tier(0.9, 0.9, "down") == "normal")
+    ss = {}
+    t0_ = 1000.0
+    s1 = PB.stabilized(ss, 600.0, t0_, True, "c")
+    s2 = PB.stabilized(ss, 599.0, t0_ + 600, True, "c")          # new low
+    s3 = PB.stabilized(ss, 599.8, t0_ + 600 + 29 * 60, True, "c")
+    s4 = PB.stabilized(ss, 599.8, t0_ + 600 + 31 * 60, True, "c")
+    s5 = PB.stabilized(ss, 599.2, t0_ + 600 + 32 * 60, True, "c")   # held, but only 0.03% above the low
+    check("(r80) stabilized: QQQ 30 min above its session low and >= 0.1% above it; a new low restarts the wait",
+          [s1, s2, s3, s4, s5] == [False, False, False, True, False], str([s1, s2, s3, s4, s5]))
+    trs = trader(broker({"QQQ": 600.0, "SPY": 600.0}, {"QQQ": 606.0, "SPY": 606.0}))
+    trs.state["macro"] = {"score": -1.0}
+    trs.state["open_macro"] = {"cycle": LM.cycle_of(clock["t"]), "pm": -1.0}
+    trs._px = {"QQQ": 600.0}
+    trs._rollover("regular")
+    w1 = trs._waiting_to_stabilize("regular")
+    w_ext = trs._waiting_to_stabilize("afterhours")
+    clock["t"] += 31 * 60
+    trs._px = {"QQQ": 601.0}
+    trs._rollover("regular")
+    w2 = trs._waiting_to_stabilize("regular")
+    clock["t"] -= 31 * 60
+    check("(r80) risk-off open: regular-hours buys wait until QQQ stabilizes, then resume for the day; extended hours never wait",
+          w1 is True and w_ext is False and w2 is False, str([w1, w_ext, w2]))
     check("(r79) a winning exit allows a pullback re-entry the same day (no new high needed)",
           (tr.state.get("exit_won") or {}).get("GAP1") == LM.cycle_of(clock["t"]), str(tr.state.get("exit_won")))
     # down day: no opening buys, defensive limit 3, trading continues

@@ -1,5 +1,11 @@
 # Changelog
 
+## r80 (2026-11-11)
+Opening rules by the strength of the macro risk-on signal (user: "+0.71 was strong; know when not to buy and wait for the drift to stabilize"). Replays 10-29..11-11:
+- **Strong** (premarket 9:00-9:29 reading >= +0.6 and >= +0.3 now, not a down day): buy the opening dip (r79). All 5 such days positive (+0.19..+2.46%/trade).
+- **Normal** (e.g. 11-02: +0.6 only at the open, premarket +0.2, then faded; 13 of 15 dip buys stopped): no dip buys, 15-min breakouts only.
+- **Risk-off** (<= -0.5, e.g. 11-10 at -1.0): no opening setups; regular-hours buys wait until QQQ holds 30 min above its session low (>= 0.1% above it), then resume for the day. 11-10's 9:45-10:32 entries nearly all lost; QQQ bottomed at 12:45. Extended hours and shadow trades are not affected.
+
 ## r79 (2026-11-11)
 From the 11-11 analysis and the user's direction ("no more fixed timing, signals only"; "on a risk-on day the opening dip is most likely fake"):
 - **Exits are signals only:** removed the patient 120-min, fast/fast_ext 60-min limits and the 15:55 sale of opening trades.
