@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.10-r72)
+# Two-Layer Trader: Handoff (version 2026.11.10-r73)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -23,7 +23,7 @@ Updating: Claude Code edits the repository in place; the user restarts the trade
 
 ## Everyday commands
 `go` (start/restart; always live, Claude Code first, API backup; no options), `python -m trader` (status), `watch` (live feed),
-`why` (today: picks, buys by kind, exits by reason, failed orders), `show [YYYY-MM-DD]` (what was learned this cycle vs the previous one: results, weight changes, signal results, new lessons, plan check), `stop`, `report`, `lessons`, `bars --live` (read-only Robinhood bars check).
+`why` (today: picks, buys by kind, exits by reason, failed orders), `macro` (r73: fresh read-only macro reading: each indicator's vote, score, day type it points to alone and with fresh breadth, trader's day type, today's logged readings), `show [YYYY-MM-DD]` (what was learned this cycle vs the previous one: results, weight changes, signal results, new lessons, plan check), `stop`, `report`, `lessons`, `bars --live` (read-only Robinhood bars check).
 
 ## Standing instruction (2026-11-10)
 Improve the trader on my own: analyse, decide, build, ship without asking. Trade every day and every session; never add rules that switch trading off; manage risk by size, positions, stops, order type, context exits.

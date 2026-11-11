@@ -7,6 +7,7 @@ Everyday use - three commands:
   python -m trader stop      stop trading
   python -m trader watch     live feed of what it's doing (Ctrl+C stops watching, not trading)
   python -m trader why       why it did or didn't trade today (blockers, skipped setups, errors)
+  python -m trader macro     market direction now from macro indicators (fresh read-only reading)
 
 Everything else below is optional, for inspection or manual control:
   symbol GRML | scan | setup | analyze | run | start | status | log | report | lessons | review |
@@ -22,7 +23,7 @@ import tempfile
 import threading
 import time
 
-COMMANDS = ("go", "watch", "why", "show", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "start", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
+COMMANDS = ("go", "watch", "why", "show", "macro", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "start", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
 
 
 def get_broker(cfg, live):
@@ -1501,6 +1502,56 @@ def _ensure_packages():
              "  python -m venv .venv\n  .venv\\Scripts\\Activate.ps1\n  pip install -r requirements.txt")
 
 
+def cmd_macro():
+    """(r73) Fresh macro reading on demand (read-only: Robinhood quotes, no orders): each indicator's vote,
+    the score, the day type it points to (with fresh breadth from the watched list), and the trader's
+    own day type and today's logged readings."""
+    import datetime as _dt
+    import json as _json
+    from zoneinfo import ZoneInfo
+    from .common import DATA, ROOT, current_session, load_config, read_json
+    from . import macro as MC
+    cfg = load_config()
+    print("Reading macro indicators from Robinhood (quotes only, no orders)...")
+    from .robinhood import RobinhoodBroker
+    b = RobinhoodBroker(cfg)
+    ch = MC.changes(b)
+    breadth = spy = None
+    syms = [s for s in ((read_json(ROOT / "data" / "universe.json") or {}).get("symbols") or [])][:160]
+    if syms:
+        up = n = 0
+        for k in range(0, len(syms), 50):
+            q = b.quotes(syms[k:k + 50]) or {}
+            for s_, px in q.items():
+                pc = b.prev_close(s_)
+                if pc and px:
+                    n += 1
+                    up += px > pc
+        breadth = up / n if n >= 10 else None
+    if "SPY" in ch:
+        spy = ch["SPY"]
+    st = read_json(DATA / "learn_state.json") or {}
+    daytype = (st.get("daytype") or {}).get("type") if health() == "running" else None
+    today = _dt.datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+    hist = []
+    jp = DATA / "journal.jsonl"
+    if jp.exists():
+        for line in jp.read_text(errors="replace").splitlines()[-20000:]:
+            if '"macro"' not in line:
+                continue
+            try:
+                r = _json.loads(line)
+                t = _dt.datetime.fromisoformat(r["ts"]).astimezone(ZoneInfo("America/New_York"))
+            except (ValueError, KeyError):
+                continue
+            if r.get("event") == "macro" and t.strftime("%Y-%m-%d") == today:
+                hist.append((t.strftime("%H:%M"), r.get("score"), r.get("side")))
+    print()
+    for line in MC.report(ch, breadth=breadth, spy_pct=spy, daytype=daytype, history=hist,
+                          session=current_session()):
+        print(line)
+
+
 def main():
     _ensure_packages()
     argv = sys.argv[1:]
@@ -1532,6 +1583,10 @@ def main():
         return
     if argv[0] == "why":
         cmd_why()
+        return
+    if argv[0] == "macro":
+        os.environ["TRADER_MODE"] = "live"
+        cmd_macro()
         return
     if argv[0] == "show":
         os.environ["TRADER_MODE"] = "live"            # learning records are live records

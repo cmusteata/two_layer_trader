@@ -1,5 +1,8 @@
 # Changelog
 
+## r73 (2026-11-10)
+New command `python -m trader macro` (user request): a fresh, read-only reading from Robinhood whenever it is run - each macro indicator (SPY, QQQ, IWM, HYG, XLY-XLP, RSP-SPY, IEF 10Y, VIX, bitcoin; SHY/TLT/USO/IBIT and the IEF-SHY curve recorded) with its change, vote and rule; the score and side; which day type macro alone points to; the day type with fresh breadth (watched list) and SPY; the running trader's day type and mode; and today's logged macro readings. No trading-rule change. CLAUDE.md step 6: tags are lightweight, so push the tag explicitly (`git push origin rNN`).
+
 ## r72 (2026-11-10)
 Docs only, no trading-rule change. HANDOFF.md had drifted because builds only appended lines: the working agreement still said "no unasked fixes", open decisions still required user confirmation, "Current state" was frozen at 11-09 (last edited r59), and items were numbered 13..7. Rewritten to the current state (120 trades, net -$10.12, r71 live), open items renumbered and closed ones moved to an evidence log. CLAUDE.md build step 5 now requires rewriting these sections every build. Self-test "real records were not touched" no longer fails while the live trader is running (its own data/live and data/paper writes are excluded when its heartbeat is fresh).
 

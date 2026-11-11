@@ -1676,6 +1676,17 @@ def playbook_tests(base):
     chm = MC.changes(MB())
     check("macro readings: ETF quotes (even slightly old), VIX index change and bitcoin from the broker",
           abs(chm["SPY"] - 1 / 6) < 1e-6 and chm["VIX"] == 6.0 and chm["BTC"] == -2.0 and "HYG" in chm, str(chm))
+    # -- (r73) `python -m trader macro` report
+    rt = "\n".join(MC.report(tue, breadth=0.3, spy_pct=-0.63, daytype="down",
+                             history=[("09:25", -1.0, "risk-off")], session="premarket"))
+    check("macro report (tue): votes per indicator, score, RISK-OFF, DOWN day alone and with breadth, trader's day type, history",
+          "credit (HYG)" in rt and "risk-off" in rt and "RISK-OFF" in rt and "Macro alone points to: DOWN" in rt
+          and "this reading = DOWN day" in rt and "Trader's current day type: DOWN" in rt and "09:25" in rt
+          and "VIX" in rt and "n/a" in rt, rt[:400])
+    rm = "\n".join(MC.report({"SPY": 0.05, "QQQ": 0.0, "IWM": 0.02}))
+    re_ = "\n".join(MC.report({}))
+    check("macro report: all-neutral -> score 0, neutral day with the threshold explained; no prices -> says so",
+          "MIXED" in rm and "NEUTRAL day (needs a score" in rm and "No macro prices" in re_, rm[-300:] + re_)
     # -- exit policies
     ps = {}
     e1 = PB.policy_exit("patient", 100, 99.4, 5, 600, ps)

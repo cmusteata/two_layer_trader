@@ -86,3 +86,70 @@ def describe(ch: dict) -> str:
     if "IEF" in ch and "SHY" in ch:
         parts.append(f"curve IEF-SHY {ch['IEF'] - ch['SHY']:+.2f}")
     return ", ".join(parts)
+
+
+VOTE_RULES = {
+    "SPY": "S&P 500 up/down > 0.1%", "QQQ": "Nasdaq 100 up/down > 0.1%", "IWM": "small caps up/down > 0.1%",
+    "credit (HYG)": "junk bonds up/down > 0.1% (risk appetite)",
+    "consumer (XLY-XLP)": "discretionary vs staples > 0.2 pt",
+    "breadth (RSP-SPY)": "equal-weight vs S&P > 0.2 pt",
+    "10Y yield (IEF)": "IEF -0.3% = yield spike (risk-off), +0.3% = yields falling",
+    "VIX": "VIX +3% = fear (risk-off), -3% = calm", "bitcoin": "bitcoin up/down > 1%",
+}
+
+
+def report(ch: dict, *, breadth: float | None = None, spy_pct: float | None = None,
+           daytype: str | None = None, history: list | None = None, session: str | None = None) -> list[str]:
+    """(r73) Plain-words macro reading for `python -m trader macro`: each instrument and its vote, the
+    score, what it means for the day type (playbook.classify), and today's earlier readings."""
+    from . import playbook as PB
+    sc, votes = score(ch)
+    lines = [f"Session now: {session or 'closed'}"]
+    if not ch:
+        return lines + ["No macro prices available (Robinhood returned none)."]
+    lines.append("")
+    lines.append(f"{'Indicator':<20} {'Change':>8}  Vote      Rule")
+    mark = {1: "risk-on ", -1: "risk-off", 0: "neutral "}
+    vals = {"SPY": ch.get("SPY"), "QQQ": ch.get("QQQ"), "IWM": ch.get("IWM"), "credit (HYG)": ch.get("HYG"),
+            "consumer (XLY-XLP)": (ch["XLY"] - ch["XLP"]) if "XLY" in ch and "XLP" in ch else None,
+            "breadth (RSP-SPY)": (ch["RSP"] - ch["SPY"]) if "RSP" in ch and "SPY" in ch else None,
+            "10Y yield (IEF)": ch.get("IEF"), "VIX": ch.get("VIX"), "bitcoin": ch.get("BTC")}
+    for k, rule in VOTE_RULES.items():
+        v = vals.get(k)
+        if v is None:
+            lines.append(f"{k:<20} {'n/a':>8}  -         {rule}")
+        else:
+            lines.append(f"{k:<20} {v:>+7.2f}%  {mark[votes.get(k, 0)]}  {rule}")
+    info = [f"{k} {ch[k]:+.2f}%" for k in ("SHY", "TLT", "USO", "IBIT") if k in ch]
+    if "IEF" in ch and "SHY" in ch:
+        info.append(f"curve IEF-SHY {ch['IEF'] - ch['SHY']:+.2f}")
+    if info:
+        lines.append(f"{'recorded only':<20} {', '.join(info)}")
+    on = sum(1 for v in votes.values() if v > 0)
+    off = sum(1 for v in votes.values() if v < 0)
+    lines.append("")
+    if sc is None:
+        lines.append(f"Score: unknown (only {len(votes)} indicators priced; 3 needed)")
+    else:
+        lines.append(f"Score: {sc:+.2f}  ->  {side(sc).upper()}   ({on} risk-on, {off} risk-off, "
+                     f"{len(votes) - on - off} neutral; score = average of the non-neutral votes)")
+    alone = PB.classify(None, None, sc)
+    lines.append(f"Macro alone points to: {alone.upper()} day"
+                 + ("" if alone != "neutral" else f" (needs a score >= +{PB.MACRO_STRONG} or <= -{PB.MACRO_STRONG} to decide)"))
+    if breadth is not None or spy_pct is not None:
+        r = PB.classify(breadth, spy_pct, sc)
+        b = f"breadth {breadth:.0%}" if breadth is not None else "breadth n/a"
+        s = f"SPY {spy_pct:+.2f}%" if spy_pct is not None else "SPY n/a"
+        lines.append(f"With {b} and {s}: this reading = {r.upper()} day")
+    if daytype:
+        lines.append(f"Trader's current day type: {daytype.upper()} -> regular hours {PB.mode('regular', daytype)} mode"
+                     f" (up to {PB.MAX_POSITIONS[PB.mode('regular', daytype)]} positions); extended hours defensive")
+    if history:
+        lines.append("")
+        lines.append("Today's readings logged by the trader (every 30 min and on a change of side):")
+        for t, s_, sd in history[-12:]:
+            lines.append(f"  {t}  {('%+.2f' % s_) if s_ is not None else '  n/a'}  {sd}")
+    lines.append("")
+    lines.append("How the trader uses it (every 5 min): macro <= -0.5 makes a DOWN day; >= +0.5 with breadth >= 45% "
+                 "an UP day; in early premarket (no breadth) a strong score decides alone. 2 agreeing readings change the day type.")
+    return lines

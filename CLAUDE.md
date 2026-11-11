@@ -24,7 +24,8 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
    "Current state" (latest numbers from `python -m trader` / `why`), "Open items" (numbered in
    order, remove closed ones) and any rule text your change makes outdated. Keep it concise;
    it is used to start new conversations.
-6. Commit with message `rNN: <summary>` and tag `rNN`; push (`git push --follow-tags`).
+6. Commit with message `rNN: <summary>` and tag `rNN`; push both (`git push` then `git push origin rNN`;
+   `--follow-tags` skips our lightweight tags).
 7. Tell the user: what changed, test result, and to restart with
    `python -m trader stop` then `python -m trader go`.
 
