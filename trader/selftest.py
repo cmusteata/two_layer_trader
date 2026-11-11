@@ -1687,6 +1687,29 @@ def playbook_tests(base):
     re_ = "\n".join(MC.report({}))
     check("macro report: all-neutral -> score 0, neutral day with the threshold explained; no prices -> says so",
           "MIXED" in rm and "NEUTRAL day (needs a score" in rm and "No macro prices" in re_, rm[-300:] + re_)
+    # -- (r74) `macro` while Robinhood is unreachable: retries, then the trader's last saved reading
+    import io as _io2, contextlib as _cl2, time as _tm2
+    from . import robinhood as _rh2, __main__ as _mn2
+    from .common import DATA as _D2, write_json as _wj2
+    _wj2(_D2 / "learn_state.json", {"macro": {"ch": tue, "at": _tm2.time() - 120}, "daytype": {"type": "down"}})
+    tries = []
+    def _boom(cfg):
+        tries.append(1)
+        raise SystemExit("Could not connect to Robinhood: ConnectTimeout('')")
+    _old = (_rh2.RobinhoodBroker, _tm2.sleep)
+    _rh2.RobinhoodBroker, _tm2.sleep = _boom, (lambda s: None)
+    buf = _io2.StringIO()
+    try:
+        with _cl2.redirect_stdout(buf):
+            _mn2.cmd_macro()
+    except SystemExit as e:
+        buf.write(f"EXITED {e}")
+    finally:
+        _rh2.RobinhoodBroker, _tm2.sleep = _old
+    out_ = buf.getvalue()
+    check("macro command: Robinhood unreachable -> 3 tries, then the last saved reading (no crash)",
+          len(tries) == 3 and "not reachable right now" in out_ and "2 min ago" in out_
+          and "Macro alone points to: DOWN" in out_ and "EXITED" not in out_, out_[-400:])
     # -- exit policies
     ps = {}
     e1 = PB.policy_exit("patient", 100, 99.4, 5, 600, ps)

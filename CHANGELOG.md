@@ -1,5 +1,8 @@
 # Changelog
 
+## r74 (2026-11-11)
+`python -m trader macro` no longer fails when Robinhood is unreachable: it retries the connection 3 times (10 s apart), then shows the trader's last saved macro reading and its age. On 11-11 Robinhood's server was unreachable 5:50-6:53 am ET (live trader: 53 failed reconnects, then reconnected by itself); a `macro` run in that hour stopped with ConnectTimeout. No trading-rule change.
+
 ## r73 (2026-11-10)
 New command `python -m trader macro` (user request): a fresh, read-only reading from Robinhood whenever it is run - each macro indicator (SPY, QQQ, IWM, HYG, XLY-XLP, RSP-SPY, IEF 10Y, VIX, bitcoin; SHY/TLT/USO/IBIT and the IEF-SHY curve recorded) with its change, vote and rule; the score and side; which day type macro alone points to; the day type with fresh breadth (watched list) and SPY; the running trader's day type and mode; and today's logged macro readings. No trading-rule change. CLAUDE.md step 6: tags are lightweight, so push the tag explicitly (`git push origin rNN`).
 

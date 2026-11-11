@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.10-r73)
+# Two-Layer Trader: Handoff (version 2026.11.11-r74)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -23,7 +23,7 @@ Updating: Claude Code edits the repository in place; the user restarts the trade
 
 ## Everyday commands
 `go` (start/restart; always live, Claude Code first, API backup; no options), `python -m trader` (status), `watch` (live feed),
-`why` (today: picks, buys by kind, exits by reason, failed orders), `macro` (r73: fresh read-only macro reading: each indicator's vote, score, day type it points to alone and with fresh breadth, trader's day type, today's logged readings), `show [YYYY-MM-DD]` (what was learned this cycle vs the previous one: results, weight changes, signal results, new lessons, plan check), `stop`, `report`, `lessons`, `bars --live` (read-only Robinhood bars check).
+`why` (today: picks, buys by kind, exits by reason, failed orders), `macro` (r73: fresh read-only macro reading; r74: retries, falls back to the trader's last saved reading if Robinhood is unreachable: each indicator's vote, score, day type it points to alone and with fresh breadth, trader's day type, today's logged readings), `show [YYYY-MM-DD]` (what was learned this cycle vs the previous one: results, weight changes, signal results, new lessons, plan check), `stop`, `report`, `lessons`, `bars --live` (read-only Robinhood bars check).
 
 ## Standing instruction (2026-11-10)
 Improve the trader on my own: analyse, decide, build, ship without asking. Trade every day and every session; never add rules that switch trading off; manage risk by size, positions, stops, order type, context exits.
@@ -70,12 +70,12 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Trade
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-10 evening, r71 running live)
-- 120 closed trades, net -$10.12; Claude expenses ~$4.68. Size 1 share. Open: SPCX (r71 bid->midpoint buy filled after hours).
+## Current state (2026-11-11 premarket, r73 running live)
+- 167 closed trades, net -$11.30; Claude expenses ~$5.24. Size 1 share. Open: MSTR, SOUN. 122 shadow trades recorded.
+- r71 first evening (11-10 7:36-8:52 pm ET): 6 trades +$0.72, worst -0.09%; bid->midpoint entries filled below the recorded price; fast_ext cut losers within 3 min.
+- 11-11 so far (overnight/premarket): 47 trades, realized -$1.18. Robinhood unreachable 5:50-6:53 am ET (53 failed reconnects, then recovered by itself).
 - 11-06: 19 trades +$2.81 (rally). 11-09: 64 trades -$0.61 (rally; 9:30-11 entries +$10.21, after 1 pm -$7.57). 11-10: 37 trades -$12.32 (down day; 28 closed by 6 pm: 2 winners, 25 "momentum gone" exits), mostly before r66-r68 took effect.
-- r68 playbook first live 11-10 after hours: 0 trades until r71; r71 filled SPCX at the midpoint.
-- 41 shadow trades recorded so far (100+ needed before size can rise; 50+ per context before exit self-tuning switches).
-- 11-10: 207 Robinhood timeouts logged (mostly the 04:09 dead session, fixed by r65's reconnect).
+- Shadow thresholds: 100+ with a positive live-rule average before size can rise; 50+ per context before exit self-tuning switches.
 - Most trusted features (regular): above_sma200, pre_poc_above_y_poc, inside_lvn; least: volume_rising, near_vwap.
 
 ## Risk controls NOT active in learning mode

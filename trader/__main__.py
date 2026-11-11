@@ -1514,7 +1514,29 @@ def cmd_macro():
     cfg = load_config()
     print("Reading macro indicators from Robinhood (quotes only, no orders)...")
     from .robinhood import RobinhoodBroker
-    b = RobinhoodBroker(cfg)
+    import time as _time
+    b, err = None, None
+    for attempt in range(3):                       # (r74) Robinhood's server can be unreachable for a while
+        try:
+            b = RobinhoodBroker(cfg)
+            break
+        except (SystemExit, Exception) as e:
+            err = e
+            if attempt < 2:
+                print(f"  Robinhood not reachable ({str(e)[:80]}); retrying in 10 s...")
+                _time.sleep(10)
+    st = read_json(DATA / "learn_state.json") or {}
+    if b is None:
+        mc = st.get("macro") or {}
+        print(f"\nRobinhood is not reachable right now ({str(err)[:100]}). Try again in a few minutes.")
+        if mc.get("ch"):
+            age = (_time.time() - mc["at"]) / 60 if mc.get("at") else None
+            print("Last reading saved by the trader" + (f" ({age:.0f} min ago):" if age is not None else ":"))
+            print()
+            for line in MC.report(mc["ch"], daytype=(st.get("daytype") or {}).get("type"),
+                                  session=current_session()):
+                print(line)
+        return
     ch = MC.changes(b)
     breadth = spy = None
     syms = [s for s in ((read_json(ROOT / "data" / "universe.json") or {}).get("symbols") or [])][:160]
@@ -1530,7 +1552,6 @@ def cmd_macro():
         breadth = up / n if n >= 10 else None
     if "SPY" in ch:
         spy = ch["SPY"]
-    st = read_json(DATA / "learn_state.json") or {}
     daytype = (st.get("daytype") or {}).get("type") if health() == "running" else None
     today = _dt.datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
     hist = []
