@@ -2464,6 +2464,127 @@ def playbook_tests(base):
     reset()
 
 
+def gapdown_tests(base):
+    """(r99) Market gap-down setup: list, signal, picks, buy window, regular hours only, hold to the close."""
+    from . import learnmode as LM, learnshadow as LS, gapdown as GD
+    from .brokers import Result
+    print(chr(10) + "Gap-down setup (r99): market gap-down day, most volatile gap-downs bought at the open, sold at 15:55:")
+    ny = _ZoneInfo("America/New_York")
+    clock = {"t": 0.0}
+    when = {"t": None}
+
+    def at(h, m):
+        when["t"] = dt.datetime(2026, 11, 17, h, m, tzinfo=ny)          # a Tuesday
+        clock["t"] = when["t"].timestamp()
+
+    rows = [(10, 10.5, 9.5, 10, 1e6)] * 20
+    check("20-day range from daily rows (10% here); volatile list ranks by range and drops < 4%",
+          abs(GD.avg_range_pct(rows) - 10) < 1e-9 and GD.volatile({"A": 5.0, "B": 9.0, "C": 3.9}) == ["B", "A"])
+    check("market signal: SPY open <= -0.5% only; picks = the most volatile gap-downs <= -2%",
+          GD.market_ok(-0.6) and not GD.market_ok(-0.4) and not GD.market_ok(None)
+          and GD.picks({"A": -3, "B": -2.5, "C": -1.0, "D": -6}, {"A": 5, "B": 8, "C": 9, "D": 4.5}, n=2) == ["B", "A"])
+    check("exit: held to 15:55; only an emergency stop at -10% before that",
+          GD.exit_reason(100, 95, 12 * 60) is None and GD.exit_reason(100, 89.9, 10 * 60).startswith("emergency")
+          and GD.exit_reason(100, 101, 15 * 60 + 55).startswith("time"))
+    for f in (LM.STATE_FILE, LM.TRADES_FILE, LM.WEIGHTS_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    cfg = copy.deepcopy(base)
+    cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
+    cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown"}
+
+    class GB(PaperBroker):
+        prev = {}
+        orders = []
+
+        def prev_close(self, t):
+            return GB.prev.get(t)
+
+        def spread_pct(self, t):
+            return 0.001
+
+        def place_order(self, t, side, qty, limit, session="regular"):
+            GB.orders.append((t, side, session))
+            return super().place_order(t, side, qty, limit, session)
+
+    stocks = {"V1": 8.0, "V2": 7.0, "V3": 6.0, "V4": 5.0, "CALM": 2.0}
+    GB.prev = {"SPY": 600.0, **{s_: 20.0 for s_ in stocks}}
+    px = {"SPY": 600.0, **{s_: 20.0 for s_ in stocks}}
+    b = GB(5000.0, Prices(px))
+    calls = []
+    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t_.gd_ranges_loader = lambda syms: (calls.append(len(syms)), stocks)[1]
+    t_.overnight_reader = lambda: None
+    at(7, 30)
+    t_.tick("premarket", [])
+    at(8, 5)
+    t_.tick("premarket", [])
+    t_.tick("premarket", [])
+    gd = t_.state.get("gd") or {}
+    check("volatility list built once per day from 8:00 (S&P 1500 pool), stocks under 4% left out",
+          len(calls) == 1 and calls[0] > 1000 and set(gd.get("ranges", {})) == {"V1", "V2", "V3", "V4"}, str((calls, gd)))
+    # a market gap-down day: SPY -0.8%; V1 -3%, V2 -1% (too small), V3 -4%, V4 -2.5%
+    b.prices.px.update({"SPY": 595.2, "V1": 19.4, "V2": 19.8, "V3": 19.2, "V4": 19.5, "CALM": 19.0})
+    at(9, 29)
+    t_.tick("premarket", [])
+    pre = [o for o in GB.orders if o[1] == "buy"]
+    at(9, 31)
+    t_.tick("regular", [])
+    buys = [o[0] for o in GB.orders if o[1] == "buy"]
+    pos = t_.state["positions"]
+    check("nothing bought before 9:30; at 9:31 the 3 most volatile gap-downs are bought (V2 gap too small, CALM not volatile)",
+          not pre and buys == ["V1", "V3", "V4"] and all(pos[s_]["ekind"] == "gapdown" for s_ in buys), str((pre, buys)))
+    at(9, 34)
+    t_.tick("regular", [])
+    check("only once per day", [o[0] for o in GB.orders if o[1] == "buy"] == buys)
+    b.prices.px.update({"V1": 18.0, "V3": 18.5, "V4": 18.9})
+    at(12, 0)
+    t_.tick("regular", [])
+    still = set(t_.state["positions"])
+    b.prices.px.update({"V1": 17.0})
+    at(13, 0)
+    t_.tick("regular", [])
+    after_stop = set(t_.state["positions"])
+    at(15, 55)
+    t_.tick("regular", [])
+    sells = [o[0] for o in GB.orders if o[1] == "sell"]
+    check("held through a -7% dip (no tight stop); V1 at -12% hits the emergency stop; the rest sold at 15:55",
+          still == {"V1", "V3", "V4"} and after_stop == {"V3", "V4"} and sorted(sells) == ["V1", "V3", "V4"]
+          and not t_.state["positions"], str((still, after_stop, sells)))
+    # no signal: SPY only -0.3% -> no buys that day; no buys at all after hours / overnight
+    for f in (LM.STATE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    GB.orders = []
+    b2 = GB(5000.0, Prices({"SPY": 598.2, "V1": 19.0, "V2": 19.0, "V3": 19.0, "V4": 19.0, "CALM": 19.0}))
+    t2 = LM.LearnTrader(cfg, b2, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t2.gd_ranges_loader = lambda syms: stocks
+    t2.overnight_reader = lambda: None
+    at(8, 30)
+    t2.tick("premarket", [])
+    at(9, 31)
+    t2.tick("regular", [])
+    at(16, 30)
+    t2.tick("afterhours", [])
+    at(21, 0)
+    t2.tick("overnight", [])
+    check("SPY only -0.3%: no buys; and nothing is ever bought after hours or overnight",
+          not [o for o in GB.orders if o[1] == "buy"] and (t2.state.get("gd") or {}).get("done") is True, str(GB.orders))
+    # a late start (9:36): the buy window 9:30-9:35 has passed
+    for f in (LM.STATE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    GB.orders = []
+    b3 = GB(5000.0, Prices({"SPY": 595.0, "V1": 19.0, "V2": 19.0, "V3": 19.0, "V4": 19.0, "CALM": 19.0}))
+    t3 = LM.LearnTrader(cfg, b3, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t3.gd_ranges_loader = lambda syms: stocks
+    t3.overnight_reader = lambda: None
+    at(9, 36)
+    t3.tick("regular", [])
+    check("buy window 9:30-9:35 only (timing check: 9:40+ entries were 0.4-1.3% worse)",
+          not [o for o in GB.orders if o[1] == "buy"], str(GB.orders))
+
+
 def learnmode_tests(base):
     from . import learnmode as LM
     import datetime as _dw
@@ -3566,6 +3687,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
             L[k] *= f
         base["paper_cash"] = max(base["paper_cash"], L["max_total_usd"] * 2)
     base["tickers"] = [T]
+    base.setdefault("management", {})["entry_mode"] = "playbook"   # (r99) older tests cover the r68-r98 entries
     print(f"\nSafety rules ({T} at ${price}, limits from config.yaml):")
     safety_tests(base, T, price)
     print("\nBacktester and weekly self-tuning (synthetic prices, no download):")
@@ -3582,6 +3704,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     per_stock_tests(base)
     learnmode_tests(base)
     playbook_tests(base)
+    gapdown_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")
     usage_tests(base)
     print("\nClaude Code planner (claude faked, no subscription used):")

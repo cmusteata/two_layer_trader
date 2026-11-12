@@ -1,5 +1,9 @@
 # Changelog
 
+## r99 (2026-11-12)
+New and only entry (user decision after the research below): the **market gap-down setup** (`trader/gapdown.py`). From 8:00 the trader builds the day's list of volatile S&P 1500 stocks (20-day average range >= 4%, `trader/sp1500.json`, Yahoo daily bars, top 200). At 9:30-9:35, if SPY opens <= -0.5% vs the previous close, it buys the 3 most volatile stocks that gapped down <= -2% (spread <= 0.6%) and sells them at 15:55; only an emergency stop at -10%. No buys in premarket, after hours or overnight, and no momentum entries (`management.entry_mode: playbook` restores r98's entries). Shadow learning and the old exits for positions already open continue.
+Why: a replay of r98's live rules on 60 days of bars lost before costs (-0.10%/trade, 2,117 trades; after costs -0.23%), slower exits too (-0.31%), as did gap-down reversals, gap-and-go on a hindsight-free list and 15 first-3-hour setups (1,527 stocks, 2 years). The market gap-down setup counted per day (S&P 1500 only, 2 years of hourly bars): 86 days, +1.37%/day after costs, median +1.03%, 59% winning days, t=2.3, both halves positive; SPY on the same days -0.03%; volatile stocks that did not gap down +0.30%. Entry timing (60 days of 5-min bars): 9:40+ entries 0.4-1.3% worse than 9:30-9:35. Caveats: survivorship (today's index members), many variants tried, single days to -13%, and the last 2 months were negative (5 signal days -2.6%/day).
+
 ## r98 (2026-11-12)
 Cautious days, regular hours: open patient/fast trades (e.g. bought before r95, or before the day turned) move to the `tight` ladder at once, keeping their best price (CSCO: best +0.57% -> stop +0.4%). The 2-min check counts as passed and the 30-min limit runs from the switch (`policy_at`), also for day-type switches, so a switched trade isn't sold on time alone.
 

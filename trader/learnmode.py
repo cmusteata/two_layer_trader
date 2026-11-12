@@ -21,6 +21,7 @@ import time
 
 from .common import DATA, log, now, read_json, round_px, write_json
 from . import playbook as PB
+from . import gapdown as GD
 
 STATE_FILE = DATA / "learn_state.json"
 TRADES_FILE = DATA / "learn_trades.jsonl"
@@ -889,7 +890,7 @@ class LearnTrader:
             self.state.setdefault("backoff", {})[sym] = self.clock() + FAILED_BUY_BACKOFF_MIN * 60
             return False
         group = self._kind(session)
-        pol = self._policy_for(ekind, group)
+        pol = "gd_close" if ekind == "gapdown" else self._policy_for(ekind, group)
         self.state["positions"][sym] = {"entry": r.fill_price or px, "at": self.clock(), "kind": why, "ekind": ekind,
                                         "policy": pol, "pstate": {}, "stop_px": stop_px, "qty": qty,
                                         "filled": bool(r.fill_price), "buy_order": r.order_id,
@@ -1416,6 +1417,12 @@ class LearnTrader:
         self._shadow_scan(candidates, session)         # ... even when the guards below block real buys
         protected = self._day_guard()                  # day's total (realized + open), logged every 5 min
         if pb:
+            if self._entry_mode() == "gapdown":
+                # (r99, user) the only entry: market gap-down day, buy the most volatile gap-downs at the open
+                # (regular hours only; nothing is bought in premarket, after hours or overnight)
+                if rule != "no_buys":
+                    self._gapdown(session)
+                return
             self._playbook_buys(candidates, session, rule, protected, n_before, picks)
             return
         if rule == "no_buys":
@@ -1442,6 +1449,67 @@ class LearnTrader:
                 self._maybe_enter(picks[sym], session)
             if len(self.state["positions"]) > n0:
                 break
+
+    def _entry_mode(self) -> str:
+        """(r99) 'gapdown' (default) or 'playbook' (the r68-r98 momentum entries; management.entry_mode)."""
+        return (self.cfg.get("management") or {}).get("entry_mode", "gapdown")
+
+    def _gapdown(self, session) -> None:
+        """(r99) From 8:00 build the day's list of volatile S&P 1500 stocks (20-day range >= GD.MIN_RANGE_PCT);
+        at 9:30-9:40 on a market gap-down day (SPY <= GD.SPY_GAP_MAX) buy the GD.N_PICKS most volatile stocks
+        that gapped down <= GD.STOCK_GAP_MAX. They are sold at GD.SELL_HM (see _hold)."""
+        hm, cyc = self._et_hm(), cycle_of(self.clock())
+        st_ = self.state.setdefault("gd", {})
+        if session in ("premarket", "regular") and hm >= GD.PREP_FROM and st_.get("cycle") != cyc:
+            loader = getattr(self, "gd_ranges_loader", None) or GD.yahoo_ranges
+            try:
+                ranges = loader(GD.pool()) or {}
+            except Exception as e:
+                log("gapdown_error", error=repr(e)[:160])
+                ranges = {}
+            vol = GD.volatile(ranges)
+            st_.clear()
+            st_.update({"cycle": cyc, "ranges": {s_: round(ranges[s_], 2) for s_ in vol}, "done": False, "bought": []})
+            log("gapdown_list", stocks=len(vol), of=len(ranges), most_volatile=vol[:8],
+                rule=f"20-day range >= {GD.MIN_RANGE_PCT}%; bought only if SPY opens <= {GD.SPY_GAP_MAX}%")
+            self._save()
+        if session != "regular" or st_.get("done") or not (GD.ENTRY_FROM <= hm < GD.ENTRY_UNTIL):
+            return
+        if st_.get("cycle") != cyc or not st_.get("ranges"):
+            return
+        q = self.broker.quotes(["SPY"]) or {}
+        spy_gap = GD.gap_pct(q.get("SPY"), self.broker.prev_close("SPY"))
+        if spy_gap is None:
+            return                                        # no SPY quote yet: try again next loop
+        if not GD.market_ok(spy_gap):
+            log("gapdown_no_signal", spy_gap=round(spy_gap, 2), needs=GD.SPY_GAP_MAX, effect="no buys today")
+            st_["done"] = True
+            self._save()
+            return
+        syms = list(st_["ranges"])
+        px = {}
+        for k in range(0, len(syms), 50):
+            px.update(self.broker.quotes(syms[k:k + 50]) or {})
+        self._px = {**(getattr(self, "_px", {}) or {}), **px}
+        gaps = {s_: GD.gap_pct(px.get(s_), self.broker.prev_close(s_)) for s_ in syms}
+        order = GD.picks(gaps, st_["ranges"], n=len(syms))
+        bought = st_.setdefault("bought", [])
+        if not st_.get("signal_logged"):
+            log("gapdown_signal", spy_gap=round(spy_gap, 2), candidates=len(order),
+                first=[f"{s_} {gaps[s_]:+.1f}%" for s_ in order[:6]])
+            st_["signal_logged"] = True
+        for s_ in order:
+            if len(bought) >= GD.N_PICKS:
+                break
+            if s_ in bought or s_ in self.state["positions"]:
+                continue
+            if self._buy_now(s_, px[s_], session, "gapdown",
+                             f"market gap-down day (SPY {spy_gap:+.2f}%): {s_} gapped {gaps[s_]:+.2f}%, "
+                             f"20-day range {st_['ranges'][s_]:.1f}%", None, GD.SPREAD_CAP):
+                bought.append(s_)
+        if len(bought) >= GD.N_PICKS or hm >= GD.ENTRY_UNTIL - 1:
+            st_["done"] = True
+        self._save()
 
     def _playbook_buys(self, candidates, session, rule, reduced, n_before, picks) -> None:
         """(r68) New buys under the playbook: never switched off, only sized. Full mode (regular hours,
@@ -1721,6 +1789,12 @@ class LearnTrader:
             p["stop"] = round_px(p["entry"] * (1 - 3 * rng0))         # ~3 daily ranges below entry
             p["high"] = p["entry"]
         p["high"] = max(p.get("high", p["entry"]), px)
+        if self._playbook() and p.get("ekind") == "gapdown":
+            # (r99) gap-down day trade: held to the close; only an emergency stop (stops cut the edge in tests)
+            why = GD.exit_reason(p["entry"], px, self._et_hm())
+            if why:
+                self._sell(sym, px, why, session, protective=True)
+            return
         if self._playbook():
             # (r68) exits by policy (chosen per context from shadow results); stops and cuts sell at once
             pol = p.get("policy") or PB.default_policy(
