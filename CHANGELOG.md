@@ -1,5 +1,8 @@
 # Changelog
 
+## r91 (2026-11-12)
+Overnight exits (user: analyse all overnight trades). Live overnight: 90 trades -$5.56, 11% won, 61 held under 10 min; losses about the spread. Overnight shadow (100 signals, 2 nights): fast_ext, the live exit, was the worst rule on both nights (-0.18%/trade) while 60-min holds lost -0.05..-0.08%. New policy `ext_slow` (judge after 60 min, -0.6% stop meanwhile, then sell a loser or trail 0.5%) is the default for defensive trades 8 pm-4 am; overnight is its own self-tuning context (tuned on overnight shadows only) and every shadow now scores ext_slow. Premarket/after hours keep fast_ext (their shadows favour it).
+
 ## r90 (2026-11-11)
 Positions changed by hand (user question). Before: added shares were ignored (the trader kept its own quantity and entry and sold only its share; the rest became a separate "adopted" position), a partial sale by hand left the old quantity, and a position closed by hand was recorded at $0. Now every loop the quantity and average cost follow Robinhood: added shares join the managed position (exits sell everything; stops/profit locks use the new average), a partial sale by hand is recorded at its real fill price, and a full close by hand is recorded at its real sale price (Robinhood's last filled sell).
 

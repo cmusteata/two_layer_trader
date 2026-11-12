@@ -723,12 +723,13 @@ class LearnTrader:
     def _policy_for(self, kind: str, group: str) -> str:
         """(r68) The exit policy for a context, chosen from shadow results (default until enough data)."""
         from . import learnshadow as LS
-        key = PB.context_key(kind, group, self._daytype())
+        win = window_of(self.clock())
+        key = PB.context_key(kind, group, self._daytype()) + ("|overnight" if group != "regular" and win == "overnight" else "")
         cache = getattr(self, "_pol_cache", {})
         hit = cache.get(key)
         if hit and self.clock() - hit[1] < 600:
             return hit[0]
-        pol, why = PB.choose(kind, group, self._daytype(), LS.done())
+        pol, why = PB.choose(kind, group, self._daytype(), LS.done(), window=win)
         cache[key] = (pol, self.clock())
         self._pol_cache = cache
         chosen = self.state.setdefault("policies", {})
@@ -1606,7 +1607,8 @@ class LearnTrader:
         if self._playbook():
             # (r68) exits by policy (chosen per context from shadow results); stops and cuts sell at once
             pol = p.get("policy") or PB.default_policy(
-                "momentum" if PB.mode(self._kind(session), self._daytype()) == "full" else "defensive", self._kind(session))
+                "momentum" if PB.mode(self._kind(session), self._daytype()) == "full" else "defensive", self._kind(session),
+                window_of(self.clock()))
             p["policy"] = pol
             held_min = (self.clock() - p.get("at", self.clock())) / 60
             why = PB.policy_exit(pol, p["entry"], px, held_min, self._et_hm(), p.setdefault("pstate", {}),

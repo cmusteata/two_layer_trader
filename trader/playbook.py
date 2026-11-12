@@ -173,20 +173,26 @@ POLICIES = {
     "fast": {"emerg": -1.0, "judge": 1, "cut": -0.2, "trail": 0.5},
     # extended hours: judge after 3 min, cut at a loss, trail 0.1%
     "fast_ext": {"emerg": -1.0, "judge": 3, "cut": 0.0, "trail": 0.1},
+    # (r91) overnight: give the trade an hour (stop -0.6% meanwhile), then sell a loser or trail 0.5%.
+    # Shadow 11-10/11-11 (100 overnight signals): fast_ext -0.18%/trade (9% won), 60-min holds -0.05..-0.08%.
+    "ext_slow": {"emerg": -0.6, "judge": 60, "cut": 0.0, "trail": 0.5},
     # opening trades (name kept for the shadow history): structural stop (range/dip low, max -3%), then the
     # profit-lock ladder and the rollover trail; r79: no longer sold at 15:55
     "hold_close": {"stop_pct": ORB_MAX_RISK_PCT},
 }
-CANDIDATES = {"momentum": ["patient", "fast", "fast_ext"], "defensive": ["fast", "fast_ext", "patient"],
+CANDIDATES = {"momentum": ["patient", "fast", "fast_ext", "ext_slow"],
+              "defensive": ["fast", "fast_ext", "patient", "ext_slow"],
               "orb": ["hold_close", "patient"], "premarket": ["hold_close", "patient"],
               "dip": ["hold_close", "patient"]}
 
 
-def default_policy(kind: str, group: str) -> str:
+def default_policy(kind: str, group: str, window: str | None = None) -> str:
     if kind in ("orb", "premarket", "dip"):
         return "hold_close"
     if kind == "momentum":
         return "patient"
+    if group != "regular" and window == "overnight":
+        return "ext_slow"                       # (r91)
     return "fast" if group == "regular" else "fast_ext"
 
 
@@ -282,12 +288,15 @@ def context_key(kind: str, group: str, daytype: str) -> str:
     return f"{kind}|{group}|{daytype}"
 
 
-def choose(kind: str, group: str, daytype: str, shadow_recs: list) -> tuple[str, str]:
+def choose(kind: str, group: str, daytype: str, shadow_recs: list, window: str | None = None) -> tuple[str, str]:
     """Live exit policy for a context: the default, unless an alternative's recent shadow average beats it
-    by SWITCH_MARGIN with MIN_SAMPLES each. Returns (policy, reason)."""
-    dflt = default_policy(kind, group)
+    by SWITCH_MARGIN with MIN_SAMPLES each. (r91) Overnight outside regular hours is its own context.
+    Returns (policy, reason)."""
+    dflt = default_policy(kind, group, window)
+    on = group != "regular" and window == "overnight"
     recs = [r for r in shadow_recs if r.get("info", {}).get("kind") == kind and r["info"].get("group") == group
-            and r["info"].get("daytype") == daytype][-RECENT:]
+            and r["info"].get("daytype") == daytype
+            and (not on or r["info"].get("window") == "overnight")][-RECENT:]
 
     def avg(p):
         v = [r["res"][p] for r in recs if r.get("res", {}).get(p) is not None]

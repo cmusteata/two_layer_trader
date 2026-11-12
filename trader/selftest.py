@@ -1881,6 +1881,28 @@ def playbook_tests(base):
     c2 = PB.choose("momentum", "regular", "up", recs2)
     check("self-tuning: default without data; switches when shadow results beat it by 0.05%/trade over 50+; else keeps it",
           c0[0] == "patient" and c1[0] == "fast" and c2[0] == "patient", str([c0, c1, c2]))
+    # -- (r91) overnight exit: ext_slow
+    ps = {}
+    o1 = PB.policy_exit("ext_slow", 100, 99.7, 30, 60, ps)
+    o2 = PB.policy_exit("ext_slow", 100, 99.35, 40, 60, {})
+    o3 = PB.policy_exit("ext_slow", 100, 99.95, 60, 60, {})
+    ps = {}
+    o4 = PB.policy_exit("ext_slow", 100, 100.8, 60, 60, ps)
+    o5 = PB.policy_exit("ext_slow", 100, 101.2, 80, 80, ps)
+    o6 = PB.policy_exit("ext_slow", 100, 100.6, 90, 90, ps)
+    check("(r91) overnight ext_slow: waits 60 min (stop -0.6% meanwhile), then sells a loser or trails 0.5%",
+          o1 is None and o2.startswith("emergency") and o3.startswith("cut") and o4 is None and o5 is None
+          and o6.startswith("trailing"), str([o1, o2, o3, o4, o5, o6]))
+    mko = lambda res, w: {"info": {"kind": "defensive", "group": "extended", "daytype": "up", "window": w}, "res": res}
+    d_on = PB.choose("defensive", "extended", "up", [], window="overnight")
+    d_pm = PB.choose("defensive", "extended", "up", [], window="premarket")
+    mix = ([mko({"ext_slow": -0.3, "fast_ext": 0.1}, "premarket")] * 60
+           + [mko({"ext_slow": -0.05, "fast_ext": -0.2, "patient": -0.1}, "overnight")] * 60)
+    k_on = PB.choose("defensive", "extended", "up", mix, window="overnight")
+    k_pm = PB.choose("defensive", "extended", "up", mix, window="premarket")
+    check("(r91) overnight is its own context: ext_slow by default there (fast_ext elsewhere); tuned on overnight shadows only",
+          d_on[0] == "ext_slow" and d_pm[0] == "fast_ext" and k_on[0] == "ext_slow" and "default holds" in k_on[1]
+          and k_pm[0] == "fast_ext", str([d_on, d_pm, k_on, k_pm]))
 
     # -- a broker with quotes, bid/ask and previous closes
     class QB(PaperBroker):
