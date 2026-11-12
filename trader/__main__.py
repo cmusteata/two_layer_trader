@@ -7,7 +7,7 @@ Everyday use:
   python -m trader           one-screen status: running?, stock, today's results, goal
   python -m trader watch     live feed of what it's doing (Ctrl+C stops watching, not trading)
   python -m trader why       why it did or didn't trade today (blockers, skipped setups, errors)
-  python -m trader macro     market direction now from macro indicators (fresh read-only reading)
+  python -m trader macro     market risk now: the right indicators for this time of day (--all: every indicator)
   python -m trader mag7      the 7 largest stocks now: each one's move, the MAG7 score, news shocks today
 
 Everything else below is optional, for inspection or manual control:
@@ -1534,7 +1534,7 @@ def _ensure_packages():
              "  python -m venv .venv\n  .venv\\Scripts\\Activate.ps1\n  pip install -r requirements.txt")
 
 
-def cmd_macro():
+def cmd_macro(full: bool = False):
     """(r73) Fresh macro reading on demand (read-only: Robinhood quotes, no orders): each indicator's vote,
     the score, the day type it points to (with fresh breadth from the watched list), and the trader's
     own day type and today's logged readings."""
@@ -1571,7 +1571,13 @@ def cmd_macro():
         return
     ch = MC.changes(b)
     breadth = spy = None
+    from . import riskview as RV
+    _now = _dt.datetime.now(ZoneInfo("America/New_York"))
+    _hm = _now.hour * 60 + _now.minute
+    _ph = RV.phase_of(_hm)
     syms = [s for s in ((read_json(ROOT / "data" / "universe.json") or {}).get("symbols") or [])][:160]
+    if not full and _ph not in ("opening", "regular"):
+        syms = []                                    # (r89) breadth only matters in regular hours
     if syms:
         up = n = 0
         for k in range(0, len(syms), 50):
@@ -1599,12 +1605,24 @@ def cmd_macro():
                 continue
             if r.get("event") == "macro" and t.strftime("%Y-%m-%d") == today:
                 hist.append((t.strftime("%H:%M"), r.get("score"), r.get("side")))
+    if not full:
+        # (r89) session-aware: only what matters at this time of day
+        on = None
+        if _ph in RV.ROWS:
+            from . import overnight as ON
+            try:
+                on = ON.reading(b, btc=ch.get("BTC"), use_cache=False)
+            except Exception as e:
+                print(f"Overnight reading unavailable: {str(e)[:100]}")
+        print()
+        for line in RV.render(_hm, macro_ch=ch, on=on, state=st, breadth=breadth, running=health() == "running"):
+            print(line)
+        return
     print()
     for line in MC.report(ch, breadth=breadth, spy_pct=spy, daytype=daytype, history=hist,
                           session=current_session()):
         print(line)
-    _hm = _dt.datetime.now(ZoneInfo("America/New_York"))
-    if not (9 * 60 + 30 <= _hm.hour * 60 + _hm.minute < 16 * 60):
+    if not (9 * 60 + 30 <= _hm < 16 * 60):
         from . import overnight as ON
         print()
         try:
@@ -1718,7 +1736,7 @@ def main():
         return
     if argv[0] == "macro":
         os.environ["TRADER_MODE"] = "live"
-        cmd_macro()
+        cmd_macro(full="--all" in argv[1:])
         return
     if argv[0] == "show":
         os.environ["TRADER_MODE"] = "live"            # learning records are live records

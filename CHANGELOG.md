@@ -1,5 +1,8 @@
 # Changelog
 
+## r89 (2026-11-11)
+`python -m trader macro` is session-aware (user: "show me what I need to see; the right indicators at the right time"). It picks the phase (overnight, premarket, opening, regular, after hours) and shows a one-line verdict, only the inputs that matter then (e.g. no frozen VIX or credit at night, no Asia at noon, the opening rule at 9:30), big MAG7 movers, and what the trader is doing about it. `macro --all` keeps the full output. Stale-quote warnings are no longer printed for macro/overnight readings (stale inputs are already left out and named).
+
 ## r88 (2026-11-11)
 Overnight score gets live inputs (user request). Robinhood ETFs checked live at 21:20: VIXY, GLD, TLT, EWJ, EWY, FXI quote fresh overnight (UUP/FXY don't: 5 h old, 17%/1.5% wide). Added as live votes (VIXY = volatility, GLD = gold fear, TLT = flight to safety / yield spike, EWJ/EWY/FXI = Asia), VGK from 03:00 ET. Every live ETF needs a bid/ask, a quote <= 10 min old and a spread <= 0.5% (VIXY <= 1.2%), else it is left out and named. Yahoo futures stay as a separate cross-check (live-ETF score vs ES/NQ/RTY score: AGREE/DISAGREE); Yahoo gold is recorded only. Up to 17 inputs, 10 live.
 

@@ -2127,6 +2127,27 @@ def playbook_tests(base):
     check("(r87) outside regular hours the day type uses the overnight score; in regular hours the macro score",
           used_on == -0.67 and used_reg != -0.67 and (tro.state.get("overnight") or {}).get("score") == -0.67,
           f"{used_on} {used_reg}")
+    # (r89) session-aware risk view
+    from . import riskview as RVm
+    ph_ = [RVm.phase_of(h * 60 + m) for h, m in ((21, 0), (3, 59), (4, 0), (9, 29), (9, 30), (10, 30), (15, 59), (16, 0), (19, 59))]
+    check("(r89) phases: overnight 20-04, premarket 04-09:30, opening 09:30-10:30, regular to 16:00, after hours 16-20",
+          ph_ == ["overnight", "overnight", "premarket", "premarket", "opening", "regular", "regular", "afterhours", "afterhours"],
+          str(ph_))
+    on_v = {"score": -0.78, "votes": {"ES": -1, "QQQ": -1, "VIXY": -1, "NIKKEI": 1, "TLT": 0}, "agree": True,
+            "ch": {"ES": -0.3, "QQQ": -0.66, "VIXY": 2.2, "NIKKEI": 0.85, "TLT": 0.1}, "left_out": ["EWJ (quote 14 min old)"]}
+    mch = {"SPY": -0.4, "QQQ": -0.7, "IWM": 0.0, "HYG": -0.3, "VIX": 5.0, "XLY": 0.1, "XLP": 0.2, "RSP": -0.3, "IEF": 0.1,
+           "NVDA": -6.6, "AAPL": 0.1, "MSFT": -0.2, "GOOGL": 0.2}
+    v_night = "\n".join(RVm.render(21 * 60 + 45, macro_ch=mch, on=on_v, state={"daytype": {"type": "down"}}))
+    v_open = "\n".join(RVm.render(9 * 60 + 40, macro_ch=mch, state={"daytype": {"type": "up"}, "open_tier": {"tier": "strong"}},
+                                   breadth=0.7))
+    check("(r89) overnight view: verdict + only overnight inputs (no VIX, no credit), stale named, NVDA flagged; "
+          "TLT not shown at night",
+          "OVERNIGHT" in v_night and "Verdict: RISK-OFF (-0.78" in v_night and "VIXY" in v_night and "credit" not in v_night
+          and "VIX " not in v_night and "TLT" not in v_night and "left out: EWJ" in v_night and "NVDA -6.6%" in v_night
+          and "day type DOWN" in v_night, v_night)
+    check("(r89) opening view: full macro (credit, VIX, consumer, breadth) + today's opening rule; no futures/Asia",
+          "OPENING" in v_open and "credit (HYG)" in v_open and "VIX" in v_open and "70% of watched stocks up" in v_open
+          and "STRONG" in v_open and "NIKKEI" not in v_open and "ES " not in v_open, v_open)
     # (r81) futures reopen at 18:00 ET
     def ro(seq):
         st_, out_ = {}, []

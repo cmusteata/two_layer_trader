@@ -49,9 +49,15 @@ def etf_moves(broker, now=None) -> tuple[dict, list]:
     hm = t.hour * 60 + t.minute
     syms = ETFS + (EUROPE if EUROPE_FROM_HM <= hm < 16 * 60 else [])
     try:
+        broker.quiet_stale = True                     # (r89) stale inputs are left out here, not warned about
         broker.quotes(syms)
     except Exception as e:
         return {}, [f"ETFs ({str(e)[:40]})"]
+    finally:
+        try:
+            broker.quiet_stale = False
+        except Exception:
+            pass
     info = getattr(broker, "quote_info", {}) or {}
     for s in syms:
         qi = info.get(s) or {}

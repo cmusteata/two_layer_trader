@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.11-r88)
+# Two-Layer Trader: Handoff (version 2026.11.11-r89)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -23,7 +23,7 @@ Updating: Claude Code edits the repository in place; the trader is restarted wit
 
 ## Everyday commands
 `start` (always live, Claude Code first, API backup; no options; refuses if one is running), `restart` (stop + start; after a build), `stop`, `python -m trader` (status), `watch` (live feed),
-`why` (today: picks, buys by kind, exits by reason, failed orders), `macro` (r73: fresh read-only macro reading; r74: retries, falls back to the trader's last saved reading if Robinhood is unreachable: each indicator's vote, score, day type it points to alone and with fresh breadth, trader's day type, today's logged readings), `show [YYYY-MM-DD]` (what was learned this cycle vs the previous one: results, weight changes, signal results, new lessons, plan check), `stop`, `report`, `lessons`, `bars --live` (read-only Robinhood bars check). `macro` also shows the MAG7 names and their score (r82). `mag7` (r83): MAG7 only, fresh read-only quotes: each name's price/day change/vote, MAG7 score vs macro score, today's `mag7_shock` events and logged readings; falls back to the trader's last reading if Robinhood is unreachable.
+`why` (today: picks, buys by kind, exits by reason, failed orders), `macro` (r89: session-aware by default, `riskview.py`: phase OVERNIGHT 20-04 / PREMARKET 04-09:30 / OPENING 09:30-10:30 / REGULAR 10:30-16 / AFTER HOURS 16-20, a one-line verdict, only that phase's inputs (night: futures, live ETFs vs 16:00, Asia, yen, VIXY, BTC; premarket: + Europe, bonds, gold, and the 9:00 opening anchor; opening: full macro + breadth + today's opening rule; regular: macro, breadth, rollover; after hours: ETFs vs 16:00, VIXY, MAG7 movers), big MAG7 movers, and what the trader is doing (day type, opening rule, rollover, reopen wait); `macro --all` = the full detail below. r73: fresh read-only macro reading; r74: retries, falls back to the trader's last saved reading if Robinhood is unreachable: each indicator's vote, score, day type it points to alone and with fresh breadth, trader's day type, today's logged readings), `show [YYYY-MM-DD]` (what was learned this cycle vs the previous one: results, weight changes, signal results, new lessons, plan check), `stop`, `report`, `lessons`, `bars --live` (read-only Robinhood bars check). `macro` also shows the MAG7 names and their score (r82). `mag7` (r83): MAG7 only, fresh read-only quotes: each name's price/day change/vote, MAG7 score vs macro score, today's `mag7_shock` events and logged readings; falls back to the trader's last reading if Robinhood is unreachable.
 
 ## Standing instruction (2026-11-10)
 Improve the trader on my own: analyse, decide, build, ship without asking. Trade every day and every session; never add rules that switch trading off; manage risk by size, positions, stops, order type, context exits.
@@ -75,7 +75,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Trade
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-11 evening; r88 running, restarted by Claude)
+## Current state (2026-11-11 evening; r89 running, restarted by Claude)
 - `report` 11-11 evening: 208 completed (53 wins, 136 losses, 19 flat), realized -$6.58, equity (realized) $2,000.03 -> $1,993.45 (matches Robinhood buying power $1,993.28 with 0 positions at the 18:40 restart), max drawdown 1.37% ($27.42). Expenses since 11-05: API $1.32 real + Pro $3.91 spread = $5.24; net -$11.82. learn_trades.jsonl has 218 records: 10 "closed outside / never filled" with no price are not in `report`.
 - 11-11 evening: 6 pm reopen, QQQ ref 684.68, low 682.73 (-0.28%), buys resumed. Rebuilt 17:55 macro on 7 evenings did NOT predict fake reopen dips (3 of 4 reclaimed evenings were risk-off; 2 of 3 strong risk-on evenings drifted) -> r81 stays macro-independent. MAG7 at ~19:00: -0.14 (NVDA -4.81%, META -2.48%, MSFT -2.35%; AAPL/GOOGL/TSLA +2-3%); macro +0.14 mixed.
 - 11-11 after hours: Robinhood API returned 502 errors from ~5:30 pm; an MSTR sell failed for 5 min (-$2.19). Today 86 trades, realized +$3.91; 206 closed overall, net -$6.21.
