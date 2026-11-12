@@ -212,6 +212,21 @@ def safety_tests(base, T, PX):
     check("a win ends the streak; risk back to normal if recent total is positive", m0 == 1.0, str(m0))
     check("recent trades losing money overall => 0.5x", mn == 0.5, str(mn))
     check("risk never rises above normal", max(m0, m2, m3, mn) <= 1.0)
+    # (r84) report: equity = first snapshot + closed trades (snapshots stopped in learning mode)
+    fake_trades([5, -10, -10, 3])
+    with open(JOURNAL) as f_:
+        rows_ = f_.read()
+    with open(JOURNAL, "w") as f_:
+        f_.write(json.dumps({"ts": "2026-11-06T11:00:00+00:00", "event": "equity", "value": 2000.0}) + "\n" + rows_)
+    import io as _io_r, contextlib as _cl_r
+    from . import __main__ as _M_r
+    buf_r = _io_r.StringIO()
+    with _cl_r.redirect_stdout(buf_r):
+        _M_r.cmd_report()
+    rep_r = buf_r.getvalue()
+    check("(r84) report: equity follows closed trades (2000 -> 1988), max drawdown from the realized curve ($20); "
+          "no '20+ trades' note once there are 20+", "$2,000.00 -> $1,988.00" in rep_r and "($20.00, realized)" in rep_r,
+          rep_r[:400])
 
     fake_trades([-10, -10, -10])
     cfg, px, b, e, sent = mfresh(); set_plan(cfg, px, BUY)

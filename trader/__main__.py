@@ -333,7 +333,7 @@ def cmd_report():
     """Results from the order log: per trade (partial + final sale combined)."""
     import json
     from .common import JOURNAL, MODE, PEAK_FILE, read_json
-    trades, equity, api_cost = {}, [], 0.0
+    trades, equity, api_cost, closes = {}, [], 0.0, []
     if JOURNAL.exists():
         for line in JOURNAL.read_text(errors="replace").splitlines():
             try:
@@ -347,6 +347,7 @@ def cmd_report():
                 if r.get("r") not in (None, 0) and r.get("exit") is not None and r.get("entry") is not None:
                     t["risk"] = abs((r["exit"] - r["entry"]) / r["r"]) * 1
                 t["closed"] |= r["event"] == "TRADE closed"
+                closes.append(r.get("pnl") or 0)
             elif r.get("event") == "api_cost":
                 api_cost += float(r.get("usd") or 0)
             elif r.get("event") in ("equity", "new_day") and (r.get("value") or r.get("start_equity")):
@@ -370,13 +371,20 @@ def cmd_report():
             print(f"  Win/loss ratio:    {(sum(wins) / len(wins)) / abs(sum(losses) / len(losses) or 1):.2f}")
         print(f"  Realized P&L:      ${total:,.2f}")
     if equity:
-        peak, mdd = equity[0], 0.0
-        for e in equity:
+        # (r84) equity snapshots stopped when learning mode replaced the strategy mode (last one 11-06), so the
+        # curve is the first snapshot + every closed trade's P&L in order (open positions not included)
+        start = equity[0]
+        curve = [start]
+        for x in closes:
+            curve.append(curve[-1] + x)
+        peak, mdd, mdd_usd = curve[0], 0.0, 0.0
+        for e in curve:
             peak = max(peak, e)
             mdd = max(mdd, 1 - e / peak if peak else 0)
-        print(f"  Equity:            ${equity[0]:,.2f} -> ${equity[-1]:,.2f} "
-              f"({(equity[-1] / equity[0] - 1) if equity[0] else 0:+.1%})")
-        print(f"  Max drawdown:      {mdd:.1%}")
+            mdd_usd = max(mdd_usd, peak - e)
+        print(f"  Equity (realized): ${start:,.2f} -> ${curve[-1]:,.2f} "
+              f"({(curve[-1] / start - 1) if start else 0:+.2%}; start + closed trades, open positions not included)")
+        print(f"  Max drawdown:      {mdd:.2%} (${mdd_usd:,.2f}, realized)")
     from . import usage
     from .common import load_config as _lc
     ex_ = usage.expenses(_lc())
@@ -393,7 +401,8 @@ def cmd_report():
     open_trades = [t for t in trades.values() if not t["closed"]]
     if open_trades:
         print(f"  Open trades with partial profits: {len(open_trades)}")
-    print("  Judge after 20+ completed trades; a handful of trades says little.")
+    if len(done) < 20:
+        print("  Judge after 20+ completed trades; a handful of trades says little.")
 
 
 def cmd_lessons(cfg):

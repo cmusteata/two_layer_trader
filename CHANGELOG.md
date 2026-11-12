@@ -1,5 +1,8 @@
 # Changelog
 
+## r84 (2026-11-11)
+`report` fixes: Equity and Max drawdown came from equity snapshots that stopped on 11-06 when learning mode replaced the strategy mode, so they showed $2,000.03 -> $2,000.03 and 0.0%. Now: first snapshot + every closed trade in order ($2,000.03 -> $1,993.45, matching Robinhood's buying power; max drawdown 1.37% / $27.42, realized). The "judge after 20+ trades" note only shows below 20 trades.
+
 ## r83 (2026-11-11)
 New command `python -m trader mag7` (user request): MAG7 only. Fresh read-only quotes for AAPL, MSFT, NVDA, GOOGL, AMZN, META, TSLA: price, day change and vote per name, the MAG7 score next to the macro score (agree/disagree), today's news shocks and logged MAG7 readings. Falls back to the trader's last saved reading when Robinhood is unreachable.
 
