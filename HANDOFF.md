@@ -76,7 +76,8 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Trade
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-12; r97 built)
+## Current state (2026-11-12; r98 built)
+- r98: on cautious days open patient/fast trades switch to `tight` keeping their best (`policy_at` restarts the 30-min clock).
 - r97 (user): `tight` = stop -0.1%, then a 0.1%-step ladder one step under the best (BE at +0.1%, +0.1% at +0.2%, ...); 2-min instant-direction cut and 30-min max kept.
 - r96: cautious-day lower re-entries skip pacing (`pace_skipped`).
 - r95 (user rule): cautious day = risk-off open / down or neutral day type / macro risk-off (`_cautious`). Regular-hours longs use `tight` (r97: stop -0.1%, 0.1% step ladder, out if not up after 2 min, 30 min max); re-entry after a loss only >= 0.5% under the last exit (`state.exit_px`, `PB.REENTRY_LOWER_PCT`) on momentum. Up days unchanged (patient, profit lock, rollover).

@@ -601,7 +601,7 @@ class LearnTrader:
                     new = PB.on_daytype_change(p.get("policy") or "", typ)
                     if p.get("policy") and new != p["policy"]:
                         log("policy_changed", ticker=sym, was=p["policy"], now=new, why=f"day turned {typ}")
-                        p["policy"], p["pstate"] = new, {}
+                        p["policy"], p["pstate"], p["policy_at"] = new, {"judged": True}, self.clock()
             self._save()
         return typ
 
@@ -1726,8 +1726,16 @@ class LearnTrader:
             pol = p.get("policy") or PB.default_policy(
                 "momentum" if PB.mode(self._kind(session), self._daytype()) == "full" else "defensive", self._kind(session),
                 window_of(self.clock()))
+            if (pol in ("patient", "fast") and (session or "regular") == "regular" and p.get("ekind") != "adopted"
+                    and self._cautious()):
+                # (r98, user) cautious day: open patient/fast trades move to the tight ladder, keeping their best
+                # price; the 2-min check counts as passed and the 30-min limit runs from the switch
+                best = max((p.get("pstate") or {}).get("best", p["entry"]), p.get("high", p["entry"]))
+                log("policy_changed", ticker=sym, was=pol, now="tight", why="cautious day (r98): ladder stop",
+                    best_pct=round((best / p["entry"] - 1) * 100, 2))
+                pol, p["pstate"], p["policy_at"] = "tight", {"best": best, "judged": True}, self.clock()
             p["policy"] = pol
-            held_min = (self.clock() - p.get("at", self.clock())) / 60
+            held_min = (self.clock() - max(p.get("at", self.clock()), p.get("policy_at", 0))) / 60
             why = PB.policy_exit(pol, p["entry"], px, held_min, self._et_hm(), p.setdefault("pstate", {}),
                                  stop_px=p.get("stop_px"), regular_now=(session or "regular") == "regular",
                                  roll=bool(getattr(self, "_roll_on", False)))

@@ -2831,6 +2831,20 @@ def _learnmode_tests(base, LM):
     tw.state["buy_times"] = [clock["t"] - 60, clock["t"] - 30]
     clock["t"] += 60
     tw.tick("regular", list(cx))
+    # (r98) an open fast trade moves to the tight ladder on a cautious day, keeping its best price
+    pb_ = PaperBroker(5000.0, Prices({"CS": 101.3}))
+    tsw = LM.LearnTrader(cfg, pb_, intraday_loader=lambda s_: rising, daily_loader=lambda s_: daily, clock=lambda: clock["t"])
+    tsw.state["daytype"] = {"type": "down"}
+    pos_ = {"entry": 100.8, "qty": 1, "filled": True, "policy": "fast", "at": clock["t"] - 3600, "high": 101.37,
+            "pstate": {"best": 101.37, "judged": True, "stop": 100.86}, "entry_context": strong}
+    tsw.state["positions"]["CS"] = pos_
+    tsw._playbook = lambda: True
+    tsw._px = {"CS": 101.3}
+    tsw._hold("CS", pos_, "regular")
+    sw = tsw.state["positions"].get("CS") or {}
+    check("(r98) cautious day: an open fast trade switches to the tight ladder (best +0.57% -> stop +0.4%), not sold by the 30-min limit",
+          sw.get("policy") == "tight" and abs((sw.get("pstate") or {}).get("stop", 0) - 100.8 * 1.004) < 0.01,
+          str({k: sw.get(k) for k in ("policy", "pstate")}))
     check("(r96) cautious day: a re-entry >= 0.5% under the last exit skips the 2-per-15-min pacing; other buys still wait",
           held_back and "D" in mb2.positions(), f"{held_back} {list(mb2.positions())}")
     # r60: a time window with a losing record of its own allows at most 3 open positions

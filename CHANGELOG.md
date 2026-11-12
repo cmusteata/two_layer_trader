@@ -1,5 +1,8 @@
 # Changelog
 
+## r98 (2026-11-12)
+Cautious days, regular hours: open patient/fast trades (e.g. bought before r95, or before the day turned) move to the `tight` ladder at once, keeping their best price (CSCO: best +0.57% -> stop +0.4%). The 2-min check counts as passed and the 30-min limit runs from the switch (`policy_at`), also for day-type switches, so a switched trade isn't sold on time alone.
+
 ## r97 (2026-11-12)
 Cautious-day `tight` exit (user): stop -0.1% from the start (was -0.3%); the stop climbs in 0.1% steps one step under the best gain: best +0.1% -> break-even, +0.2% -> +0.1%, +0.3% -> +0.2% ... until stopped out (replaces break-even at +0.2% and the 0.25% trail). Still out if not up after 2 min, 30 min max. Note: -0.1% is near the spread on many stocks; expect more stop-outs and re-entries.
 
