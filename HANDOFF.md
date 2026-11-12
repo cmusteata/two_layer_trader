@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.12-r99)
+# Two-Layer Trader: Handoff (version 2026.11.12-r100)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -29,6 +29,7 @@ Updating: Claude Code edits the repository in place; the trader is restarted wit
 Improve the trader on my own: analyse, decide, build, ship without asking. Since r99 (user, 2026-11-12): live money only on setups that are positive after costs on history (hindsight-free stock lists, counted per day, both halves of the period); regular hours only; nothing bought in premarket, after hours or overnight. Shadow trades keep recording every session.
 
 ## Entries since r99: market gap-down setup (`trader/gapdown.py`, default `management.entry_mode: gapdown`)
+- Member list: `data/sp1500.json`, refreshed daily after 16:30 from Wikipedia (r100, event `gapdown_pool`; < 1,400 symbols or an error keeps the old list); fallback `trader/sp1500.json` (11-12). Today's members only, so the backtest has survivorship bias.
 - 8:00: list of volatile S&P 1500 stocks (20-day avg range >= 4%, top 200; `gd_ranges_loader` injectable; event `gapdown_list`).
 - 9:30-9:35: SPY open <= -0.5% vs previous close -> buy the 3 most volatile that gapped <= -2% (spread <= 0.6%; events `gapdown_signal`, `gapdown_no_signal`). Otherwise no buys that day.
 - Exit: 15:55 (`time:`), emergency stop -10%; no other stop (tests: stops cut the edge). Position `ekind: gapdown`, policy `gd_close`.
@@ -83,7 +84,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-12; r99 built, NOT restarted: the trader runs r98 until `python -m trader restart`)
+## Current state (2026-11-12; r100 built; r99 running live since ~22:10 UTC, r100 needs `python -m trader restart`)
 - Live 11-12 ~11:00 ET: 45 trades today, realized -$2.60; 253 closed overall, net -$9.18; Claude expenses $5.80.
 - Research 11-12 (after costs): replay of r98's live code on 60 days of 5-min bars (trader's 64): 2,117 trades -0.23%/trade (-0.10% before costs), every window negative in both periods; slower exits -0.31%. Gap-down reversals on high volume: negative in the last 16 days at every threshold. Gap-and-go (2 years hourly): +0.40% on the trader's 64 but about 0 on hindsight-free lists. First 3 hours (15 setups, 1M stock-days): no stable long edge; gap-ups bought at the open lose -0.25..-0.29% in every quarter.
 - Market gap-down setup (r99), per day, S&P 1500 only: 86 days +1.37%/day (t=2.3); SPY <= -1%: 32 days +2.2%/day at the close, +2.5% at 12:30 (t=2.9). Last 2 months negative: 5 signal days in the 60-day 5-min data -2.6%/day.
@@ -109,4 +110,4 @@ Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (t
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
 `gapdown.py` r99 entry setup; `sp1500.json` S&P 1500 list;
-`selftest.py` 411 checks (`python -m trader test`).
+`selftest.py` 403 checks (`python -m trader test`).

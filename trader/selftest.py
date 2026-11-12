@@ -2583,6 +2583,25 @@ def gapdown_tests(base):
     t3.tick("regular", [])
     check("buy window 9:30-9:35 only (timing check: 9:40+ entries were 0.4-1.3% worse)",
           not [o for o in GB.orders if o[1] == "buy"], str(GB.orders))
+    # (r100) index list refreshed once a day after 16:30; a bad read keeps the old list
+    GD.live_pool_file().unlink(missing_ok=True)
+    shipped = GD.pool()
+    good = shipped[5:] + ["NEW1", "NEW2"]
+    fetched = []
+    t3.gd_pool_fetch = lambda: (fetched.append(1), good)[1]
+    at(16, 0)
+    t3.tick("afterhours", [])
+    n0 = len(fetched)
+    at(16, 31)
+    t3.tick("afterhours", [])
+    t3.tick("afterhours", [])
+    p1 = GD.pool()
+    ok1 = n0 == 0 and len(fetched) == 1 and "NEW1" in p1 and shipped[0] not in p1
+    bad = GD.refresh_pool(lambda: ["A", "B"], "x")
+    boom = GD.refresh_pool(lambda: (_ for _ in ()).throw(OSError("offline")), "x")
+    check("(r100) S&P 1500 list refreshed once a day after 16:30 (adds/drops members); a short or failed read keeps the old list",
+          ok1 and not bad[0] and "keeping" in bad[1] and not boom[0] and GD.pool() == p1, str((n0, fetched, bad, boom)))
+    GD.live_pool_file().unlink(missing_ok=True)
 
 
 def learnmode_tests(base):

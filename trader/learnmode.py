@@ -1459,6 +1459,13 @@ class LearnTrader:
         at 9:30-9:40 on a market gap-down day (SPY <= GD.SPY_GAP_MAX) buy the GD.N_PICKS most volatile stocks
         that gapped down <= GD.STOCK_GAP_MAX. They are sold at GD.SELL_HM (see _hold)."""
         hm, cyc = self._et_hm(), cycle_of(self.clock())
+        day_ = self.et_now().date().isoformat()
+        if hm >= GD.POOL_REFRESH_HM and self.state.get("gd_pool_day") != day_:
+            # (r100) S&P 1500 member list refreshed once a day after the close (free: Wikipedia, no Claude)
+            self.state["gd_pool_day"] = day_
+            changed, summary = GD.refresh_pool(getattr(self, "gd_pool_fetch", None), day_)
+            log("gapdown_pool", changed=changed, summary=summary)
+            self._save()
         st_ = self.state.setdefault("gd", {})
         if session in ("premarket", "regular") and hm >= GD.PREP_FROM and st_.get("cycle") != cyc:
             loader = getattr(self, "gd_ranges_loader", None) or GD.yahoo_ranges

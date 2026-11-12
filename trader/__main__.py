@@ -618,8 +618,8 @@ def cmd_go(code: bool = True, restart: bool = True):
     say(5, "Starting live autopilot in the background...")
     os.environ["TRADER_MODE"] = "live"
     cmd_start(True, code=code, auto=True, learn=True)
-    print("\nMOMENTUM LEARNING MODE: buys pullbacks in stocks with momentum, holds while momentum lasts, sells when"
-          " it fades or stalls (or never starts within 90 min), then moves to other stocks; learns from each trade.")
+    print("\nGAP-DOWN SETUP (r99): on a day SPY opens down >= 0.5%, buys at 9:30-9:35 the 3 most volatile S&P 1500"
+          " stocks that gapped down >= 2% and sells them at 15:55; no other buys, regular hours only.")
     print(f"\nDone: LIVE autopilot, 24/5, Claude Code first with the Claude API as backup."
           " It trades, protects positions and learns on its own.")
     print("  python -m trader        status")
@@ -1070,7 +1070,9 @@ def cmd_dashboard():
     if learn:
         from . import learnmode as _lm
         _pos = (read_json(_lm.STATE_FILE) or {}).get("positions", {})
-        print(f"Mode:     learning (momentum); {len(_pos)} of up to {_lm.allowed_stocks(cfg)} positions"
+        _em = (cfg.get("management") or {}).get("entry_mode", "gapdown")
+        print(f"Mode:     {'gap-down setup (regular hours only)' if _em == 'gapdown' else 'learning (momentum)'}; "
+              f"{len(_pos)} position(s) open"
               f"      market session now: {current_session() or 'closed'}")
     else:
         print(f"Stocks:   {sym}      market session now: {current_session() or 'closed'}")
@@ -1318,8 +1320,8 @@ def _run(cfg, live, auto=False, learn=False):
     if learn:
         from .learnmode import LearnTrader
         lt = LearnTrader(cfg, broker, explain=lambda t: analyst.explain_trade(cfg, t))
-        print("MOMENTUM LEARNING MODE: buys pullbacks in momentum stocks, holds while momentum lasts, sells when it"
-              " fades/stalls or never starts (90 min); all positions in the account are managed.")
+        print("GAP-DOWN SETUP (r99): market gap-down days only, 3 most volatile S&P 1500 gap-downs bought at"
+              " 9:30-9:35, sold at 15:55; all positions in the account are managed.")
     if auto and not learn:
         from .strategy import ACTIVE_FILE
         print(f"Day-trading mode: entries from the {'evolved' if ACTIVE_FILE.exists() else 'default'} "

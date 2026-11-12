@@ -26,11 +26,59 @@ SPREAD_CAP = 0.006           # skip a stock whose quoted spread is wider than 0.
 PREP_FROM = 8 * 60           # volatility list built once per day from 8:00 (before the open)
 LIST_MAX = 200               # most volatile stocks kept (quoted at the open)
 
-POOL_FILE = Path(__file__).with_name("sp1500.json")
+POOL_FILE = Path(__file__).with_name("sp1500.json")          # shipped list (2026-11-12)
+POOL_MIN = 1400                  # a fetched list smaller than this is rejected (page layout changed, partial read)
+POOL_REFRESH_HM = 16 * 60 + 30   # (r100) refreshed once a day after the close
+WIKI = ("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies",
+        "https://en.wikipedia.org/wiki/List_of_S%26P_400_companies",
+        "https://en.wikipedia.org/wiki/List_of_S%26P_600_companies")
+
+
+def live_pool_file() -> Path:
+    from .common import DATA
+    return DATA.parent / "sp1500.json"
 
 
 def pool() -> list[str]:
+    """(r100) The refreshed list (data/sp1500.json) if present and valid, else the shipped one."""
+    try:
+        d = json.loads(live_pool_file().read_text())
+        if isinstance(d, dict) and len(d.get("symbols") or []) >= POOL_MIN:
+            return d["symbols"]
+    except (OSError, ValueError):
+        pass
     return json.loads(POOL_FILE.read_text())
+
+
+def wikipedia_pool() -> list[str]:
+    """S&P 500 + 400 + 600 members from Wikipedia (free, a few seconds, no Claude)."""
+    import io
+    import urllib.request
+    import pandas as pd
+    out = set()
+    for u in WIKI:
+        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 (trader index list)"})
+        html = urllib.request.urlopen(req, timeout=30).read().decode()
+        for t in pd.read_html(io.StringIO(html)):
+            for c in t.columns:
+                if str(c).lower() in ("symbol", "ticker", "ticker symbol"):
+                    out |= {str(x).replace(".", "-") for x in t[c] if str(x).isascii() and 0 < len(str(x)) <= 6}
+    return sorted(out)
+
+
+def refresh_pool(fetch=None, today: str = "") -> tuple[bool, str]:
+    """(r100) Re-read the index lists; keep the old list if the new one looks wrong. Returns (changed, summary)."""
+    from .common import write_json
+    old = pool()
+    try:
+        new = sorted(set((fetch or wikipedia_pool)()))
+    except Exception as e:
+        return False, f"index list not refreshed ({repr(e)[:100]}); keeping {len(old)} stocks"
+    if len(new) < POOL_MIN:
+        return False, f"index list not refreshed (only {len(new)} symbols read); keeping {len(old)} stocks"
+    added, dropped = sorted(set(new) - set(old)), sorted(set(old) - set(new))
+    write_json(live_pool_file(), {"symbols": new, "updated": today, "added": added[:50], "dropped": dropped[:50]})
+    return bool(added or dropped), f"{len(new)} stocks; added {len(added)} {added[:8]}, dropped {len(dropped)} {dropped[:8]}"
 
 
 def avg_range_pct(rows: list) -> float | None:
