@@ -681,6 +681,10 @@ class LearnTrader:
         sc, votes = MC.score(ch)
         m7, _ = MC.mag7_score(ch)                         # (r82) MAG7: own score, tracked next to macro
         self.state["mag7"] = {"score": m7, "ch": {s: round(ch[s], 2) for s in MC.MAG7 if s in ch}, "at": self.clock()}
+        cyc = cycle_of(self.clock())
+        if self.state.get("mag7_hist_cycle") != cyc:
+            # (r85) at 20:00 Robinhood's day change restarts from today's close: compare only within a cycle
+            self.state["mag7_hist"], self.state["mag7_hist_cycle"] = [], cyc
         hist = self.state.setdefault("mag7_hist", [])
         for s_, move, day_ in MC.mag7_shocks(hist, self.clock(), ch):
             log("mag7_shock", ticker=s_, move_pct=move, day_pct=day_, minutes=MC.MAG7_SHOCK_MIN, mag7=m7, macro=sc,
@@ -690,11 +694,9 @@ class LearnTrader:
         prev = self.state.get("macro") or {}
         self.state["macro"] = {"score": sc, "side": MC.side(sc), "ch": {k: round(v, 3) for k, v in ch.items()},
                                "votes": votes, "at": self.clock()}
-        if MC.side(sc) != prev.get("side") or self.clock() - prev.get("logged", 0) >= 1800:
-            log("macro", score=sc, side=MC.side(sc), mag7=m7, detail=MC.describe(ch)[:300])
-            self.state["macro"]["logged"] = self.clock()
-        else:
-            self.state["macro"]["logged"] = prev.get("logged", 0)
+        # (r85) every reading is logged (every 5 min; was every 30 min or on a change of side)
+        log("macro", score=sc, side=MC.side(sc), mag7=m7, detail=MC.describe(ch)[:300])
+        self.state["macro"]["logged"] = self.clock()
         return sc
 
     def _policy_for(self, kind: str, group: str) -> str:

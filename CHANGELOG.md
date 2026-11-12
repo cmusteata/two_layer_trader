@@ -1,5 +1,8 @@
 # Changelog
 
+## r85 (2026-11-11)
+Macro readings: every 5-min reading is now logged (was every 30 min or on a change of side, which looked irregular). At 20:00 Robinhood's day change restarts from today's close; that reset logged fake `mag7_shock` events (AMZN/META/TSLA at 20:07) and a jump to -0.60: MAG7 moves are now compared only within one cycle. Reading cost: ~3 read-only Robinhood calls per reading, no Claude cost.
+
 ## r84 (2026-11-11)
 `report` fixes: Equity and Max drawdown came from equity snapshots that stopped on 11-06 when learning mode replaced the strategy mode, so they showed $2,000.03 -> $2,000.03 and 0.0%. Now: first snapshot + every closed trade in order ($2,000.03 -> $1,993.45, matching Robinhood's buying power; max drawdown 1.37% / $27.42, realized). The "judge after 20+ trades" note only shows below 20 trades.
 

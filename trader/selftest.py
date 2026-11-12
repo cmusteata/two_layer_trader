@@ -2026,6 +2026,24 @@ def playbook_tests(base):
           "NVDA      $161.12   -4.60%  down" in txt and "MAG7 score: -0.14" in txt and "disagree" in txt
           and "18:20  NVDA -2.10 points" in txt and "18:46 -0.14" in txt, txt[:300])
     check("(r83) `mag7` with no prices says so instead of failing", "No MAG7 prices" in MC7.mag7_report({})[-1])
+    # (r85) the 20:00 reset of day changes is not a MAG7 shock; every macro reading is logged
+    trm = trader(broker({"SPY": 600.0}, {"SPY": 600.0}))
+    import trader.macro as _MCm
+    seq_ch = [{"NVDA": -4.6, "SPY": 0.8, "QQQ": 1.2, "IWM": 0.6}, {"NVDA": 0.1, "SPY": 0.0, "QQQ": 0.0, "IWM": 0.0}]
+    _old_changes = _MCm.changes
+    logged_m = []
+    _old_log = LM.log
+    LM.log = lambda ev, **kw: logged_m.append(ev)
+    try:
+        at(19, 58); _MCm.changes = lambda b_: seq_ch[0]; trm._macro_read()
+        clock["t"] += 300
+        at(20, 3)
+        _MCm.changes = lambda b_: seq_ch[1]; trm._macro_read()
+    finally:
+        _MCm.changes, LM.log = _old_changes, _old_log
+        clock["t"] -= 300
+    check("(r85) 20:00 day-change reset: no fake MAG7 shock; both 5-min macro readings logged",
+          "mag7_shock" not in logged_m and logged_m.count("macro") == 2, str(logged_m))
     # (r81) futures reopen at 18:00 ET
     def ro(seq):
         st_, out_ = {}, []
