@@ -76,9 +76,10 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Trade
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-12; r96 built)
+## Current state (2026-11-12; r97 built)
+- r97 (user): `tight` = stop -0.1%, then a 0.1%-step ladder one step under the best (BE at +0.1%, +0.1% at +0.2%, ...); 2-min instant-direction cut and 30-min max kept.
 - r96: cautious-day lower re-entries skip pacing (`pace_skipped`).
-- r95 (user rule): cautious day = risk-off open / down or neutral day type / macro risk-off (`_cautious`). Regular-hours longs use `tight` (stop -0.3%, out if not up after 2 min, break-even at +0.2%, trail 0.25% from +0.4%, 30 min max); re-entry after a loss only >= 0.5% under the last exit (`state.exit_px`, `PB.REENTRY_LOWER_PCT`) on momentum. Up days unchanged (patient, profit lock, rollover).
+- r95 (user rule): cautious day = risk-off open / down or neutral day type / macro risk-off (`_cautious`). Regular-hours longs use `tight` (r97: stop -0.1%, 0.1% step ladder, out if not up after 2 min, 30 min max); re-entry after a loss only >= 0.5% under the last exit (`state.exit_px`, `PB.REENTRY_LOWER_PCT`) on momentum. Up days unchanged (patient, profit lock, rollover).
 - r94 (user request): 10:00-11:30 on up/neutral days: 10 candidates watched (`PB.MORNING_MAX_PICKS`), rescan 30 s. Check after ~10 sessions: morning trades/day and P&L by day type vs before (live morning 11-09..11-11: 40 trades +$3.82, all from 11-11).
 - r93 premarket (4:00-9:30): exit `pm_hold` (-1% stop + lock to 10:00, then patient); entry filter as overnight with spread cap 0.3% (`PM_MAX_SPREAD_PCT`); 4:00-8:00 max 2 premarket-opened positions (`PB.PM_EARLY_*`); no re-entry after a loss; starters from 9:00 when the 9:00-9:29 macro >= +0.6 (`PB.starter_from`), max 1 premarket position when it is <= -0.5. Evidence: one shadow premarket (11-11 up day) + 2 live mornings -> recheck after ~5 premarkets.
 - r92 overnight entries (8 pm-4 am): spread < 0.15%, rel volume < 1.5x, < 1.5 ATR above VWAP (`LM.overnight_entry_block`, ON_* constants); overnight score <= -0.3 -> max 1 position opened overnight (`_overnight_riskoff_full`); no re-entry after a losing exit in the same cycle. Shadow `info.on_filter` = "pass" or the skip reason. Evidence: only 2 nights, filter combo n=11/night -> recheck.

@@ -1917,22 +1917,23 @@ def playbook_tests(base):
     check("(r93) premarket pm_hold: only a -1% stop before 10:00 (no 3-min cut); from 10:00 judged like patient (cut -0.5%, trail 1%)",
           p1 is None and p2.startswith("stop") and p3 is None and p4.startswith("cut") and p5 is None
           and p6.startswith("trailing"), str([p1, p2, p3, p4, p5, p6]))
-    # -- (r95) cautious-day exit: tight
+    # -- (r95/r97) cautious-day exit: tight (stop -0.1%, climbing in 0.1% steps)
     ps = {}
-    g1 = PB.policy_exit("tight", 100, 99.75, 0.5, 600, ps)
-    g2 = PB.policy_exit("tight", 100, 99.69, 1, 600, ps)
-    g3 = PB.policy_exit("tight", 100, 99.9, 2, 600, {})
+    g1 = PB.policy_exit("tight", 100, 99.95, 0.5, 600, ps)
+    g2 = PB.policy_exit("tight", 100, 99.89, 1, 600, ps)
+    g3 = PB.policy_exit("tight", 100, 99.99, 2, 600, {})
     ps = {}
-    g4 = [PB.policy_exit("tight", 100, x, t, 600, ps) for x, t in ((100.25, 1), (100.1, 3))]
-    g5 = PB.policy_exit("tight", 100, 100.01, 4, 600, ps)
+    g4 = [PB.policy_exit("tight", 100, x, t, 600, ps) for x, t in ((100.12, 1), (100.05, 3))]
+    g5 = PB.policy_exit("tight", 100, 100.0, 4, 600, ps)
     ps = {}
-    g6 = [PB.policy_exit("tight", 100, x, t, 600, ps) for x, t in ((100.3, 1), (100.8, 5), (100.5, 8))]
+    g6 = [PB.policy_exit("tight", 100, x, t, 600, ps) for x, t in ((100.15, 1), (100.34, 5), (100.21, 8))]
+    g6b = PB.policy_exit("tight", 100, 100.2, 9, 600, ps)
     g7 = PB.policy_exit("tight", 100, 100.1, 30, 600, {"judged": True})
-    check("(r95) cautious day 'tight': -0.3% stop at once; not up after 2 min -> out; +0.2% -> break-even; "
-          "+0.4% -> trail 0.25%; 30 min max",
+    check("(r97) cautious day 'tight': -0.1% stop at once; not up after 2 min -> out; best +0.1% -> break-even; "
+          "best +0.3% -> stop +0.2% (one 0.1% step under); 30 min max",
           g1 is None and g2.startswith("stop") and g3.startswith("cut") and g4 == [None, None]
-          and g5.startswith("break-even") and g6[:2] == [None, None] and g6[2].startswith("trailing stop 100.55")
-          and g7.startswith("time"), str([g1, g2, g3, g4, g5, g6, g7]))
+          and g5.startswith("break-even") and g6 == [None, None, None] and g6b.startswith("stop +0.2%")
+          and g7.startswith("time"), str([g1, g2, g3, g4, g5, g6, g6b, g7]))
     check("(r94) morning boost: 10:00-11:30 regular hours on up/neutral days only (not down days, not 9:45 or 11:30)",
           PB.morning_boost(10 * 60, "full", "regular") and PB.morning_boost(11 * 60 + 29, "full", "regular")
           and not PB.morning_boost(11 * 60 + 30, "full", "regular") and not PB.morning_boost(9 * 60 + 45, "full", "regular")

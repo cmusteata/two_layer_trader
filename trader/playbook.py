@@ -198,10 +198,10 @@ POLICIES = {
     # (r93) premarket: hold into the open with a -1% stop (+ profit lock); from 10:00 in regular hours judged
     # like patient (cut <= -0.5%, trail 1%). Shadow 11-11 premarket: hold-to-open +0.48%/trade, fast_ext -0.27%.
     "pm_hold": {"stop_pct": 1.0, "after_hm": 10 * 60},
-    # (r95, user) cautious days (risk-off / down / neutral), regular hours: a long needs instant direction.
-    # Stop -0.3% from the start; not up after 2 min -> out; best >= +0.2% -> stop to break-even (+0.02%);
-    # best >= +0.4% -> trail 0.25% under the best; out after 30 min at most. Re-entry lower on a reversal.
-    "tight": {"stop": -0.3, "judge": 2, "be_at": 0.2, "be_keep": 0.02, "trail_at": 0.4, "trail": 0.25, "max_min": 30},
+    # (r95/r97, user) cautious days (risk-off / down / neutral), regular hours: a long needs instant direction.
+    # Stop -0.1% from the start; the stop climbs in 0.1% steps one step under the best: best +0.1% -> break-even,
+    # +0.2% -> +0.1%, +0.3% -> +0.2% ... until stopped out; not up after 2 min -> out; 30 min max.
+    "tight": {"stop": -0.1, "step": 0.1, "judge": 2, "max_min": 30},
 }
 CANDIDATES = {"momentum": ["patient", "fast", "fast_ext", "ext_slow"],
               "defensive": ["fast", "fast_ext", "patient", "ext_slow", "pm_hold"],
@@ -256,11 +256,10 @@ def policy_exit(name: str, entry: float, px: float, held_min: float, now_hm: int
                 + (", market rolling over)" if roll else ")"))
     if name == "tight":
         b = (ps["best"] / entry - 1) * 100
-        stop, kind = entry * (1 + P["stop"] / 100), "stop"
-        if b >= P["be_at"]:
-            stop, kind = max(stop, entry * (1 + P["be_keep"] / 100)), "break-even stop"
-        if b >= P["trail_at"] and ps["best"] * (1 - P["trail"] / 100) > stop:
-            stop, kind = ps["best"] * (1 - P["trail"] / 100), "trailing stop"
+        steps = int(b / P["step"] + 1e-9)                       # whole 0.1% steps the best gain reached
+        lvl = P["stop"] if steps < 1 else round((steps - 1) * P["step"], 4)
+        stop = entry * (1 + lvl / 100)
+        kind = "stop" if steps < 1 else "break-even stop" if lvl == 0 else f"stop +{lvl:.1f}%"
         if stop > ps.get("stop", 0.0):
             ps["stop"], ps["stop_kind"] = stop, kind
         if px <= ps["stop"]:

@@ -1,5 +1,8 @@
 # Changelog
 
+## r97 (2026-11-12)
+Cautious-day `tight` exit (user): stop -0.1% from the start (was -0.3%); the stop climbs in 0.1% steps one step under the best gain: best +0.1% -> break-even, +0.2% -> +0.1%, +0.3% -> +0.2% ... until stopped out (replaces break-even at +0.2% and the 0.25% trail). Still out if not up after 2 min, 30 min max. Note: -0.1% is near the spread on many stocks; expect more stop-outs and re-entries.
+
 ## r96 (2026-11-12)
 Cautious days: a re-entry after a losing exit that is >= 0.5% under the last exit (r95 reversal re-entry) skips the 2-buys-per-15-min pacing; it replaces a position just closed, not a new bet (`pick.lower_reentry`, event `pace_skipped`). NVDA 11-12: stopped 10:06, back under $159.98 at 10:08-10:11, then +2% to 10:17, while pacing blocked buys until 10:17. Other buys still wait.
 
