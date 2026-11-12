@@ -740,9 +740,23 @@ class LearnTrader:
                     return on["score"]
         return sc
 
+    def _cautious(self) -> bool:
+        """(r95, user) A cautious day for longs: risk-off open, down or neutral day type, or macro risk-off."""
+        return (self._daytype() in ("down", "neutral") or (self.state.get("open_tier") or {}).get("tier") == "riskoff"
+                or (self.state.get("macro") or {}).get("side") == "risk-off")
+
     def _policy_for(self, kind: str, group: str) -> str:
-        """(r68) The exit policy for a context, chosen from shadow results (default until enough data)."""
+        """(r68) The exit policy for a context, chosen from shadow results (default until enough data).
+        (r95, user) Regular hours on a cautious day: always `tight`."""
         from . import learnshadow as LS
+        if group == "regular" and kind in ("momentum", "defensive") and self._cautious():
+            chosen = self.state.setdefault("policies", {})
+            key = PB.context_key(kind, group, self._daytype()) + "|cautious"
+            if chosen.get(key, {}).get("policy") != "tight":
+                log("policy_choice", context=key, policy="tight", why="cautious day (user rule r95): instant direction, "
+                    "stop -0.3%, break-even at +0.2%, trail 0.25% from +0.4%, 30 min max")
+                chosen[key] = {"policy": "tight", "why": "cautious day (r95)", "at": self.clock()}
+            return "tight"
         win = window_of(self.clock())
         key = PB.context_key(kind, group, self._daytype()) + (f"|{win}" if group != "regular" and win in PB.OWN_CONTEXT_WINDOWS else "")
         cache = getattr(self, "_pol_cache", {})
@@ -1229,12 +1243,20 @@ class LearnTrader:
                 # (r79) after a profitable exit (gain locked): back in on the pullback, no new high needed
                 won = (self.state.get("exit_won") or {}).get(sym) == cyc
                 # (D) after a losing exit: once per stock per day, and only after a new session high
-                if not won and (self.state.get("reentered") or {}).get(sym) == cyc:
+                if not won and (self.state.get("reentered") or {}).get(sym) == cyc and not (
+                        session == "regular" and self._cautious()):
                     continue
                 hi_exit = (self.state.get("exit_high") or {}).get(sym)
                 b_ = bars.get(sym) or []
                 hi_now = max((x[1] for x in b_ if x[5] == b_[-1][5]), default=None) if b_ else None
-                if not won and hi_exit is not None and (hi_now is None or hi_now <= hi_exit):
+                # (r95, user) cautious day: after a loss, back in only well under the last exit, on a reversal
+                # (momentum on again); no new high needed and not limited to once a day (each one lower)
+                ex_px = (self.state.get("exit_px") or {}).get(sym)
+                lower = (session == "regular" and self._cautious() and ex_px and m.get("close")
+                         and m["close"] <= ex_px * (1 - PB.REENTRY_LOWER_PCT / 100))
+                if session == "regular" and self._cautious() and not won and not lower:
+                    continue
+                if not won and not lower and hi_exit is not None and (hi_now is None or hi_now <= hi_exit):
                     continue
                 reentry.add(sym)
             if m:
@@ -1946,6 +1968,8 @@ class LearnTrader:
         self.state.setdefault("cooldown", {})[sym] = self.clock()   # no immediate re-entry in this stock
         won = bool(p and exit_px and exit_px > p["entry"])
         self.state.setdefault("exit_won", {})[sym] = cycle_of(self.clock()) if won else None
+        if exit_px:
+            self.state.setdefault("exit_px", {})[sym] = exit_px          # (r95) cautious re-entry must be lower
         self._save()
         if not p:
             return

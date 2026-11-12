@@ -198,6 +198,10 @@ POLICIES = {
     # (r93) premarket: hold into the open with a -1% stop (+ profit lock); from 10:00 in regular hours judged
     # like patient (cut <= -0.5%, trail 1%). Shadow 11-11 premarket: hold-to-open +0.48%/trade, fast_ext -0.27%.
     "pm_hold": {"stop_pct": 1.0, "after_hm": 10 * 60},
+    # (r95, user) cautious days (risk-off / down / neutral), regular hours: a long needs instant direction.
+    # Stop -0.3% from the start; not up after 2 min -> out; best >= +0.2% -> stop to break-even (+0.02%);
+    # best >= +0.4% -> trail 0.25% under the best; out after 30 min at most. Re-entry lower on a reversal.
+    "tight": {"stop": -0.3, "judge": 2, "be_at": 0.2, "be_keep": 0.02, "trail_at": 0.4, "trail": 0.25, "max_min": 30},
 }
 CANDIDATES = {"momentum": ["patient", "fast", "fast_ext", "ext_slow"],
               "defensive": ["fast", "fast_ext", "patient", "ext_slow", "pm_hold"],
@@ -215,6 +219,9 @@ def default_policy(kind: str, group: str, window: str | None = None) -> str:
     if group != "regular" and window == "premarket":
         return "pm_hold"                        # (r93)
     return "fast" if group == "regular" else "fast_ext"
+
+
+REENTRY_LOWER_PCT = 0.5                     # (r95) cautious day: back in only this far under the last exit
 
 
 def lock_stop(entry: float, best: float, px: float, roll: bool, ps: dict) -> float | None:
@@ -247,6 +254,24 @@ def policy_exit(name: str, entry: float, px: float, held_min: float, now_hm: int
     if lock is not None and px <= lock:
         return (f"profit lock {lock:.2f} hit ({ret:+.2f}%, best {(ps['best'] / entry - 1) * 100:+.2f}%"
                 + (", market rolling over)" if roll else ")"))
+    if name == "tight":
+        b = (ps["best"] / entry - 1) * 100
+        stop, kind = entry * (1 + P["stop"] / 100), "stop"
+        if b >= P["be_at"]:
+            stop, kind = max(stop, entry * (1 + P["be_keep"] / 100)), "break-even stop"
+        if b >= P["trail_at"] and ps["best"] * (1 - P["trail"] / 100) > stop:
+            stop, kind = ps["best"] * (1 - P["trail"] / 100), "trailing stop"
+        if stop > ps.get("stop", 0.0):
+            ps["stop"], ps["stop_kind"] = stop, kind
+        if px <= ps["stop"]:
+            return f"{ps['stop_kind']} {ps['stop']:.2f} hit ({ret:+.2f}%, best {b:+.2f}%; cautious day)"
+        if held_min >= P["judge"] and not ps.get("judged"):
+            ps["judged"] = True
+            if ret <= 0:
+                return f"cut at {ret:+.2f}% after {P['judge']} min (no instant direction; cautious day)"
+        if held_min >= P["max_min"]:
+            return f"time: {P['max_min']} min max on a cautious day ({ret:+.2f}%)"
+        return None
     if name in ("hold_close", "pm_hold"):
         stop = stop_px or entry * (1 - P["stop_pct"] / 100)
         if px <= stop:
@@ -297,7 +322,9 @@ def rollover(st: dict, px: float | None, regular: bool, cycle: str) -> tuple[boo
 def on_daytype_change(policy: str, new_type: str) -> str:
     """When the day turns down: patient trades go fast; opening trades switch to patient judging."""
     if new_type == "down":
-        return {"patient": "fast", "hold_close": "patient"}.get(policy, policy)
+        return {"patient": "tight", "fast": "tight", "hold_close": "patient"}.get(policy, policy)
+    if new_type == "neutral":
+        return {"patient": "tight", "fast": "tight"}.get(policy, policy)     # (r95) cautious day
     return policy
 
 

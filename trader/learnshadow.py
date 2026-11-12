@@ -38,7 +38,7 @@ def save_open(d: dict) -> None:
     write_json(OPEN_FILE, d)
 
 
-POLICY_RULES = ("patient", "fast", "fast_ext", "ext_slow", "pm_hold", "hold_close")    # (r68) the playbook's exit policies
+POLICY_RULES = ("patient", "fast", "fast_ext", "ext_slow", "pm_hold", "tight", "hold_close")    # (r68) the playbook's exit policies
 
 
 def new(sym: str, t: float, px: float, cost_pct: float, info: dict, stop_px: float | None = None,

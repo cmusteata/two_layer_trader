@@ -1,5 +1,8 @@
 # Changelog
 
+## r95 (2026-11-12)
+Cautious days (user rule): risk-off opens, down and neutral day types, or a risk-off macro reading. Regular-hours longs always use the new `tight` exit (no self-tuning override): stop -0.3% from the first minute; not up after 2 min -> out ("no instant direction"); best >= +0.2% -> stop to break-even (+0.02%); best >= +0.4% -> trail 0.25% under the best; out after 30 min at most. Open patient/fast trades switch to tight when the day turns down or neutral. After a losing exit, a cautious-day re-entry needs the price >= 0.5% under the last exit and momentum back on (reversal); no new-high rule, not limited to once a day. Shadows score `tight` for every signal so it can be compared.
+
 ## r94 (2026-11-12)
 Trade more at 10:00-11:30 (user request). On up/neutral days in regular hours, 10:00-11:30 watches up to 10 candidates (was 5) and rescans every 30 s when none qualifies (was 60 s); event `morning_boost`. Entry rules, exits and the 15-position limit are unchanged; down/risk-off days unchanged (11-10 morning: 13 trades -$8.55). Evidence is mixed (morning live: 11-09 -$2.88, 11-10 -$8.55, 11-11 +$15.25; shadow hold 120m +0.72%/trade, n=20) - recheck by day type.
 

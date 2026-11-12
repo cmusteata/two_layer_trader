@@ -1870,7 +1870,7 @@ def playbook_tests(base):
           seq == [False, False, False, True, False] and seq2 == [False, False, False] and off_hours is False,
           f"{seq} {seq2} {off_hours}")
     check("day turns down: patient trades go fast, opening trades switch to patient judging",
-          PB.on_daytype_change("patient", "down") == "fast" and PB.on_daytype_change("hold_close", "down") == "patient"
+          PB.on_daytype_change("patient", "down") == "tight" and PB.on_daytype_change("patient", "neutral") == "tight" and PB.on_daytype_change("hold_close", "down") == "patient"
           and PB.on_daytype_change("patient", "up") == "patient")
     # -- self-tuning
     mk = lambda res: {"info": {"kind": "momentum", "group": "regular", "daytype": "up"}, "res": res}
@@ -1917,6 +1917,22 @@ def playbook_tests(base):
     check("(r93) premarket pm_hold: only a -1% stop before 10:00 (no 3-min cut); from 10:00 judged like patient (cut -0.5%, trail 1%)",
           p1 is None and p2.startswith("stop") and p3 is None and p4.startswith("cut") and p5 is None
           and p6.startswith("trailing"), str([p1, p2, p3, p4, p5, p6]))
+    # -- (r95) cautious-day exit: tight
+    ps = {}
+    g1 = PB.policy_exit("tight", 100, 99.75, 0.5, 600, ps)
+    g2 = PB.policy_exit("tight", 100, 99.69, 1, 600, ps)
+    g3 = PB.policy_exit("tight", 100, 99.9, 2, 600, {})
+    ps = {}
+    g4 = [PB.policy_exit("tight", 100, x, t, 600, ps) for x, t in ((100.25, 1), (100.1, 3))]
+    g5 = PB.policy_exit("tight", 100, 100.01, 4, 600, ps)
+    ps = {}
+    g6 = [PB.policy_exit("tight", 100, x, t, 600, ps) for x, t in ((100.3, 1), (100.8, 5), (100.5, 8))]
+    g7 = PB.policy_exit("tight", 100, 100.1, 30, 600, {"judged": True})
+    check("(r95) cautious day 'tight': -0.3% stop at once; not up after 2 min -> out; +0.2% -> break-even; "
+          "+0.4% -> trail 0.25%; 30 min max",
+          g1 is None and g2.startswith("stop") and g3.startswith("cut") and g4 == [None, None]
+          and g5.startswith("break-even") and g6[:2] == [None, None] and g6[2].startswith("trailing stop 100.55")
+          and g7.startswith("time"), str([g1, g2, g3, g4, g5, g6, g7]))
     check("(r94) morning boost: 10:00-11:30 regular hours on up/neutral days only (not down days, not 9:45 or 11:30)",
           PB.morning_boost(10 * 60, "full", "regular") and PB.morning_boost(11 * 60 + 29, "full", "regular")
           and not PB.morning_boost(11 * 60 + 30, "full", "regular") and not PB.morning_boost(9 * 60 + 45, "full", "regular")
@@ -2321,8 +2337,8 @@ def playbook_tests(base):
     tr._market_at = clock["t"]
     tr.tick("regular", ["NEW"])
     pd_ = tr.state["positions"].get("NEW") or {}
-    check("defensive mode (down day): momentum is enough to enter at once (no 60-min wait for a pullback), fast exit",
-          pd_.get("ekind") == "defensive" and pd_.get("policy") == "fast", str(pd_)[:150])
+    check("defensive mode (down day): momentum is enough to enter at once (no 60-min wait for a pullback), tight exit (r95)",
+          pd_.get("ekind") == "defensive" and pd_.get("policy") == "tight", str(pd_)[:150])
     # day turns down while holding a patient trade -> fast
     b = broker({**uni, "HELD": 20.0, "SPY": 600.0}, {**{s_: 9.0 for s_ in uni}, "HELD": 19.0, "SPY": 599.0})
     b.acct["positions"] = {"HELD": {"qty": 1, "avg_cost": 20.0}}
@@ -2337,8 +2353,8 @@ def playbook_tests(base):
         at(12, 5 + 5 * k)
         tr._market_at = -1e9
         tr.tick("regular", list(uni))
-    check("the day turns down (2 readings): the open patient trade switches to the fast exit",
-          tr._daytype() == "down" and tr.state["positions"].get("HELD", {}).get("policy") == "fast",
+    check("the day turns down (2 readings): the open patient trade switches to the tight exit (r95)",
+          tr._daytype() == "down" and tr.state["positions"].get("HELD", {}).get("policy") == "tight",
           f"{tr._daytype()} {tr.state['positions'].get('HELD', {}).get('policy')}")
     # (r69) macro decides a neutral-breadth day: 6 of 12 up (50%) + strong risk-on macro -> up
     b = broker({**uni, "SPY": 600.6}, {**{s_: (9.9 if k < 6 else 10.1) for k, s_ in enumerate(uni)}, "SPY": 600.0})
@@ -2403,6 +2419,17 @@ def playbook_tests(base):
         tr.pick_many(["U00", "U01", "U02"], "overnight", 1)
     finally:
         UV.overnight_ineligible = _oi
+    tc = LM.LearnTrader(cfg, broker({**uni, "SPY": 600.0}, {**prev}), clock=lambda: clock["t"], et_now=lambda: when["t"])
+    tc.state["daytype"] = {"type": "up"}
+    tc.state["macro"] = {"side": "risk-on"}
+    k1 = tc._cautious(), tc._policy_for("momentum", "regular")
+    tc.state["daytype"] = {"type": "neutral"}
+    k2 = tc._cautious(), tc._policy_for("momentum", "regular"), tc._policy_for("defensive", "extended")
+    tc.state["daytype"] = {"type": "up"}
+    tc.state["open_tier"] = {"tier": "riskoff"}
+    k3 = tc._cautious()
+    check("(r95) cautious day (neutral/down/risk-off): regular-hours longs use 'tight'; up days keep patient; extended hours unchanged",
+          k1 == (False, "patient") and k2[:2] == (True, "tight") and k2[2] != "tight" and k3 is True, str((k1, k2, k3)))
     check("(r92) overnight: no second try after a losing exit this cycle; after a winning exit it may come back",
           "U00" not in seen and "U01" in seen and "U02" in seen, str(seen))
     # -- (r93) premarket caps and filter
@@ -2877,6 +2904,7 @@ def _learnmode_tests(base, LM):
         t2.intraday = lambda s_: liq if s_ == "DEEP" else liq2
         t2.state["pick"] = None
         t2.state["cooldown"] = {"DEEP": clock["t"] - 3600, "HIGH": clock["t"] - 3600}
+        t2.state["daytype"] = {"type": "up"}                     # (r95) neutral is a cautious day
         got_ = t2.pick_many(["DEEP", "HIGH"], "regular", 5)
     finally:
         LM.momentum = real_mom
@@ -3037,6 +3065,7 @@ def _learnmode_tests(base, LM):
         t2.state["pick"] = None
         t2.state["cooldown"] = {"RE": clock["t"] - 3600}
         t2.state["exit_high"] = {"RE": 10.4}
+        t2.state["daytype"] = {"type": "up"}                     # (r95) neutral is a cautious day
         no_high = t2.pick_many(["RE"], "regular", 5) == []
         t2.state["exit_high"] = {"RE": 10.2}
         new_high = t2.pick_many(["RE"], "regular", 5) == ["RE"]
@@ -3047,6 +3076,23 @@ def _learnmode_tests(base, LM):
         LM.momentum = real_mom
     check("re-entry needs a new session high since the exit, and happens at most once a day",
           no_high and new_high and once, f"{no_high},{new_high},{once}")
+    LM.momentum = lambda bars_: {"on": True, "pullback": True, "vwap_atr": 0.5, "atr": 0.1, "rel_volume": 1,
+                                 "close": cl["v"]}
+    cl = {"v": 10.2}
+    try:
+        qb, t2 = fresh_q({"RE": 10.3, "SPY": 600.0}, {"RE": 10.0, "SPY": 600.0})
+        t2.intraday = lambda s_: [(10.2, 10.25, 10.1, 10.2, 5000, "2026-11-04")] * 12
+        t2.state.update({"pick": None, "cooldown": {"RE": clock["t"] - 600}, "exit_high": {"RE": 10.2},
+                         "exit_px": {"RE": 10.21}, "daytype": {"type": "down"},
+                         "reentered": {"RE": LM.cycle_of(clock["t"])}})
+        near = t2.pick_many(["RE"], "regular", 5)
+        cl["v"] = 10.1
+        t2.state["picks"] = {}
+        low = t2.pick_many(["RE"], "regular", 5)
+    finally:
+        LM.momentum = real_mom
+    check("(r95) cautious day: after a loss, back in only >= 0.5% under the last exit on a reversal (no new high, "
+          "not limited to once a day)", near == [] and low == ["RE"], f"{near} {low}")
     # (E) up >= 1%: the stop follows at half the gain (INTC 11-10: +2.76% became +$0.05)
     pb, t_ = opened(strong)
     pos_ = t_.state["positions"]["CHEAP"]
