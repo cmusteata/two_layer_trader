@@ -1,5 +1,8 @@
 # Changelog
 
+## r90 (2026-11-11)
+Positions changed by hand (user question). Before: added shares were ignored (the trader kept its own quantity and entry and sold only its share; the rest became a separate "adopted" position), a partial sale by hand left the old quantity, and a position closed by hand was recorded at $0. Now every loop the quantity and average cost follow Robinhood: added shares join the managed position (exits sell everything; stops/profit locks use the new average), a partial sale by hand is recorded at its real fill price, and a full close by hand is recorded at its real sale price (Robinhood's last filled sell).
+
 ## r89 (2026-11-11)
 `python -m trader macro` is session-aware (user: "show me what I need to see; the right indicators at the right time"). It picks the phase (overnight, premarket, opening, regular, after hours) and shows a one-line verdict, only the inputs that matter then (e.g. no frozen VIX or credit at night, no Asia at noon, the opening rule at 9:30), big MAG7 movers, and what the trader is doing about it. `macro --all` keeps the full output. Stale-quote warnings are no longer printed for macro/overnight readings (stale inputs are already left out and named).
 

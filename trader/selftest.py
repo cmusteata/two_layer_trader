@@ -2012,6 +2012,49 @@ def playbook_tests(base):
     clock["t"] -= 31 * 60
     check("(r80) risk-off open: regular-hours buys wait until QQQ stabilizes, then resume for the day; extended hours never wait",
           w1 is True and w_ext is False and w2 is False, str([w1, w_ext, w2]))
+    # (r90) positions changed by hand: the trader manages the whole position as it is in the account
+    from .brokers import Position as _Pos
+    bm = broker({"MAN": 50.0, "SPY": 600.0, "QQQ": 600.0}, {"MAN": 49.0, "SPY": 600.0, "QQQ": 600.0})
+    trh = trader(bm)
+    at(11, 0)
+    held_m = {"MAN": _Pos(1, 50.0)}
+    bm.positions = lambda: dict(held_m)
+    bm.cash = lambda: 5000.0
+    trh.state["positions"]["MAN"] = {"entry": 50.0, "at": clock["t"] - 600, "kind": "pullback in momentum", "qty": 1,
+                                     "filled": True, "cost_confirmed": True, "entry_context": {"features": {}, "levels": {}},
+                                     "last_assess": 0, "id": "MAN-1", "policy": "patient", "pstate": {}, "ekind": "momentum"}
+    held_m["MAN"] = _Pos(3, 49.0)                     # 2 shares added by hand at 48.50
+    trh._px = {"MAN": 50.0}
+    trh.tick("regular", [])
+    pm = trh.state["positions"].get("MAN") or {}
+    added_ok = pm.get("qty") == 3 and abs(pm.get("entry", 0) - 49.0) < 1e-9
+    held_m["MAN"] = _Pos(2, 49.0)                     # 1 share sold by hand at 51.00
+    bm.last_sell_fill = lambda s_: {"time": dt.datetime.fromtimestamp(clock["t"], dt.timezone.utc).isoformat(), "price": 51.0}
+    trh.tick("regular", [])
+    pm = trh.state["positions"].get("MAN") or {}
+    hand = [t for t in LM.trades() if t.get("why") == "sold by hand (part)"]
+    part_ok = pm.get("qty") == 2 and hand and abs(hand[-1]["pnl"] - 2.0) < 1e-9 and hand[-1]["qty"] == 1
+    check("(r90) shares added by hand: quantity and average cost follow the account; shares sold by hand: recorded "
+          "at the real price ($51 - $49 = +$2), the rest stays managed",
+          added_ok and part_ok, f"{pm} {hand[-1:] if hand else None}")
+    sold_q = []
+    real_po = bm.place_order
+    bm.place_order = lambda t_, side, qty, limit, session="regular": (sold_q.append(qty), real_po(t_, side, qty, limit, session))[1]
+    bm.positions = lambda: dict(held_m)
+    trh._sell("MAN", 50.0, "test exit", "regular", protective=True)
+    check("(r90) the trader's exit sells the whole position (2 shares), not only its own original share",
+          sold_q == [2], str(sold_q))
+    trh.state["positions"]["MAN2"] = {"entry": 20.0, "at": clock["t"] - 600, "kind": "x", "qty": 1, "filled": True,
+                                      "cost_confirmed": True, "entry_context": {"features": {}, "levels": {}},
+                                      "last_assess": 0, "id": "MAN2-1", "policy": "patient", "pstate": {}}
+    bm.positions = lambda: {}
+    bm.last_sell_fill = lambda s_: {"time": dt.datetime.fromtimestamp(clock["t"], dt.timezone.utc).isoformat(), "price": 21.5}
+    for _ in range(3):
+        trh.tick("regular", [])
+    closed_m2 = [t for t in LM.trades() if t.get("ticker") == "MAN2"]
+    check("(r90) a position closed by hand is recorded at the real sale price (+$1.50), not $0",
+          closed_m2 and abs(closed_m2[-1]["pnl"] - 1.5) < 1e-9 and "by hand" in closed_m2[-1]["why"],
+          str(closed_m2[-1:]))
     # (r82) MAG7 score and news shocks
     from . import macro as MC7
     m_up = MC7.mag7_score({"AAPL": 1.0, "MSFT": 0.5, "NVDA": 2.0, "GOOGL": 0.4, "AMZN": 0.1, "META": 0.8, "TSLA": -1.0})

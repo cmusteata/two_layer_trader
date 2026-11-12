@@ -647,7 +647,11 @@ class RobinhoodBroker(Broker):
         except Exception:
             return False
 
-    def last_buy_fill(self, symbol: str) -> dict | None:
+    def last_sell_fill(self, symbol: str) -> dict | None:
+        """(r90) {'time', 'price'} of the most recent filled sell of `symbol` (e.g. a sale made by hand)."""
+        return self.last_buy_fill(symbol, side="sell")
+
+    def last_buy_fill(self, symbol: str, side: str = "buy") -> dict | None:
         """{'time': ISO timestamp, 'price': float} of the most recent filled buy of `symbol`."""
         try:
             data = self.rh_tool("get_equity_orders", symbol=symbol)
@@ -655,10 +659,9 @@ class RobinhoodBroker(Broker):
             return None
         best = None
         for d in _walk(data):
-            side = str(_get(d, ["side"]) or "").lower()
             state = str(_get(d, ["state", "status"]) or "").lower()
             sym = str(_get(d, ["symbol"]) or symbol).upper()
-            if side != "buy" or state not in ("filled", "partially_filled") or sym != symbol.upper():
+            if str(_get(d, ["side"]) or "").lower() != side or state not in ("filled", "partially_filled")                     or sym != symbol.upper():
                 continue
             ts = _get(d, ["last_transaction_at", "filled_at", "updated_at", "created_at"])
             px = _num(d, ["average_price", "price", "executed_price"])

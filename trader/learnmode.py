@@ -1259,6 +1259,8 @@ class LearnTrader:
                         log("entry_corrected", ticker=sym, recorded=p["entry"], robinhood_avg_cost=real)
                     p["entry"], p["cost_confirmed"] = real, True
                     self._save()
+                elif p.get("cost_confirmed") and not p.get("selling"):
+                    self._sync_manual(sym, p, positions[sym])
                 p["filled"] = True
                 continue
             if not p.get("filled") and self.clock() - p.get("at", 0) < 600:
@@ -1269,7 +1271,9 @@ class LearnTrader:
                     self.broker._pf_time = 0.0
                 self._save()
                 continue
-            self._closed(sym, None, "no longer in the account (closed outside the trader, or never filled)")
+            fill = self._outside_sale(sym, p)
+            self._closed(sym, fill, "closed outside the trader (sold by hand)" if fill
+                         else "no longer in the account (closed outside the trader, or never filled)")
         pb = self._playbook()
         if pb:
             self._cancel_unfilled()
@@ -1790,6 +1794,58 @@ class LearnTrader:
                 p.pop("selling", None)
                 p["retry_sell_at"] = 0
                 self._save()
+
+    def _outside_sale(self, sym, p) -> float | None:
+        """(r90) Price of a sale made by hand since the trader bought (Robinhood's last filled sell), or None."""
+        f = getattr(self.broker, "last_sell_fill", None)
+        if not f:
+            return None
+        try:
+            r = f(sym)
+        except Exception:
+            return None
+        if not r or not r.get("price"):
+            return None
+        try:
+            import datetime as _dt
+            t = _dt.datetime.fromisoformat(str(r["time"]).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+        return float(r["price"]) if t >= p.get("at", 0) - 60 else None
+
+    def _sync_manual(self, sym, p, pos) -> None:
+        """(r90) Shares added or sold by hand: the trader manages the whole position as it is in the account.
+        Added shares: quantity and average cost follow Robinhood (stops and profit locks keep working on the
+        new average). Shares sold by hand: that part is recorded as a trade at the real sale price."""
+        real_q, real_c = float(pos.qty), float(pos.avg_cost or p["entry"])
+        old_q = float(p.get("qty", 1))
+        if abs(real_q - old_q) < 1e-9:
+            return
+        if real_q > old_q:
+            log("position_changed", ticker=sym, change="shares added by hand", qty_was=old_q, qty_now=real_q,
+                entry_was=p["entry"], entry_now=real_c,
+                effect="the whole position is managed now: exits sell all shares; stops/locks use the new average")
+            p["qty"], p["entry"] = real_q, real_c
+        else:
+            sold = old_q - real_q
+            fill = self._outside_sale(sym, p)
+            pnl = round((fill - p["entry"]) * sold, 2) if fill else None
+            log("position_changed", ticker=sym, change="shares sold by hand", qty_was=old_q, qty_now=real_q,
+                sold=sold, price=fill, pnl=pnl, effect="the remaining shares stay managed")
+            if fill:
+                t = {"status": "closed", "ticker": sym, "id": f"{p['id']}-hand{int(self.clock())}", "kind": p["kind"],
+                     "entry": p["entry"], "qty": sold, "exit": fill, "pnl": pnl,
+                     "return_pct": round((fill / p["entry"] - 1) * 100, 2), "why": "sold by hand (part)",
+                     "entry_context": p.get("entry_context"), "assessments": [], "approx_context": False,
+                     "spread_pct": p.get("spread_pct"), "day_pct": p.get("day_pct"), "vs_spy": p.get("vs_spy"),
+                     "closed": now().isoformat(timespec="minutes")}
+                TRADES_FILE.parent.mkdir(parents=True, exist_ok=True)
+                with open(TRADES_FILE, "a") as f_:
+                    f_.write(json.dumps(t) + "\n")
+                log("TRADE closed", ticker=sym, trade=t["id"], qty=sold, entry=p["entry"], exit=fill, pnl=pnl,
+                    why="sold by hand (part)", lesson="recorded, not learned from (a manual decision)")
+            p["qty"] = real_q
+        self._save()
 
     def _closed(self, sym, exit_px, why):
         hi = self._session_high(sym)
