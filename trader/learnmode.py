@@ -55,6 +55,11 @@ REGIME_EXITS = {"up": {"stop_pct": 1.0, "trail_after_pct": 1.0, "trail_pct": 1.0
                 "weak": {"take_pct": 0.3, "stop_pct": 0.25, "max_min": 15}}
 SHADOW_SCAN_SECONDS = 300         # shadow entries: every 5 min, every momentum stock (real buys or not)
 SHADOW_STEP_SECONDS = 60          # shadow exits scored every minute on live quotes
+ON_MAX_SPREAD_PCT = 0.15          # (r92) overnight entries: spread under 0.15% (shadow: >= 0.15% lost -0.15%/trade)
+ON_MAX_REL_VOLUME = 1.5           # (r92) ... no volume spike (>= 1.5x: -0.25%/trade, 7% won)
+ON_MAX_VWAP_ATR = 1.5             # (r92) ... within 1.5 ATR of VWAP (stretched: -0.12%/trade)
+ON_RISKOFF_SCORE = -0.3           # (r92) overnight score at or below this: risk-off night ...
+ON_RISKOFF_MAX_POS = 1            # ... at most 1 position opened overnight at a time (entries lost -0.30%/trade)
 LEADER_MIN_DAY_PCT = 1.0          # (A, r66) watch only stocks up >= 1% on the day ...
 LEADER_MIN_VS_SPY = 1.0           # ... and >= 1 point more than SPY, with momentum on and volume rising
 PACE_MAX_BUYS = 2                 # (B) at most 2 new buys ...
@@ -410,6 +415,20 @@ def regime_exit(entry: float, px: float, high: float, held_min: float, regime: s
         return f"stop {ret:+.2f}% (market weak: cut fast)"
     if held_min >= P["max_min"]:
         return f"time limit {P['max_min']} min (market weak), {ret:+.2f}%"
+    return None
+
+
+def overnight_entry_block(spread_frac, m: dict) -> str | None:
+    """(r92) Why an overnight entry is skipped, or None: calm, cheap and near VWAP only (shadow 11-10/11-11:
+    the three together held 60 min made +0.18%/+0.30% per trade, all overnight entries -0.05%)."""
+    if spread_frac is not None and spread_frac * 100 >= ON_MAX_SPREAD_PCT:
+        return f"spread {spread_frac * 100:.2f}%"
+    rv = m.get("rel_volume")
+    if rv is not None and rv >= ON_MAX_REL_VOLUME:
+        return f"volume spike {rv:.1f}x"
+    va = m.get("vwap_atr")
+    if va is not None and va >= ON_MAX_VWAP_ATR:
+        return f"{va:.1f} ATR above VWAP"
     return None
 
 
@@ -1011,6 +1030,7 @@ class LearnTrader:
                     "vwap_atr": round(m["vwap_atr"], 2) if m.get("vwap_atr") is not None else None,
                     "range_pos": round(m["range_pos"], 2) if m.get("range_pos") is not None else None,
                     "pullback": bool(m.get("pullback")), "rel_volume": round(m.get("rel_volume") or 0, 2),
+                    "on_filter": (overnight_entry_block(sp, m) or "pass") if session == "overnight" else None,
                     "spread_pct": cost}, live_policy=self._policy_for(ek, kind) if self._playbook() else None)
             LS.save_open(opened)
         except Exception as e:
@@ -1097,6 +1117,21 @@ class LearnTrader:
     def _kind(session) -> str:
         return "regular" if (session or "regular") == "regular" else "extended"
 
+    def _overnight_riskoff_full(self) -> bool:
+        """(r92) Risk-off night (overnight score <= ON_RISKOFF_SCORE): True when ON_RISKOFF_MAX_POS positions
+        opened in this overnight session are already held (positions from earlier sessions don't count)."""
+        sc = (self.state.get("overnight") or {}).get("score")
+        if sc is None or sc > ON_RISKOFF_SCORE:
+            return False
+        cyc = cycle_of(self.clock())
+        n = sum(1 for p in self.state["positions"].values()
+                if p.get("at") and window_of(p["at"]) == "overnight" and cycle_of(p["at"]) == cyc)
+        n += sum(1 for p in self._picks().values() if p.get("at") and window_of(p["at"]) == "overnight")
+        if n >= ON_RISKOFF_MAX_POS and self.clock() - getattr(self, "_onriskoff_logged", 0) > 1800:
+            log("overnight_riskoff_cap", score=sc, held=n, max=ON_RISKOFF_MAX_POS)
+            self._onriskoff_logged = self.clock()
+        return n >= ON_RISKOFF_MAX_POS
+
     def _picks(self) -> dict:
         """Candidates being watched for their pullback: {symbol: pick}. (Before r61 there was one
         `pick`; an old one is moved in.)"""
@@ -1140,6 +1175,11 @@ class LearnTrader:
             from .universe import overnight_ineligible
             bad = overnight_ineligible()
             cands = [c for c in cands if c not in bad]
+            # (r92) overnight: no second try in a stock after a losing exit this cycle (49 of 90 trades were repeats)
+            cyc0 = cycle_of(self.clock())
+            cands = [c for c in cands if c not in cooled or (self.state.get("exit_won") or {}).get(c) == cyc0]
+            if self._overnight_riskoff_full():
+                return []
         if not cands:
             return []
         bars = self._batch_bars(cands)
@@ -1175,6 +1215,7 @@ class LearnTrader:
             self._px = {**(getattr(self, "_px", {}) or {}), "SPY": q["SPY"]}
         w, scored, too_dear = weights(self._kind(session)), [], []
         not_leading = 0
+        on_blocked: list = []
         for sym in top:
             px = q.get(sym)
             if px and px * 1.003 > cash:
@@ -1192,6 +1233,11 @@ class LearnTrader:
                     not_leading += 1
                     continue
                 sp_ = self._spread(sym)
+                if session == "overnight":
+                    why_ = overnight_entry_block(sp_, c.get("momentum") or {})
+                    if why_:
+                        on_blocked.append(f"{sym} ({why_})")
+                        continue
                 defensive = PB.mode(self._kind(session), self._daytype()) == "defensive"
                 rank = (-(sp_ if sp_ is not None else 0.01) * 1000) if defensive else ((1 if lead else 0) * 100 + (vs or 0))
                 scored.append((score(f_, w), sym, c, day, rank))
@@ -1201,6 +1247,10 @@ class LearnTrader:
                 not_leading += 1
                 continue
             scored.append((score(f_, w), sym, c, day, vs))
+        if on_blocked and self.clock() - getattr(self, "_onblock_logged", 0) > 900:
+            log("overnight_entry_filter", skipped=len(on_blocked), examples=on_blocked[:6],
+                rule=f"spread < {ON_MAX_SPREAD_PCT}%, volume < {ON_MAX_REL_VOLUME}x, within {ON_MAX_VWAP_ATR} ATR of VWAP")
+            self._onblock_logged = self.clock()
         if too_dear:
             self._cash_short("pick_skipped_cash", ",".join(too_dear[:8]), count=len(too_dear), cash=round(cash, 2),
                              why="candidates priced above the buying power were not considered")

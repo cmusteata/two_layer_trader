@@ -2350,6 +2350,41 @@ def playbook_tests(base):
     tr.tick("regular", list(uni))
     check("after giving back half the day's best total, trading continues with at most 3 positions (not stopped)",
           calls == [3], str(calls))
+    # -- (r92) overnight entries: calm, cheap, near VWAP; risk-off nights cap positions
+    ob = LM.overnight_entry_block
+    check("(r92) overnight entry filter: spread >= 0.15%, volume >= 1.5x or >= 1.5 ATR above VWAP is skipped; else passes",
+          ob(0.002, {"rel_volume": 0.8, "vwap_atr": 0.5}).startswith("spread")
+          and ob(0.0005, {"rel_volume": 2.0, "vwap_atr": 0.5}).startswith("volume")
+          and "VWAP" in ob(0.0005, {"rel_volume": 0.8, "vwap_atr": 1.8})
+          and ob(0.0005, {"rel_volume": 0.8, "vwap_atr": 1.0}) is None and ob(None, {}) is None)
+    b = broker({**uni, "SPY": 600.0}, {**prev})
+    tr = trader(b)
+    at(22, 0)
+    tr.state["overnight"] = {"score": -0.6}
+    f0 = tr._overnight_riskoff_full()
+    tr.state["positions"]["OLD"] = {"entry": 10.0, "qty": 1, "at": clock["t"] - 8 * 3600}
+    f1 = tr._overnight_riskoff_full()
+    tr.state["positions"]["NEW"] = {"entry": 10.0, "qty": 1, "at": clock["t"] - 600}
+    f2 = tr._overnight_riskoff_full()
+    tr.state["overnight"] = {"score": 0.2}
+    f3 = tr._overnight_riskoff_full()
+    check("(r92) risk-off night (score <= -0.3): 1 position opened overnight at a time; earlier positions don't count; "
+          "normal nights uncapped", (f0, f1, f2, f3) == (False, False, True, False), str((f0, f1, f2, f3)))
+    tr.state["positions"].clear()
+    tr.state["overnight"] = {"score": 0.2}
+    tr.state["cooldown"] = {"U00": clock["t"] - 600, "U01": clock["t"] - 600}
+    tr.state["exit_won"] = {"U01": LM.cycle_of(clock["t"])}
+    seen = []
+    tr._batch_bars = lambda c_: (seen.extend(c_), {})[1]
+    import trader.universe as UV
+    _oi = UV.overnight_ineligible
+    UV.overnight_ineligible = lambda: set()
+    try:
+        tr.pick_many(["U00", "U01", "U02"], "overnight", 1)
+    finally:
+        UV.overnight_ineligible = _oi
+    check("(r92) overnight: no second try after a losing exit this cycle; after a winning exit it may come back",
+          "U00" not in seen and "U01" in seen and "U02" in seen, str(seen))
     reset()
 
 

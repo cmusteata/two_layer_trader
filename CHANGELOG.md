@@ -1,5 +1,8 @@
 # Changelog
 
+## r92 (2026-11-12)
+Overnight entries (user: build r92). Overnight shadow (101 signals, 11-10/11-11): entries with a spread >= 0.15% (-0.15%/trade), a volume spike >= 1.5x (-0.25%, 7% won) or >= 1.5 ATR above VWAP (-0.12%) lost; the three filters together held 60 min made +0.18%/+0.30% per trade on both nights (n=11 each). Entries while the overnight score was <= -0.3 lost -0.30%; 49 of 90 live overnight trades were repeats. Now 8 pm-4 am: (1) entries need spread < 0.15%, volume < 1.5x and < 1.5 ATR above VWAP (`overnight_entry_filter` logs skips); (2) score <= -0.3: at most 1 position opened overnight at a time (`overnight_riskoff_cap`; earlier positions don't count); (3) no second try in a stock after a losing exit this cycle (after a winning exit it may return). Shadows still record every signal with `info.on_filter` (pass / reason) so the filter is checked against what it skips.
+
 ## r91 (2026-11-12)
 Overnight exits (user: analyse all overnight trades). Live overnight: 90 trades -$5.56, 11% won, 61 held under 10 min; losses about the spread. Overnight shadow (100 signals, 2 nights): fast_ext, the live exit, was the worst rule on both nights (-0.18%/trade) while 60-min holds lost -0.05..-0.08%. New policy `ext_slow` (judge after 60 min, -0.6% stop meanwhile, then sell a loser or trail 0.5%) is the default for defensive trades 8 pm-4 am; overnight is its own self-tuning context (tuned on overnight shadows only) and every shadow now scores ext_slow. Premarket/after hours keep fast_ext (their shadows favour it).
 
