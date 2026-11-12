@@ -1900,9 +1900,25 @@ def playbook_tests(base):
            + [mko({"ext_slow": -0.05, "fast_ext": -0.2, "patient": -0.1}, "overnight")] * 60)
     k_on = PB.choose("defensive", "extended", "up", mix, window="overnight")
     k_pm = PB.choose("defensive", "extended", "up", mix, window="premarket")
-    check("(r91) overnight is its own context: ext_slow by default there (fast_ext elsewhere); tuned on overnight shadows only",
-          d_on[0] == "ext_slow" and d_pm[0] == "fast_ext" and k_on[0] == "ext_slow" and "default holds" in k_on[1]
-          and k_pm[0] == "fast_ext", str([d_on, d_pm, k_on, k_pm]))
+    d_ah = PB.choose("defensive", "extended", "up", [], window="afterhours")
+    check("(r91/r93) overnight and premarket are own contexts: ext_slow / pm_hold by default (fast_ext after hours); "
+          "each tuned on its own shadows only",
+          d_on[0] == "ext_slow" and d_pm[0] == "pm_hold" and d_ah[0] == "fast_ext" and k_on[0] == "ext_slow"
+          and "default holds" in k_on[1] and k_pm[0] == "pm_hold", str([d_on, d_pm, d_ah, k_on, k_pm]))
+    # -- (r93) premarket hold-into-the-open exit
+    ps = {}
+    p1 = PB.policy_exit("pm_hold", 100, 99.3, 5, 5 * 60, ps)
+    p2 = PB.policy_exit("pm_hold", 100, 98.95, 10, 5 * 60 + 10, {})
+    p3 = PB.policy_exit("pm_hold", 100, 99.6, 300, 9 * 60 + 45, {}, regular_now=True)
+    p4 = PB.policy_exit("pm_hold", 100, 99.4, 330, 10 * 60 + 5, {}, regular_now=True)
+    ps = {}
+    p5 = PB.policy_exit("pm_hold", 100, 102.0, 330, 10 * 60 + 5, ps, regular_now=True)
+    p6 = PB.policy_exit("pm_hold", 100, 100.9, 340, 10 * 60 + 15, ps, regular_now=True)
+    check("(r93) premarket pm_hold: only a -1% stop before 10:00 (no 3-min cut); from 10:00 judged like patient (cut -0.5%, trail 1%)",
+          p1 is None and p2.startswith("stop") and p3 is None and p4.startswith("cut") and p5 is None
+          and p6.startswith("trailing"), str([p1, p2, p3, p4, p5, p6]))
+    check("(r93) gap starters from 9:00 on a strong premarket reading (>= +0.6), else 9:20",
+          PB.starter_from(0.7) == 9 * 60 and PB.starter_from(0.4) == 9 * 60 + 20 and PB.starter_from(None) == 9 * 60 + 20)
 
     # -- a broker with quotes, bid/ask and previous closes
     class QB(PaperBroker):
@@ -2385,6 +2401,34 @@ def playbook_tests(base):
         UV.overnight_ineligible = _oi
     check("(r92) overnight: no second try after a losing exit this cycle; after a winning exit it may come back",
           "U00" not in seen and "U01" in seen and "U02" in seen, str(seen))
+    # -- (r93) premarket caps and filter
+    tr.state["positions"].clear()
+    at(6, 0)
+    c0 = tr._premarket_full()
+    tr.state["positions"]["A1"] = {"entry": 10.0, "qty": 1, "at": clock["t"] - 600}
+    tr.state["positions"]["OLD"] = {"entry": 10.0, "qty": 1, "at": clock["t"] - 9 * 3600}
+    c1 = tr._premarket_full()
+    tr.state["positions"]["A2"] = {"entry": 10.0, "qty": 1, "at": clock["t"] - 300}
+    c2 = tr._premarket_full()
+    at(8, 30)
+    c3 = tr._premarket_full()
+    at(9, 10)
+    tr.state["open_macro"] = {"cycle": LM.cycle_of(clock["t"]), "pm": -0.7}
+    c4 = tr._premarket_full()
+    tr.state["open_macro"] = {"cycle": LM.cycle_of(clock["t"]), "pm": 0.2}
+    c5 = tr._premarket_full()
+    check("(r93) premarket caps: 4:00-8:00 at most 2 opened in premarket (earlier ones don't count); risk-off 9:00 reading: 1",
+          (c0, c1, c2, c3, c4, c5) == (False, False, True, False, True, False), str((c0, c1, c2, c3, c4, c5)))
+    check("(r93) premarket entry filter: same rules with a 0.3% spread cap",
+          LM.overnight_entry_block(0.002, {"rel_volume": 0.8, "vwap_atr": 0.5}, LM.PM_MAX_SPREAD_PCT) is None
+          and LM.overnight_entry_block(0.0035, {}, LM.PM_MAX_SPREAD_PCT).startswith("spread"))
+    tr.state["positions"].clear()
+    tr.state["cooldown"] = {"U00": clock["t"] - 600}
+    tr.state.pop("open_macro", None)
+    seen.clear()
+    tr._batch_bars = lambda c_: (seen.extend(c_), {})[1]
+    tr.pick_many(["U00", "U02"], "premarket", 1)
+    check("(r93) premarket: no second try after a losing exit this cycle", "U00" not in seen and "U02" in seen, str(seen))
     reset()
 
 

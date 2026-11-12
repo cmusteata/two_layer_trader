@@ -58,6 +58,7 @@ SHADOW_STEP_SECONDS = 60          # shadow exits scored every minute on live quo
 ON_MAX_SPREAD_PCT = 0.15          # (r92) overnight entries: spread under 0.15% (shadow: >= 0.15% lost -0.15%/trade)
 ON_MAX_REL_VOLUME = 1.5           # (r92) ... no volume spike (>= 1.5x: -0.25%/trade, 7% won)
 ON_MAX_VWAP_ATR = 1.5             # (r92) ... within 1.5 ATR of VWAP (stretched: -0.12%/trade)
+PM_MAX_SPREAD_PCT = 0.3           # (r93) premarket entries: same filter, spread cap 0.3% (premarket spreads wider)
 ON_RISKOFF_SCORE = -0.3           # (r92) overnight score at or below this: risk-off night ...
 ON_RISKOFF_MAX_POS = 1            # ... at most 1 position opened overnight at a time (entries lost -0.30%/trade)
 LEADER_MIN_DAY_PCT = 1.0          # (A, r66) watch only stocks up >= 1% on the day ...
@@ -418,10 +419,10 @@ def regime_exit(entry: float, px: float, high: float, held_min: float, regime: s
     return None
 
 
-def overnight_entry_block(spread_frac, m: dict) -> str | None:
+def overnight_entry_block(spread_frac, m: dict, max_spread: float = ON_MAX_SPREAD_PCT) -> str | None:
     """(r92) Why an overnight entry is skipped, or None: calm, cheap and near VWAP only (shadow 11-10/11-11:
     the three together held 60 min made +0.18%/+0.30% per trade, all overnight entries -0.05%)."""
-    if spread_frac is not None and spread_frac * 100 >= ON_MAX_SPREAD_PCT:
+    if spread_frac is not None and spread_frac * 100 >= max_spread:
         return f"spread {spread_frac * 100:.2f}%"
     rv = m.get("rel_volume")
     if rv is not None and rv >= ON_MAX_REL_VOLUME:
@@ -743,7 +744,7 @@ class LearnTrader:
         """(r68) The exit policy for a context, chosen from shadow results (default until enough data)."""
         from . import learnshadow as LS
         win = window_of(self.clock())
-        key = PB.context_key(kind, group, self._daytype()) + ("|overnight" if group != "regular" and win == "overnight" else "")
+        key = PB.context_key(kind, group, self._daytype()) + (f"|{win}" if group != "regular" and win in PB.OWN_CONTEXT_WINDOWS else "")
         cache = getattr(self, "_pol_cache", {})
         hit = cache.get(key)
         if hit and self.clock() - hit[1] < 600:
@@ -779,7 +780,9 @@ class LearnTrader:
                          key=lambda s_: -daymap[s_])[:40]
         if not gappers:
             return False
-        if session == "premarket" and PB.PREMARKET_WINDOW[0] <= hm_ < PB.PREMARKET_WINDOW[1]:
+        if session == "premarket" and PB.starter_from(self._pm_anchor()) <= hm_ < PB.PREMARKET_WINDOW[1]:
+            if self._premarket_full():
+                return False
             bars = self._batch_bars(gappers)
             top = [s_ for s_ in gappers if liquidity_ok(bars.get(s_) or [], "premarket", self.cfg)[0]][:PB.PREMARKET_STARTERS]
             q = self.broker.quotes(top) if top else {}
@@ -1030,7 +1033,8 @@ class LearnTrader:
                     "vwap_atr": round(m["vwap_atr"], 2) if m.get("vwap_atr") is not None else None,
                     "range_pos": round(m["range_pos"], 2) if m.get("range_pos") is not None else None,
                     "pullback": bool(m.get("pullback")), "rel_volume": round(m.get("rel_volume") or 0, 2),
-                    "on_filter": (overnight_entry_block(sp, m) or "pass") if session == "overnight" else None,
+                    "on_filter": ((overnight_entry_block(sp, m, ON_MAX_SPREAD_PCT if session == "overnight" else PM_MAX_SPREAD_PCT)
+                                   or "pass") if session in ("overnight", "premarket") else None),
                     "spread_pct": cost}, live_policy=self._policy_for(ek, kind) if self._playbook() else None)
             LS.save_open(opened)
         except Exception as e:
@@ -1132,6 +1136,30 @@ class LearnTrader:
             self._onriskoff_logged = self.clock()
         return n >= ON_RISKOFF_MAX_POS
 
+    def _pm_anchor(self) -> float | None:
+        om = self.state.get("open_macro") or {}
+        return om.get("pm") if om.get("cycle") == cycle_of(self.clock()) else None
+
+    def _premarket_full(self) -> bool:
+        """(r93) Premarket position caps (positions opened in this premarket only): 4:00-8:00 at most
+        PM_EARLY_MAX_POS; a 9:00-9:29 macro reading <= TIER_RISKOFF: at most PM_RISKOFF_MAX_POS."""
+        hm = self._et_hm()
+        pm = self._pm_anchor()
+        cap = None
+        if hm < PB.PM_EARLY_UNTIL:
+            cap = PB.PM_EARLY_MAX_POS
+        if pm is not None and pm <= PB.TIER_RISKOFF:
+            cap = PB.PM_RISKOFF_MAX_POS
+        if cap is None:
+            return False
+        cyc = cycle_of(self.clock())
+        n = sum(1 for p in self.state["positions"].values()
+                if p.get("at") and window_of(p["at"]) == "premarket" and cycle_of(p["at"]) == cyc)
+        if n >= cap and self.clock() - getattr(self, "_pmcap_logged", 0) > 1800:
+            log("premarket_cap", held=n, max=cap, why="before 8:00" if cap == PB.PM_EARLY_MAX_POS else f"premarket macro {pm:+.2f}")
+            self._pmcap_logged = self.clock()
+        return n >= cap
+
     def _picks(self) -> dict:
         """Candidates being watched for their pullback: {symbol: pick}. (Before r61 there was one
         `pick`; an old one is moved in.)"""
@@ -1175,11 +1203,14 @@ class LearnTrader:
             from .universe import overnight_ineligible
             bad = overnight_ineligible()
             cands = [c for c in cands if c not in bad]
-            # (r92) overnight: no second try in a stock after a losing exit this cycle (49 of 90 trades were repeats)
-            cyc0 = cycle_of(self.clock())
-            cands = [c for c in cands if c not in cooled or (self.state.get("exit_won") or {}).get(c) == cyc0]
             if self._overnight_riskoff_full():
                 return []
+        if session in ("overnight", "premarket"):
+            # (r92/r93) no second try in a stock after a losing exit this cycle (overnight: 49 of 90 were repeats)
+            cyc0 = cycle_of(self.clock())
+            cands = [c for c in cands if c not in cooled or (self.state.get("exit_won") or {}).get(c) == cyc0]
+        if session == "premarket" and self._premarket_full():
+            return []
         if not cands:
             return []
         bars = self._batch_bars(cands)
@@ -1233,8 +1264,9 @@ class LearnTrader:
                     not_leading += 1
                     continue
                 sp_ = self._spread(sym)
-                if session == "overnight":
-                    why_ = overnight_entry_block(sp_, c.get("momentum") or {})
+                if session in ("overnight", "premarket"):
+                    why_ = overnight_entry_block(sp_, c.get("momentum") or {},
+                                                 ON_MAX_SPREAD_PCT if session == "overnight" else PM_MAX_SPREAD_PCT)
                     if why_:
                         on_blocked.append(f"{sym} ({why_})")
                         continue
@@ -1248,8 +1280,10 @@ class LearnTrader:
                 continue
             scored.append((score(f_, w), sym, c, day, vs))
         if on_blocked and self.clock() - getattr(self, "_onblock_logged", 0) > 900:
-            log("overnight_entry_filter", skipped=len(on_blocked), examples=on_blocked[:6],
-                rule=f"spread < {ON_MAX_SPREAD_PCT}%, volume < {ON_MAX_REL_VOLUME}x, within {ON_MAX_VWAP_ATR} ATR of VWAP")
+            log("overnight_entry_filter" if session == "overnight" else "premarket_entry_filter",
+                skipped=len(on_blocked), examples=on_blocked[:6],
+                rule=f"spread < {ON_MAX_SPREAD_PCT if session == 'overnight' else PM_MAX_SPREAD_PCT}%, "
+                     f"volume < {ON_MAX_REL_VOLUME}x, within {ON_MAX_VWAP_ATR} ATR of VWAP")
             self._onblock_logged = self.clock()
         if too_dear:
             self._cash_short("pick_skipped_cash", ",".join(too_dear[:8]), count=len(too_dear), cash=round(cash, 2),
@@ -1401,7 +1435,7 @@ class LearnTrader:
         max_pos = min(PB.MAX_POSITIONS[md], allowed_stocks(self.cfg))
         if reduced:
             max_pos = min(max_pos, PB.MAX_POSITIONS["defensive"])
-        if session == "premarket" and PB.PREMARKET_WINDOW[0] <= self._et_hm() < PB.PREMARKET_WINDOW[1]:
+        if session == "premarket" and PB.starter_from(self._pm_anchor()) <= self._et_hm() < PB.PREMARKET_WINDOW[1]:
             max_pos = max(max_pos, PB.PREMARKET_STARTERS)
         if len(self.state["positions"]) >= max_pos:
             return

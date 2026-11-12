@@ -146,6 +146,14 @@ def stabilized(st: dict, px: float | None, t: float, regular: bool, cycle: str) 
 ORB_UNTIL_HM = 11 * 60
 ORB_MAX_RISK_PCT = 3.0
 PREMARKET_WINDOW = (9 * 60 + 20, 9 * 60 + 30)
+PREMARKET_STRONG_FROM = 9 * 60               # (r93) 9:00-9:29 macro >= TIER_STRONG_PM: starters from 9:00
+PM_EARLY_UNTIL, PM_EARLY_MAX_POS = 8 * 60, 2  # (r93) 4:00-8:00: at most 2 positions opened in premarket
+PM_RISKOFF_MAX_POS = 1                       # (r93) 9:00-9:29 macro <= TIER_RISKOFF: at most 1
+
+
+def starter_from(pm: float | None) -> int:
+    """(r93) When premarket gap starters begin: 9:00 on a strong premarket reading, else 9:20."""
+    return PREMARKET_STRONG_FROM if pm is not None and pm >= TIER_STRONG_PM else PREMARKET_WINDOW[0]
 # (r79) exits are signals only, no time limits (user, 11-11): profit-lock ladder + market rollover trail
 LOCK_BE_AT, LOCK_BE_KEEP = 2.0, 0.2         # best gain >= 2%: stop at entry +0.2% (a +2% trade never becomes a loss)
 LOCK_AT, LOCK_KEEP = 3.0, 0.7               # best gain >= 3%: keep 70% of the best gain (ARM 11-11: no shake-out)
@@ -179,9 +187,12 @@ POLICIES = {
     # opening trades (name kept for the shadow history): structural stop (range/dip low, max -3%), then the
     # profit-lock ladder and the rollover trail; r79: no longer sold at 15:55
     "hold_close": {"stop_pct": ORB_MAX_RISK_PCT},
+    # (r93) premarket: hold into the open with a -1% stop (+ profit lock); from 10:00 in regular hours judged
+    # like patient (cut <= -0.5%, trail 1%). Shadow 11-11 premarket: hold-to-open +0.48%/trade, fast_ext -0.27%.
+    "pm_hold": {"stop_pct": 1.0, "after_hm": 10 * 60},
 }
 CANDIDATES = {"momentum": ["patient", "fast", "fast_ext", "ext_slow"],
-              "defensive": ["fast", "fast_ext", "patient", "ext_slow"],
+              "defensive": ["fast", "fast_ext", "patient", "ext_slow", "pm_hold"],
               "orb": ["hold_close", "patient"], "premarket": ["hold_close", "patient"],
               "dip": ["hold_close", "patient"]}
 
@@ -193,6 +204,8 @@ def default_policy(kind: str, group: str, window: str | None = None) -> str:
         return "patient"
     if group != "regular" and window == "overnight":
         return "ext_slow"                       # (r91)
+    if group != "regular" and window == "premarket":
+        return "pm_hold"                        # (r93)
     return "fast" if group == "regular" else "fast_ext"
 
 
@@ -226,10 +239,12 @@ def policy_exit(name: str, entry: float, px: float, held_min: float, now_hm: int
     if lock is not None and px <= lock:
         return (f"profit lock {lock:.2f} hit ({ret:+.2f}%, best {(ps['best'] / entry - 1) * 100:+.2f}%"
                 + (", market rolling over)" if roll else ")"))
-    if name == "hold_close":
+    if name in ("hold_close", "pm_hold"):
         stop = stop_px or entry * (1 - P["stop_pct"] / 100)
         if px <= stop:
             return f"stop {stop:.2f} hit ({ret:+.2f}%)"
+        if name == "pm_hold" and regular_now and now_hm >= P["after_hm"]:
+            return policy_exit("patient", entry, px, 10 ** 6, now_hm, ps.setdefault("after", {}), roll=roll)
         return None
     if held_min < P["judge"]:
         if ret <= P["emerg"]:
@@ -288,15 +303,18 @@ def context_key(kind: str, group: str, daytype: str) -> str:
     return f"{kind}|{group}|{daytype}"
 
 
+OWN_CONTEXT_WINDOWS = ("overnight", "premarket")   # (r91/r93) tuned on their own shadows
+
+
 def choose(kind: str, group: str, daytype: str, shadow_recs: list, window: str | None = None) -> tuple[str, str]:
     """Live exit policy for a context: the default, unless an alternative's recent shadow average beats it
     by SWITCH_MARGIN with MIN_SAMPLES each. (r91) Overnight outside regular hours is its own context.
     Returns (policy, reason)."""
     dflt = default_policy(kind, group, window)
-    on = group != "regular" and window == "overnight"
+    on = group != "regular" and window in OWN_CONTEXT_WINDOWS
     recs = [r for r in shadow_recs if r.get("info", {}).get("kind") == kind and r["info"].get("group") == group
             and r["info"].get("daytype") == daytype
-            and (not on or r["info"].get("window") == "overnight")][-RECENT:]
+            and (not on or r["info"].get("window") == window)][-RECENT:]
 
     def avg(p):
         v = [r["res"][p] for r in recs if r.get("res", {}).get(p) is not None]
