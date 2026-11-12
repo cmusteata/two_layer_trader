@@ -1233,7 +1233,7 @@ class LearnTrader:
         if not cands:
             log("learn_pick", result=f"no stock trading actively enough now ({len(thin)} too thin)", session=session)
             return []
-        pre, reentry = [], set()
+        pre, reentry, lower_re = [], set(), set()
         cyc = cycle_of(self.clock())
         for sym in cands:
             m = momentum(bars.get(sym) or [])
@@ -1259,6 +1259,8 @@ class LearnTrader:
                 if not won and not lower and hi_exit is not None and (hi_now is None or hi_now <= hi_exit):
                     continue
                 reentry.add(sym)
+                if lower and not won:
+                    lower_re.add(sym)
             if m:
                 pre.append(((bool(m.get("on")), bool(m.get("pullback")), m.get("rel_volume") or 0), sym))
         pre.sort(reverse=True)
@@ -1325,7 +1327,7 @@ class LearnTrader:
         out = []
         for sc, sym, c, day, vs in scored[:max(1, n)]:
             self._picks()[sym] = {"symbol": sym, "at": self.clock(), "score": round(sc, 2), "context": c,
-                                  "reentry": sym in reentry, "day_pct": round(day, 2) if day is not None else None,
+                                  "reentry": sym in reentry, "lower_reentry": sym in lower_re, "day_pct": round(day, 2) if day is not None else None,
                                   "vs_spy": round(vs, 2) if vs is not None else None}
             out.append(sym)
             log("learn_pick", ticker=sym, score=round(sc, 2), scanned=len(cands) + len(thin), too_thin=len(thin),
@@ -1629,7 +1631,11 @@ class LearnTrader:
             self._save()
             return
         recent = [t_ for t_ in self.state.get("buy_times", []) if self.clock() - t_ < PACE_WINDOW_MIN * 60]
-        if len(recent) >= PACE_MAX_BUYS:                # (B) pacing
+        # (r96, user) cautious day: a lower re-entry after a stop replaces a closed position, not a new bet
+        skip_pace = bool(pk.get("lower_reentry")) and session == "regular" and self._cautious()
+        if skip_pace and len(recent) >= PACE_MAX_BUYS:
+            log("pace_skipped", ticker=sym, why="cautious-day re-entry >= 0.5% under the last exit (r96)")
+        if len(recent) >= PACE_MAX_BUYS and not skip_pace:                # (B) pacing
             if self.clock() - self.state.get("pace_logged", 0) > 300:
                 log("buy_paced", ticker=sym, why=f"{len(recent)} buys in the last {PACE_WINDOW_MIN} min: waiting")
                 self.state["pace_logged"] = self.clock()

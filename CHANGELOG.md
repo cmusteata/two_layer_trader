@@ -1,5 +1,8 @@
 # Changelog
 
+## r96 (2026-11-12)
+Cautious days: a re-entry after a losing exit that is >= 0.5% under the last exit (r95 reversal re-entry) skips the 2-buys-per-15-min pacing; it replaces a position just closed, not a new bet (`pick.lower_reentry`, event `pace_skipped`). NVDA 11-12: stopped 10:06, back under $159.98 at 10:08-10:11, then +2% to 10:17, while pacing blocked buys until 10:17. Other buys still wait.
+
 ## r95 (2026-11-12)
 Cautious days (user rule): risk-off opens, down and neutral day types, or a risk-off macro reading. Regular-hours longs always use the new `tight` exit (no self-tuning override): stop -0.3% from the first minute; not up after 2 min -> out ("no instant direction"); best >= +0.2% -> stop to break-even (+0.02%); best >= +0.4% -> trail 0.25% under the best; out after 30 min at most. Open patient/fast trades switch to tight when the day turns down or neutral. After a losing exit, a cautious-day re-entry needs the price >= 0.5% under the last exit and momentum back on (reversal); no new-high rule, not limited to once a day. Shadows score `tight` for every signal so it can be compared.
 

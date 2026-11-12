@@ -2818,6 +2818,20 @@ def _learnmode_tests(base, LM):
     tw.tick("regular", list(cx))
     check("two ready at the same moment: one buy per loop; pacing: a 3rd buy within 15 min waits, then goes",
           one == 2 and paced == 2 and len(mb2.positions()) == 3, f"{one},{paced},{len(mb2.positions())}")
+    tw.state["buy_times"] = [clock["t"] - 60, clock["t"] - 30]
+    tw.state["daytype"] = {"type": "down"}
+    cx["D"] = strong
+    tw.state.setdefault("picks", {}).setdefault("D", {"symbol": "D", "at": clock["t"], "score": 1, "context": strong})
+    tw.state["picks"]["D"]["lower_reentry"] = False
+    clock["t"] += 60
+    tw.tick("regular", list(cx))
+    held_back = "D" not in mb2.positions()
+    tw.state["picks"]["D"]["lower_reentry"] = True
+    tw.state["buy_times"] = [clock["t"] - 60, clock["t"] - 30]
+    clock["t"] += 60
+    tw.tick("regular", list(cx))
+    check("(r96) cautious day: a re-entry >= 0.5% under the last exit skips the 2-per-15-min pacing; other buys still wait",
+          held_back and "D" in mb2.positions(), f"{held_back} {list(mb2.positions())}")
     # r60: a time window with a losing record of its own allows at most 3 open positions
     b_, t2, _ = fresh({"H1": 20.0, "H2": 20.0, "H3": 20.0, "NEW": 10.0}, {"H1": 1, "H2": 1, "H3": 1})
     with open(LM.TRADES_FILE, "a") as f_:
