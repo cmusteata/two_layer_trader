@@ -10,6 +10,7 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
   learning. Never add rules that switch trading off; manage risk with size, number of positions, stops,
   order type and context-specific exits. Base changes on data (shadow trades, bar replays), not on one session.
 - Batch changes into one build.
+- Self-tests must never call live services (Robinhood, Yahoo): inject fakes (e.g. `overnight_reader`, loaders).
 - Never place, cancel, or modify orders, and never call Robinhood write tools yourself.
 - Do not start, stop, or restart the trader on your own. Only when the user asks for it in the conversation
   (e.g. "restart once committed", 2026-11-11): commit and push first, then `python -m trader restart`, and

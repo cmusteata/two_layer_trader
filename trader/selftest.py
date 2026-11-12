@@ -2053,6 +2053,54 @@ def playbook_tests(base):
         clock["t"] -= 300
     check("(r85) 20:00 day-change reset: no fake MAG7 shock; both 5-min macro readings logged",
           "mag7_shock" not in logged_m and logged_m.count("macro") == 2, str(logged_m))
+    # (r87) overnight direction score
+    from . import overnight as ONm
+    import pandas as _pd
+    from zoneinfo import ZoneInfo as _ZI
+    _ny_ = _ZI("America/New_York")
+    now_on = dt.datetime(2026, 11, 11, 21, 10, tzinfo=_ny_)
+    def _series(vals_times):
+        return _pd.Series([v for v, _ in vals_times], index=_pd.DatetimeIndex([t for _, t in vals_times]))
+    T_ = lambda d, h, m: dt.datetime(2026, 11, d, h, m, tzinfo=_ny_)
+    data_on = {"ES=F": _series([(7600, T_(11, 15, 55)), (7600, T_(11, 16, 0)), (7569, T_(11, 21, 0))]),
+               "NQ=F": _series([(25000, T_(11, 16, 0)), (24840, T_(11, 21, 0))]),
+               "RTY=F": _series([(2500, T_(11, 16, 0)), (2498, T_(11, 21, 0))]),
+               "GC=F": _series([(4000, T_(11, 16, 0)), (4030, T_(11, 21, 0))]),
+               "USDJPY=X": _series([(150, T_(11, 16, 0)), (149.5, T_(11, 21, 0))]),
+               "^N225": _series([(50000, T_(10, 1, 0)), (50300, T_(11, 21, 0))]),
+               "^HSI": _series([(26000, T_(10, 3, 0)), (25700, T_(11, 3, 0))])}
+    y_on, sk_on = ONm.yahoo_moves(now_on, loader=lambda sym: data_on.get(sym))
+    check("(r87) overnight: futures/FX/gold vs their 16:00 price, Nikkei vs its previous close, a closed market left out",
+          abs(y_on["ES"] - (7569 / 7600 - 1) * 100) < 1e-9 and abs(y_on["GOLD"] - 0.75) < 1e-9
+          and abs(y_on["NIKKEI"] - 0.6) < 1e-9 and "HANGSENG" not in y_on
+          and any("HANGSENG" in x for x in sk_on), f"{y_on} {sk_on}")
+
+    class OB:
+        quote_info = {}
+        def quotes(self, t):
+            OB.quote_info = {"SPY": {"price": 757.0, "bid": 756.97, "ask": 757.06, "age_seconds": 12, "reg_last": 759.79},
+                             "QQQ": {"price": 685.0, "bid": 684.9, "ask": 685.1, "age_seconds": 5, "reg_last": 690.0},
+                             "IWM": {"price": 282.7, "bid": 282.0, "ask": 283.0, "age_seconds": 900, "reg_last": 283.0}}
+            return {k: v["price"] for k, v in OB.quote_info.items()}
+    e_on, es_on = ONm.etf_moves(OB())
+    check("(r87) overnight ETFs: fresh bid/ask midpoint vs the 16:00 close; a 15-min-old quote is left out",
+          abs(e_on["SPY"] - ((756.97 + 757.06) / 2 / 759.79 - 1) * 100) < 1e-9 and "IWM" not in e_on
+          and any("IWM" in x for x in es_on), f"{e_on} {es_on}")
+    sc_on, v_on = ONm.score({**e_on, **y_on, "BTC": -0.1})
+    sc_few, _ = ONm.score({"SPY": -0.5, "QQQ": -0.7})
+    check("(r87) overnight score: index futures/ETFs down, gold up 0.75% = fear, yen strength -> risk-off; "
+          "fewer than 5 inputs -> unknown",
+          sc_on is not None and sc_on < -0.3 and v_on["GOLD"] == -1 and v_on["NIKKEI"] == 1 and sc_few is None,
+          f"{sc_on} {v_on}")
+    tro = trader(broker({"SPY": 600.0}, {"SPY": 600.0}))
+    tro.overnight_reader = lambda: {"score": -0.67, "votes": {}, "ch": {"ES": -0.41}, "left_out": [], "at": 0}
+    at(21, 10)
+    used_on = tro._macro_read()
+    at(10, 30)
+    used_reg = tro._macro_read()
+    check("(r87) outside regular hours the day type uses the overnight score; in regular hours the macro score",
+          used_on == -0.67 and used_reg != -0.67 and (tro.state.get("overnight") or {}).get("score") == -0.67,
+          f"{used_on} {used_reg}")
     # (r81) futures reopen at 18:00 ET
     def ro(seq):
         st_, out_ = {}, []

@@ -1603,6 +1603,16 @@ def cmd_macro():
     for line in MC.report(ch, breadth=breadth, spy_pct=spy, daytype=daytype, history=hist,
                           session=current_session()):
         print(line)
+    _hm = _dt.datetime.now(ZoneInfo("America/New_York"))
+    if not (9 * 60 + 30 <= _hm.hour * 60 + _hm.minute < 16 * 60):
+        from . import overnight as ON
+        print()
+        try:
+            for line in ON.report(ON.reading(b, btc=ch.get("BTC"), use_cache=False)):
+                print(line)
+            print("Outside regular hours the trader's day type uses this overnight score (r87).")
+        except Exception as e:
+            print(f"Overnight reading unavailable: {str(e)[:100]}")
 
 
 def cmd_mag7():

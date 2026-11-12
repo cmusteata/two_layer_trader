@@ -1,5 +1,8 @@
 # Changelog
 
+## r87 (2026-11-11)
+Overnight direction score (user: "need a reliable indicator for direction overnight"). After 16:00 the macro reading rested on 3-4 thin ETFs, a frozen VIX and a reference that switches at 20:00. New `overnight.py`: SPY/QQQ/IWM fresh bid/ask midpoints vs the 16:00 close (Robinhood's last regular-hours trade), ES/NQ/RTY futures, USD/JPY and gold vs their 16:00 price (Yahoo, ~10 min delayed), Nikkei/Hang Seng while they trade, bitcoin. Score needs 5+ inputs; stale inputs are left out and named. Outside regular hours the day type now uses it (regular macro stays recorded and still anchors the opening tier). Logged every 5 min (`overnight`), on shadow trades, and shown by `macro` after hours. First reading: -0.67 from 11 inputs.
+
 ## r86 (2026-11-11)
 Macro reliability (user: "is risk-off reliable?"). Overnight the reading used a 30-min-old HYG print (-3.2%, a risk-off vote) and the VIX, which stops updating at 16:15 (a stale risk-on vote). Now quotes older than 10 min, bid/ask spreads over 0.5% and VIX outside regular hours are left out; the log (`left_out`) and `macro` say what was left out and warn when the score rests on few votes.
 

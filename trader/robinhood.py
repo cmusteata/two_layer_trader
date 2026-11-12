@@ -799,12 +799,16 @@ class RobinhoodBroker(Broker):
                 if v:
                     cands.setdefault(sym, []).append((rank, _timestamp(d), key, v))
                     break
-        bids, asks, prevs = {}, {}, {}
+        bids, asks, prevs, regs = {}, {}, {}, {}
         for d, sym, path in _walk_ctx(data):
             if sym in tickers and not any(h in path.lower() for h in OLD_PRICE_HINTS):
                 b, a = _num(d, ["bid_price"]), _num(d, ["ask_price"])
                 if b and a:
                     bids[sym], asks[sym] = b, a
+                if "last_trade_price" in d and "last_non_reg_trade_price" in d:
+                    r_ = _num(d, ["last_trade_price"])     # (r87) the last regular-hours trade = the 16:00 close
+                    if r_:
+                        regs[sym] = r_
             if sym in tickers and ("adjusted_previous_close" in d or "previous_close" in d):
                 pc = _num(d, ["adjusted_previous_close", "previous_close"])
                 if pc:
@@ -822,7 +826,7 @@ class RobinhoodBroker(Broker):
             age = None if ts is None else max(0.0, __import__("time").time() - ts)
             self.quote_info[sym] = {"price": px, "field": key, "age_seconds": age,
                                     "bid": bids.get(sym), "ask": asks.get(sym), "t": __import__("time").time(),
-                                    "prev_close": prevs.get(sym)}
+                                    "prev_close": prevs.get(sym), "reg_last": regs.get(sym)}
             if age is not None and session_open and age > self.max_quote_age:
                 import time as _t
                 last = self._stale_logged.get(sym, 0)

@@ -698,6 +698,26 @@ class LearnTrader:
         log("macro", score=sc, side=MC.side(sc), mag7=m7, detail=MC.describe(ch)[:300],
             left_out=", ".join(MC.SKIPPED)[:200] or None)
         self.state["macro"]["logged"] = self.clock()
+        hm_ = self._et_hm()
+        if not (9 * 60 + 30 <= hm_ < 16 * 60):
+            # (r87) outside regular hours the day type uses the overnight direction score (futures, ETFs vs the
+            # 16:00 close, Asia, USD/JPY, gold, bitcoin) when it has >= 5 inputs; the regular macro score
+            # (thin overnight) stays recorded and still anchors the opening tier at 9:00-9:29
+            from . import overnight as ON
+            reader = getattr(self, "overnight_reader", None)
+            if reader is None and type(self.broker).__name__ == "RobinhoodBroker":
+                reader = lambda: ON.reading(self.broker, btc=ch.get("BTC"))
+            try:
+                on = reader() if reader else None
+            except Exception as e:
+                log("overnight_error", error=repr(e)[:120])
+                on = None
+            if on:
+                self.state["overnight"] = on
+                log("overnight", score=on["score"], side=MC.side(on["score"]), detail=ON.describe(on)[:300],
+                    left_out=", ".join(on["left_out"])[:200] or None, macro=sc, mag7=m7)
+                if on["score"] is not None:
+                    return on["score"]
         return sc
 
     def _policy_for(self, kind: str, group: str) -> str:
@@ -983,6 +1003,7 @@ class LearnTrader:
                     "macro": (self.state.get("macro") or {}).get("score"),
                     "macro_side": (self.state.get("macro") or {}).get("side"),
                     "mag7": (self.state.get("mag7") or {}).get("score"),
+                    "overnight": (self.state.get("overnight") or {}).get("score"),
                     "roll": bool(getattr(self, "_roll_on", False)),
                     "regime": regime, "group": kind, "window": window_of(self.clock()), "leader": bool(lead),
                     "day_pct": round(day, 2) if day is not None else None, "vs_spy": round(vs, 2) if vs is not None else None,
