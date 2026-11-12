@@ -1,5 +1,8 @@
 # Changelog
 
+## r86 (2026-11-11)
+Macro reliability (user: "is risk-off reliable?"). Overnight the reading used a 30-min-old HYG print (-3.2%, a risk-off vote) and the VIX, which stops updating at 16:15 (a stale risk-on vote). Now quotes older than 10 min, bid/ask spreads over 0.5% and VIX outside regular hours are left out; the log (`left_out`) and `macro` say what was left out and warn when the score rests on few votes.
+
 ## r85 (2026-11-11)
 Macro readings: every 5-min reading is now logged (was every 30 min or on a change of side, which looked irregular). At 20:00 Robinhood's day change restarts from today's close; that reset logged fake `mag7_shock` events (AMZN/META/TSLA at 20:07) and a jump to -0.60: MAG7 moves are now compared only within one cycle. Reading cost: ~3 read-only Robinhood calls per reading, no Claude cost.
 

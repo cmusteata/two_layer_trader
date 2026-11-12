@@ -91,8 +91,19 @@ def mag7_report(ch: dict, *, prices: dict | None = None, macro: float | None = N
     return lines
 
 
-def changes(broker) -> dict:
-    """% change vs the previous close for every macro instrument the broker can price."""
+MAX_AGE_SECONDS = 600            # (r86) a macro quote older than this is left out (HYG 11-11 20:30: 30 min old, -3.2%)
+MAX_SPREAD_PCT = 0.5             # ... and one whose bid/ask spread is wider than this
+SKIPPED: list = []               # instruments left out of the last reading, and why
+
+
+def changes(broker, session: str | None = "auto") -> dict:
+    """% change vs the previous close for every macro instrument the broker can price. (r86) Stale quotes
+    (> 10 min), wide spreads (> 0.5%) and VIX outside regular hours (the index stops updating at 16:15)
+    are left out, so a dead overnight print or a frozen VIX can't cast a vote."""
+    from .common import current_session
+    if session == "auto":
+        session = current_session()
+    SKIPPED.clear()
     out = {}
     try:
         q = broker.quotes(ETFS + MAG7) or {}           # one request (r82: MAG7 too)
@@ -101,11 +112,22 @@ def changes(broker) -> dict:
     info = getattr(broker, "quote_info", {}) or {}
     pcf = getattr(broker, "prev_close", None)
     for s in ETFS + MAG7:
-        px = (info.get(s) or {}).get("price") or q.get(s)        # macro readings may use a slightly old quote
-        pc = (info.get(s) or {}).get("prev_close") or (pcf(s) if pcf else None)
+        qi = info.get(s) or {}
+        px = qi.get("price") or q.get(s)
+        pc = qi.get("prev_close") or (pcf(s) if pcf else None)
+        age, bid, ask = qi.get("age_seconds"), qi.get("bid"), qi.get("ask")
+        if age is not None and age > MAX_AGE_SECONDS:
+            SKIPPED.append(f"{s} (quote {age / 60:.0f} min old)")
+            continue
+        if bid and ask and px and (ask - bid) / px * 100 > MAX_SPREAD_PCT:
+            SKIPPED.append(f"{s} (spread {(ask - bid) / px * 100:.1f}%)")
+            continue
         if px and pc:
             out[s] = (px / pc - 1) * 100
     for name, fn in (("VIX", "index_change"), ("BTC", "crypto_change")):
+        if name == "VIX" and session != "regular":
+            SKIPPED.append("VIX (index only updates in regular hours)")
+            continue
         f = getattr(broker, fn, None)
         if f:
             try:
@@ -204,6 +226,10 @@ def report(ch: dict, *, breadth: float | None = None, spy_pct: float | None = No
     else:
         lines.append(f"Score: {sc:+.2f}  ->  {side(sc).upper()}   ({on} risk-on, {off} risk-off, "
                      f"{len(votes) - on - off} neutral; score = average of the non-neutral votes)")
+    if SKIPPED:
+        lines.append(f"Left out of this reading (r86): {', '.join(SKIPPED)}")
+    if sc is not None and len(votes) < 6:
+        lines.append(f"Few instruments priced ({len(votes)}): the score rests on {len(votes)} votes; treat it as a rough read")
     m7, m7v = mag7_score(ch)
     if m7v:
         lines.append("MAG7 (own score, r82): " + ", ".join(f"{s} {ch[s]:+.2f}%" for s in MAG7 if s in ch)

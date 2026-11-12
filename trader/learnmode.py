@@ -695,7 +695,8 @@ class LearnTrader:
         self.state["macro"] = {"score": sc, "side": MC.side(sc), "ch": {k: round(v, 3) for k, v in ch.items()},
                                "votes": votes, "at": self.clock()}
         # (r85) every reading is logged (every 5 min; was every 30 min or on a change of side)
-        log("macro", score=sc, side=MC.side(sc), mag7=m7, detail=MC.describe(ch)[:300])
+        log("macro", score=sc, side=MC.side(sc), mag7=m7, detail=MC.describe(ch)[:300],
+            left_out=", ".join(MC.SKIPPED)[:200] or None)
         self.state["macro"]["logged"] = self.clock()
         return sc
 

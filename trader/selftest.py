@@ -1771,9 +1771,18 @@ def playbook_tests(base):
         def quotes(self, t): return {}
         def index_change(self, s_): return 6.0
         def crypto_change(self, p_): return -2.0
-    chm = MC.changes(MB())
-    check("macro readings: ETF quotes (even slightly old), VIX index change and bitcoin from the broker",
+    chm = MC.changes(MB(), session="regular")
+    check("macro readings: ETF quotes, VIX index change and bitcoin from the broker",
           abs(chm["SPY"] - 1 / 6) < 1e-6 and chm["VIX"] == 6.0 and chm["BTC"] == -2.0 and "HYG" in chm, str(chm))
+
+    class MB2(MB):
+        quote_info = {"SPY": {"price": 756.45, "prev_close": 759.81, "age_seconds": 17, "bid": 756.45, "ask": 756.52},
+                      "HYG": {"price": 74.85, "prev_close": 77.35, "age_seconds": 1840},
+                      "XLY": {"price": 121.0, "prev_close": 121.0, "age_seconds": 30, "bid": 120.0, "ask": 122.0}}
+    chn = MC.changes(MB2(), session="overnight")
+    check("(r86) overnight macro: a 30-min-old HYG print, a 1.7% spread and the frozen VIX are left out; fresh SPY counts",
+          "HYG" not in chn and "XLY" not in chn and "VIX" not in chn and "SPY" in chn and "BTC" in chn
+          and any("HYG" in x for x in MC.SKIPPED) and any("VIX" in x for x in MC.SKIPPED), f"{chn} {MC.SKIPPED}")
     # -- (r73) `python -m trader macro` report
     rt = "\n".join(MC.report(tue, breadth=0.3, spy_pct=-0.63, daytype="down",
                              history=[("09:25", -1.0, "risk-off")], session="premarket"))
