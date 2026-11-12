@@ -1,5 +1,8 @@
 # Changelog
 
+## r88 (2026-11-11)
+Overnight score gets live inputs (user request). Robinhood ETFs checked live at 21:20: VIXY, GLD, TLT, EWJ, EWY, FXI quote fresh overnight (UUP/FXY don't: 5 h old, 17%/1.5% wide). Added as live votes (VIXY = volatility, GLD = gold fear, TLT = flight to safety / yield spike, EWJ/EWY/FXI = Asia), VGK from 03:00 ET. Every live ETF needs a bid/ask, a quote <= 10 min old and a spread <= 0.5% (VIXY <= 1.2%), else it is left out and named. Yahoo futures stay as a separate cross-check (live-ETF score vs ES/NQ/RTY score: AGREE/DISAGREE); Yahoo gold is recorded only. Up to 17 inputs, 10 live.
+
 ## r87 (2026-11-11)
 Overnight direction score (user: "need a reliable indicator for direction overnight"). After 16:00 the macro reading rested on 3-4 thin ETFs, a frozen VIX and a reference that switches at 20:00. New `overnight.py`: SPY/QQQ/IWM fresh bid/ask midpoints vs the 16:00 close (Robinhood's last regular-hours trade), ES/NQ/RTY futures, USD/JPY and gold vs their 16:00 price (Yahoo, ~10 min delayed), Nikkei/Hang Seng while they trade, bitcoin. Score needs 5+ inputs; stale inputs are left out and named. Outside regular hours the day type now uses it (regular macro stays recorded and still anchors the opening tier). Logged every 5 min (`overnight`), on shadow trades, and shown by `macro` after hours. First reading: -0.67 from 11 inputs.
 

@@ -2082,16 +2082,42 @@ def playbook_tests(base):
                              "QQQ": {"price": 685.0, "bid": 684.9, "ask": 685.1, "age_seconds": 5, "reg_last": 690.0},
                              "IWM": {"price": 282.7, "bid": 282.0, "ask": 283.0, "age_seconds": 900, "reg_last": 283.0}}
             return {k: v["price"] for k, v in OB.quote_info.items()}
-    e_on, es_on = ONm.etf_moves(OB())
+    e_on, es_on = ONm.etf_moves(OB(), now_on)
     check("(r87) overnight ETFs: fresh bid/ask midpoint vs the 16:00 close; a 15-min-old quote is left out",
           abs(e_on["SPY"] - ((756.97 + 757.06) / 2 / 759.79 - 1) * 100) < 1e-9 and "IWM" not in e_on
           and any("IWM" in x for x in es_on), f"{e_on} {es_on}")
-    sc_on, v_on = ONm.score({**e_on, **y_on, "BTC": -0.1})
+    sc_on, v_on = ONm.score({**e_on, **y_on, "BTC": -0.1, "GLD": 0.7, "VIXY": 1.62, "TLT": 0.1})
     sc_few, _ = ONm.score({"SPY": -0.5, "QQQ": -0.7})
-    check("(r87) overnight score: index futures/ETFs down, gold up 0.75% = fear, yen strength -> risk-off; "
-          "fewer than 5 inputs -> unknown",
-          sc_on is not None and sc_on < -0.3 and v_on["GOLD"] == -1 and v_on["NIKKEI"] == 1 and sc_few is None,
-          f"{sc_on} {v_on}")
+    check("(r87/r88) overnight score: index futures/ETFs down, GLD up 0.7% = fear, VIXY +1.6% = fear, yen strength "
+          "-> risk-off; Yahoo gold recorded only; fewer than 5 inputs -> unknown",
+          sc_on is not None and sc_on < -0.3 and v_on["GLD"] == -1 and v_on["VIXY"] == -1 and v_on["TLT"] == 0
+          and "GOLD" not in v_on and v_on["NIKKEI"] == 1 and sc_few is None, f"{sc_on} {v_on}")
+
+    class OB2:
+        quote_info = {}
+        asked = []
+        def quotes(self, t):
+            OB2.asked = list(t)
+            base = {"price": 100.0, "bid": 99.99, "ask": 100.01, "age_seconds": 5, "reg_last": 100.5}
+            OB2.quote_info = {k: dict(base) for k in t}
+            OB2.quote_info["VIXY"] = {**base, "bid": 99.5, "ask": 100.5}          # 1.0% wide: allowed for VIXY
+            OB2.quote_info["EWY"] = {**base, "bid": 99.5, "ask": 100.5}           # 1.0% wide: left out
+            return {k: 100.0 for k in t}
+    _, _ = ONm.etf_moves(OB2(), dt.datetime(2026, 11, 11, 21, 0, tzinfo=_ny_))
+    evening_vgk = "VGK" in OB2.asked
+    e2, s2 = ONm.etf_moves(OB2(), dt.datetime(2026, 11, 12, 3, 30, tzinfo=_ny_))
+    check("(r88) live ETFs: VGK only from 03:00; VIXY may be 1.0% wide, any other ETF that wide is left out; all 10 live",
+          not evening_vgk and "VGK" in e2 and "VIXY" in e2 and "EWY" not in e2 and any("EWY (spread" in x for x in s2)
+          and len(e2) == 9, f"{evening_vgk} {sorted(e2)} {s2}")
+    ON_saved = dict(ONm._cache)
+    ONm._cache.update({"t": 0.0, "val": None})
+    r_on = ONm.reading(OB2(), btc=0.2, now=now_on,
+                       loader=lambda sym: data_on.get(sym), use_cache=False)
+    ONm._cache.clear(); ONm._cache.update(ON_saved)
+    rep_on = "\n".join(ONm.report(r_on))
+    check("(r88) cross-check: live-ETF score vs Yahoo-futures score with AGREE/DISAGREE; live inputs counted",
+          r_on["n_live"] >= 8 and r_on["futures_score"] is not None and "Cross-check: live ETFs" in rep_on
+          and "(live)" in rep_on and "(Yahoo)" in rep_on, rep_on[-400:])
     tro = trader(broker({"SPY": 600.0}, {"SPY": 600.0}))
     tro.overnight_reader = lambda: {"score": -0.67, "votes": {}, "ch": {"ES": -0.41}, "left_out": [], "at": 0}
     at(21, 10)

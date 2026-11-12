@@ -15,12 +15,19 @@ from __future__ import annotations
 import datetime as dt
 import time
 
-ETFS = ["SPY", "QQQ", "IWM"]
+ETFS = ["SPY", "QQQ", "IWM", "VIXY", "GLD", "TLT", "EWJ", "EWY", "FXI"]   # live on Robinhood overnight (r88)
+EUROPE = ["VGK"]                  # (r88) from 03:00 ET, once Europe trades
+EUROPE_FROM_HM = 3 * 60
+SPREAD_CAP = {"VIXY": 1.2}        # VIXY quotes ~1% wide overnight; everything else must be <= MAX_SPREAD_PCT
 YAHOO = {"ES": "ES=F", "NQ": "NQ=F", "RTY": "RTY=F", "GOLD": "GC=F", "USDJPY": "USDJPY=X",
          "NIKKEI": "^N225", "HANGSENG": "^HSI"}
 VOTE = {"SPY": 0.1, "QQQ": 0.1, "IWM": 0.1, "ES": 0.1, "NQ": 0.1, "RTY": 0.1, "NIKKEI": 0.3, "HANGSENG": 0.3,
-        "USDJPY": 0.2, "BTC": 1.0}
-GOLD_FEAR_PCT = 0.5
+        "EWJ": 0.3, "EWY": 0.3, "FXI": 0.3, "VGK": 0.3, "USDJPY": 0.2, "BTC": 1.0}
+GOLD_FEAR_PCT = 0.5               # GLD up more than this = fear (gold down says little)
+VIXY_PCT = 1.5                    # VIXY up more = fear, down more = calm
+TLT_SAFETY_PCT, TLT_SPIKE_PCT = 0.3, 0.5   # TLT up = flight to safety; TLT sharply down = yield spike (both risk-off)
+LIVE = set(ETFS) | set(EUROPE)
+FUTURES_XCHECK = ["ES", "NQ", "RTY"]
 MIN_PRICED = 5
 MAX_ETF_AGE = 600                 # Robinhood quote freshness (s)
 MAX_BAR_AGE = 40 * 60             # Yahoo bars are ~10 min delayed; older than this = not trading now
@@ -34,15 +41,19 @@ def _ny(ts=None):
     return (dt.datetime.now(dt.timezone.utc) if ts is None else ts).astimezone(ZoneInfo("America/New_York"))
 
 
-def etf_moves(broker) -> tuple[dict, list]:
-    """SPY/QQQ/IWM: fresh midpoint vs the last regular-hours trade. Returns (changes %, left out)."""
+def etf_moves(broker, now=None) -> tuple[dict, list]:
+    """Live ETFs: fresh bid/ask midpoint vs the last regular-hours trade (the 16:00 close). Quotes older than
+    10 min or wider than the spread cap are left out. VGK only from 03:00 ET. Returns (changes %, left out)."""
     out, skipped = {}, []
+    t = _ny(now)
+    hm = t.hour * 60 + t.minute
+    syms = ETFS + (EUROPE if EUROPE_FROM_HM <= hm < 16 * 60 else [])
     try:
-        broker.quotes(ETFS)
+        broker.quotes(syms)
     except Exception as e:
         return {}, [f"ETFs ({str(e)[:40]})"]
     info = getattr(broker, "quote_info", {}) or {}
-    for s in ETFS:
+    for s in syms:
         qi = info.get(s) or {}
         ref, bid, ask, age = qi.get("reg_last"), qi.get("bid"), qi.get("ask"), qi.get("age_seconds")
         px = (bid + ask) / 2 if bid and ask else qi.get("price")
@@ -50,7 +61,9 @@ def etf_moves(broker) -> tuple[dict, list]:
             skipped.append(f"{s} (no price)")
         elif age is not None and age > MAX_ETF_AGE:
             skipped.append(f"{s} (quote {age / 60:.0f} min old)")
-        elif bid and ask and (ask - bid) / px * 100 > MAX_SPREAD_PCT:
+        elif not (bid and ask):
+            skipped.append(f"{s} (no bid/ask)")
+        elif (ask - bid) / px * 100 > SPREAD_CAP.get(s, MAX_SPREAD_PCT):
             skipped.append(f"{s} (spread {(ask - bid) / px * 100:.1f}%)")
         else:
             out[s] = (px / ref - 1) * 100
@@ -111,26 +124,44 @@ def score(ch: dict) -> tuple[float | None, dict]:
     for k, th in VOTE.items():
         if k in ch:
             votes[k] = 1 if ch[k] > th else -1 if ch[k] < -th else 0
-    if "GOLD" in ch:
-        votes["GOLD"] = -1 if ch["GOLD"] > GOLD_FEAR_PCT else 0
+    if "GLD" in ch:
+        votes["GLD"] = -1 if ch["GLD"] > GOLD_FEAR_PCT else 0
+    if "VIXY" in ch:
+        votes["VIXY"] = -1 if ch["VIXY"] > VIXY_PCT else 1 if ch["VIXY"] < -VIXY_PCT else 0
+    if "TLT" in ch:
+        votes["TLT"] = -1 if (ch["TLT"] > TLT_SAFETY_PCT or ch["TLT"] < -TLT_SPIKE_PCT) else 0
     if len(votes) < MIN_PRICED:
         return None, votes
     active = [v for v in votes.values() if v]
     return (round(sum(active) / len(active), 2) if active else 0.0), votes
 
 
+def _avg(votes: dict, keys) -> float | None:
+    v = [votes[k] for k in keys if k in votes]
+    if not v:
+        return None
+    a = [x for x in v if x]
+    return round(sum(a) / len(a), 2) if a else 0.0
+
+
 def reading(broker, btc: float | None = None, now=None, loader=None, use_cache: bool = True) -> dict:
     """The overnight reading: {score, votes, ch, left_out, at}. Cached ~5 min (one Yahoo download)."""
     if use_cache and _cache["val"] and time.time() - _cache["t"] < CACHE_SECONDS:
         return _cache["val"]
-    ch, skipped = etf_moves(broker)
+    ch, skipped = etf_moves(broker, now)
     y, s2 = yahoo_moves(now, loader)
     ch.update(y)
     skipped += s2
     if btc is not None:
         ch["BTC"] = btc
     sc, votes = score(ch)
+    live_sc = _avg(votes, [k for k in votes if k in LIVE or k == "BTC"])
+    fut_sc = _avg(votes, FUTURES_XCHECK)
     val = {"score": sc, "votes": votes, "ch": {k: round(v, 3) for k, v in ch.items()}, "left_out": skipped,
+           "live_score": live_sc, "futures_score": fut_sc,
+           "n_live": sum(1 for k in votes if k in LIVE), "n_total": len(votes),
+           "agree": (None if live_sc is None or fut_sc is None or live_sc == 0 or fut_sc == 0
+                     else (live_sc > 0) == (fut_sc > 0)),
            "at": time.time()}
     _cache.update({"t": time.time(), "val": val})
     return val
@@ -138,18 +169,22 @@ def reading(broker, btc: float | None = None, now=None, loader=None, use_cache: 
 
 def describe(r: dict) -> str:
     ch = r.get("ch") or {}
-    order = ["ES", "NQ", "RTY", "SPY", "QQQ", "IWM", "NIKKEI", "HANGSENG", "USDJPY", "GOLD", "BTC"]
+    order = ["SPY", "QQQ", "IWM", "VIXY", "GLD", "TLT", "EWJ", "EWY", "FXI", "VGK", "ES", "NQ", "RTY", "NIKKEI",
+             "HANGSENG", "USDJPY", "GOLD", "BTC"]
     return ", ".join(f"{k} {ch[k]:+.2f}%" for k in order if k in ch)
 
 
 def report(r: dict) -> list[str]:
     sc, votes, ch = r.get("score"), r.get("votes") or {}, r.get("ch") or {}
     mark = {1: "risk-on ", -1: "risk-off", 0: "neutral "}
-    lines = ["Overnight direction (r87): moves since the 16:00 close", "",
+    lines = ["Overnight direction (r88): moves since the 16:00 close", "",
              f"{'Input':<10} {'Move':>8}  Vote"]
-    for k in ["ES", "NQ", "RTY", "SPY", "QQQ", "IWM", "NIKKEI", "HANGSENG", "USDJPY", "GOLD", "BTC"]:
+    for k in ["SPY", "QQQ", "IWM", "VIXY", "GLD", "TLT", "EWJ", "EWY", "FXI", "VGK", "ES", "NQ", "RTY", "NIKKEI",
+              "HANGSENG", "USDJPY", "GOLD", "BTC"]:
         if k in ch:
-            lines.append(f"{k:<10} {ch[k]:>+7.2f}%  {mark[votes.get(k, 0)]}")
+            src = "live" if k in LIVE else "24/7" if k == "BTC" else "Yahoo"
+            vote = mark[votes[k]] if k in votes else "recorded"
+            lines.append(f"{k:<10} {ch[k]:>+7.2f}%  {vote}  ({src})")
     if r.get("left_out"):
         lines.append(f"Left out: {', '.join(r['left_out'])}")
     on = sum(v > 0 for v in votes.values())
@@ -157,5 +192,12 @@ def report(r: dict) -> list[str]:
     lines.append("")
     lines.append(f"Overnight score: {sc:+.2f}  ({on} risk-on, {off} risk-off, {len(votes) - on - off} neutral)"
                  if sc is not None else f"Overnight score: unknown (only {len(votes)} inputs priced; {MIN_PRICED} needed)")
-    lines.append("Futures/Asia/FX/gold are Yahoo prices (~10 min delayed); ETFs are live Robinhood midpoints.")
+    ls_, fs_ = r.get("live_score"), r.get("futures_score")
+    if ls_ is not None or fs_ is not None:
+        ag = {True: "AGREE", False: "DISAGREE", None: "no clear call from one side"}[r.get("agree")]
+        lines.append(f"Cross-check: live ETFs {ls_ if ls_ is None else format(ls_, '+.2f')} "
+                     f"({r.get('n_live', 0)} live of {r.get('n_total', 0)} inputs) vs Yahoo futures "
+                     f"{fs_ if fs_ is None else format(fs_, '+.2f')} -> {ag}")
+    lines.append("Live = Robinhood bid/ask midpoints (<= 10 min old, spread <= 0.5%, VIXY <= 1.2%); Yahoo ~10 min delayed;"
+                 " GOLD (Yahoo) is recorded only (GLD votes).")
     return lines
