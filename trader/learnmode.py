@@ -1445,10 +1445,15 @@ class LearnTrader:
             return                                       # (r80) risk-off open: wait for QQQ to stop drifting
         if self._reopen_wait(session):
             return                                       # (r81) 18:00 futures reopen: wait for the dip to prove fake
-        want = min(self.max_picks(), max_pos - len(self.state["positions"]))
+        boost = PB.morning_boost(self._et_hm(), md, session)
+        want = min(PB.MORNING_MAX_PICKS if boost else self.max_picks(), max_pos - len(self.state["positions"]))
+        if boost and not getattr(self, "_morning_logged", None) == cycle_of(self.clock()):
+            log("morning_boost", picks=PB.MORNING_MAX_PICKS, rescan_s=PB.MORNING_RESCAN_SECONDS,
+                why="10:00-11:30 on an up/neutral day: more candidates watched (user, r94)")
+            self._morning_logged = cycle_of(self.clock())
         if len(picks) < want and self.clock() >= getattr(self, "_next_scan", 0):
             if not self.pick_many(candidates, session, want - len(picks)):
-                self._next_scan = self.clock() + PICK_RESCAN_SECONDS
+                self._next_scan = self.clock() + (PB.MORNING_RESCAN_SECONDS if boost else PICK_RESCAN_SECONDS)
         n0 = len(self.state["positions"])
         for sym in sorted(picks, key=lambda s_: -(picks[s_].get("score") or 0)):
             if sym in picks:

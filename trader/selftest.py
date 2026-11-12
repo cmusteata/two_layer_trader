@@ -1917,6 +1917,10 @@ def playbook_tests(base):
     check("(r93) premarket pm_hold: only a -1% stop before 10:00 (no 3-min cut); from 10:00 judged like patient (cut -0.5%, trail 1%)",
           p1 is None and p2.startswith("stop") and p3 is None and p4.startswith("cut") and p5 is None
           and p6.startswith("trailing"), str([p1, p2, p3, p4, p5, p6]))
+    check("(r94) morning boost: 10:00-11:30 regular hours on up/neutral days only (not down days, not 9:45 or 11:30)",
+          PB.morning_boost(10 * 60, "full", "regular") and PB.morning_boost(11 * 60 + 29, "full", "regular")
+          and not PB.morning_boost(11 * 60 + 30, "full", "regular") and not PB.morning_boost(9 * 60 + 45, "full", "regular")
+          and not PB.morning_boost(10 * 60 + 30, "defensive", "regular") and not PB.morning_boost(10 * 60 + 30, "full", "premarket"))
     check("(r93) gap starters from 9:00 on a strong premarket reading (>= +0.6), else 9:20",
           PB.starter_from(0.7) == 9 * 60 and PB.starter_from(0.4) == 9 * 60 + 20 and PB.starter_from(None) == 9 * 60 + 20)
 

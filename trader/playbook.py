@@ -62,6 +62,14 @@ def update_daytype(st: dict, reading: str, cycle: str) -> tuple[str, bool]:
 
 # ---------------------------------------------------------------- modes and limits
 MAX_POSITIONS = {"full": 15, "defensive": 3}
+# (r94, user: trade more at 10:00-11:30) on up/neutral days the morning window watches twice the candidates and
+# rescans twice as often. Down / risk-off days are unchanged (11-10 morning: 13 trades -$8.55).
+MORNING = (10 * 60, 11 * 60 + 30)
+MORNING_MAX_PICKS, MORNING_RESCAN_SECONDS = 10, 30
+
+
+def morning_boost(hm: int, md: str, session: str | None) -> bool:
+    return session == "regular" and md == "full" and MORNING[0] <= hm < MORNING[1]
 PREMARKET_STARTERS = 3                      # premarket positioning: the 3 strongest gappers
 GAP_MIN_PCT = 1.0
 ORB_RANGE_MIN = 15                          # (r79) opening range 9:30-9:45 (5 min: the opening dip hit 6 stops on 11-11)

@@ -1,5 +1,8 @@
 # Changelog
 
+## r94 (2026-11-12)
+Trade more at 10:00-11:30 (user request). On up/neutral days in regular hours, 10:00-11:30 watches up to 10 candidates (was 5) and rescans every 30 s when none qualifies (was 60 s); event `morning_boost`. Entry rules, exits and the 15-position limit are unchanged; down/risk-off days unchanged (11-10 morning: 13 trades -$8.55). Evidence is mixed (morning live: 11-09 -$2.88, 11-10 -$8.55, 11-11 +$15.25; shadow hold 120m +0.72%/trade, n=20) - recheck by day type.
+
 ## r93 (2026-11-12)
 Premarket (user: build r93). Evidence is thin (shadow: 11-11 only, 31 signals; live: 2 mornings), so each rule is logged and checked against tracked signals. (1) New exit `pm_hold` is the default for premarket momentum entries: -1% stop + profit lock until 10:00, then judged like patient (cut <= -0.5%, trail 1%). Shadow 11-11: hold-to-open +0.48%/trade vs fast_ext -0.27% (correction to r91, which said premarket shadows favoured fast_ext: they only beat the 15-60 min holds). Premarket is its own self-tuning context. (2) Entry filter as overnight (volume < 1.5x, < 1.5 ATR above VWAP) with a 0.3% spread cap (`premarket_entry_filter`). (3) 4:00-8:00: at most 2 positions opened in premarket (`premarket_cap`). (4) No second try after a losing exit this cycle. (5) Gap starters from 9:00 when the 9:00-9:29 macro reading is >= +0.6 (else 9:20); a reading <= -0.5 caps premarket positions at 1. Shadow `info.on_filter` now also tags premarket signals.
 
