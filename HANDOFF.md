@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.11-r82)
+# Two-Layer Trader: Handoff (version 2026.11.11-r83)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -23,7 +23,7 @@ Updating: Claude Code edits the repository in place; the trader is restarted wit
 
 ## Everyday commands
 `start` (always live, Claude Code first, API backup; no options; refuses if one is running), `restart` (stop + start; after a build), `stop`, `python -m trader` (status), `watch` (live feed),
-`why` (today: picks, buys by kind, exits by reason, failed orders), `macro` (r73: fresh read-only macro reading; r74: retries, falls back to the trader's last saved reading if Robinhood is unreachable: each indicator's vote, score, day type it points to alone and with fresh breadth, trader's day type, today's logged readings), `show [YYYY-MM-DD]` (what was learned this cycle vs the previous one: results, weight changes, signal results, new lessons, plan check), `stop`, `report`, `lessons`, `bars --live` (read-only Robinhood bars check). `macro` also shows the MAG7 names and their score (r82).
+`why` (today: picks, buys by kind, exits by reason, failed orders), `macro` (r73: fresh read-only macro reading; r74: retries, falls back to the trader's last saved reading if Robinhood is unreachable: each indicator's vote, score, day type it points to alone and with fresh breadth, trader's day type, today's logged readings), `show [YYYY-MM-DD]` (what was learned this cycle vs the previous one: results, weight changes, signal results, new lessons, plan check), `stop`, `report`, `lessons`, `bars --live` (read-only Robinhood bars check). `macro` also shows the MAG7 names and their score (r82). `mag7` (r83): MAG7 only, fresh read-only quotes: each name's price/day change/vote, MAG7 score vs macro score, today's `mag7_shock` events and logged readings; falls back to the trader's last reading if Robinhood is unreachable.
 
 ## Standing instruction (2026-11-10)
 Improve the trader on my own: analyse, decide, build, ship without asking. Trade every day and every session; never add rules that switch trading off; manage risk by size, positions, stops, order type, context exits.
@@ -74,7 +74,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Trade
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-11 evening; r82 running, restarted by Claude at the user's request)
+## Current state (2026-11-11 evening; r83 running, restarted by Claude at the user's request)
 - 11-11 evening: 6 pm reopen, QQQ ref 684.68, low 682.73 (-0.28%), buys resumed. Rebuilt 17:55 macro on 7 evenings did NOT predict fake reopen dips (3 of 4 reclaimed evenings were risk-off; 2 of 3 strong risk-on evenings drifted) -> r81 stays macro-independent. MAG7 at ~19:00: -0.14 (NVDA -4.81%, META -2.48%, MSFT -2.35%; AAPL/GOOGL/TSLA +2-3%); macro +0.14 mixed.
 - 11-11 after hours: Robinhood API returned 502 errors from ~5:30 pm; an MSTR sell failed for 5 min (-$2.19). Today 86 trades, realized +$3.91; 206 closed overall, net -$6.21.
 - 11-11 session (8 pm-4 pm, up day, macro risk-on): 83 trades +$6.43; open profit peaked +$18.39 at 12:56 pm, ~$12 melted after QQQ rolled over (~2 pm). By window: overnight 41 trades -$0.97 (spread), premarket +$0.50, 9:30-10 -$5.19 (6 breakouts stopped in the opening dip; ORCL/COIN/NVDA later +$2.7-4.7), 10-14 +$12.51 (120-min exits near their best), after 2 pm late patient entries -$3.30. ARM +$9.85 (best +$14.66 at 12:55, held to 15:55). Replays on 5-min bars: QQQ-rollover exit -> open positions +$7.52 -> +$13.6 (ARM +$12.37); a 1.5% / 2xATR trail shakes ARM out at +$2-3; "keep 50% once +1.5%" cut the day's winners from +$18.35 to +$7.91 (hence the 2%/3% thresholds). Shadow 11-11 (169): 10-11:30 entries best (hold 120m +0.72%), 9:30-10 negative under every rule (n=32), afternoon negative (n=5), overnight/premarket hold-to-close best (+0.35/+0.48%).

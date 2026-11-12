@@ -1,5 +1,8 @@
 # Changelog
 
+## r83 (2026-11-11)
+New command `python -m trader mag7` (user request): MAG7 only. Fresh read-only quotes for AAPL, MSFT, NVDA, GOOGL, AMZN, META, TSLA: price, day change and vote per name, the MAG7 score next to the macro score (agree/disagree), today's news shocks and logged MAG7 readings. Falls back to the trader's last saved reading when Robinhood is unreachable.
+
 ## r82 (2026-11-11)
 MAG7 tracked as its own score (user: the 7 largest stocks can move the market like a macro indicator; NVDA dropped on news after 18:00 today). AAPL, MSFT, NVDA, GOOGL, AMZN, META, TSLA are fetched with the macro ETFs; score = average vote (+/-0.3% on the day); a >= 1.5-point move within 15 min logs `mag7_shock`. Recorded with macro on macro/day_type/open_tier/reopen events and every shadow trade (with the rollover flag) so both are compared by context; `macro` shows it. Not used in decisions until the data supports it. CLAUDE.md: restarting is allowed when the user asks (commit first, verify the running version); builds update CLAUDE.md when the routine changes.
 

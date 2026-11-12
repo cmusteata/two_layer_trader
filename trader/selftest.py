@@ -2003,6 +2003,14 @@ def playbook_tests(base):
     rep_ = MC7.report({"SPY": 0.5, "QQQ": 0.6, "IWM": 0.3, "NVDA": -2.1, "AAPL": 0.5, "MSFT": 0.4, "META": 0.1})
     check("(r82) `macro` shows the MAG7 names and their own score", any("MAG7" in l and "NVDA -2.10%" in l for l in rep_),
           str([l for l in rep_ if "MAG7" in l]))
+    r7 = MC7.mag7_report({"AAPL": 2.0, "MSFT": -2.5, "NVDA": -4.6, "GOOGL": 2.1, "AMZN": -1.5, "META": -2.7, "TSLA": 1.8},
+                         prices={"NVDA": 161.12}, macro=0.33, shocks=[("18:20", "NVDA", -2.1, -4.6)],
+                         history=[("18:46", -0.14)], session="afterhours")
+    txt = "\n".join(r7)
+    check("(r83) `mag7` report: every name with its move and vote, score -0.14, macro side by side, today's shocks",
+          "NVDA      $161.12   -4.60%  down" in txt and "MAG7 score: -0.14" in txt and "disagree" in txt
+          and "18:20  NVDA -2.10 points" in txt and "18:46 -0.14" in txt, txt[:300])
+    check("(r83) `mag7` with no prices says so instead of failing", "No MAG7 prices" in MC7.mag7_report({})[-1])
     # (r81) futures reopen at 18:00 ET
     def ro(seq):
         st_, out_ = {}, []

@@ -8,6 +8,7 @@ Everyday use:
   python -m trader watch     live feed of what it's doing (Ctrl+C stops watching, not trading)
   python -m trader why       why it did or didn't trade today (blockers, skipped setups, errors)
   python -m trader macro     market direction now from macro indicators (fresh read-only reading)
+  python -m trader mag7      the 7 largest stocks now: each one's move, the MAG7 score, news shocks today
 
 Everything else below is optional, for inspection or manual control:
   symbol GRML | scan | setup | analyze | run | status | log | report | lessons | review |
@@ -23,7 +24,7 @@ import tempfile
 import threading
 import time
 
-COMMANDS = ("start", "restart", "watch", "why", "show", "macro", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
+COMMANDS = ("start", "restart", "watch", "why", "show", "macro", "mag7", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
 
 
 def get_broker(cfg, live):
@@ -1595,6 +1596,71 @@ def cmd_macro():
         print(line)
 
 
+def cmd_mag7():
+    """(r83) MAG7 only, on demand (read-only quotes): each name's price and day change, the MAG7 score next to
+    the macro score, today's news shocks and logged readings. Falls back to the trader's last reading."""
+    import datetime as _dt
+    import json as _json
+    import time as _time
+    from zoneinfo import ZoneInfo
+    from .common import DATA, current_session, load_config, read_json
+    from . import macro as MC
+    from .robinhood import RobinhoodBroker
+    cfg = load_config()
+    print("Reading the MAG7 from Robinhood (quotes only, no orders)...")
+    b, err = None, None
+    for attempt in range(3):
+        try:
+            b = RobinhoodBroker(cfg)
+            break
+        except (SystemExit, Exception) as e:
+            err = e
+            if attempt < 2:
+                print(f"  Robinhood not reachable ({str(e)[:80]}); retrying in 10 s...")
+                _time.sleep(10)
+    st = read_json(DATA / "learn_state.json") or {}
+    today = _dt.datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+    shocks, hist = [], []
+    jp = DATA / "journal.jsonl"
+    if jp.exists():
+        for line in jp.read_text(errors="replace").splitlines()[-20000:]:
+            if '"mag7' not in line:
+                continue
+            try:
+                r = _json.loads(line)
+                t = _dt.datetime.fromisoformat(r["ts"]).astimezone(ZoneInfo("America/New_York"))
+            except (ValueError, KeyError):
+                continue
+            if t.strftime("%Y-%m-%d") != today:
+                continue
+            if r.get("event") == "mag7_shock":
+                shocks.append((t.strftime("%H:%M"), r.get("ticker"), r.get("move_pct", 0), r.get("day_pct", 0)))
+            elif r.get("event") == "macro":
+                hist.append((t.strftime("%H:%M"), r.get("mag7")))
+    macro_now = (st.get("macro") or {}).get("score")
+    if b is None:
+        m7 = st.get("mag7") or {}
+        print(f"\nRobinhood is not reachable right now ({str(err)[:100]}). Try again in a few minutes.")
+        if m7.get("ch"):
+            age = (_time.time() - m7["at"]) / 60 if m7.get("at") else None
+            print("Last reading saved by the trader" + (f" ({age:.0f} min ago):" if age is not None else ":"))
+            print()
+            for line in MC.mag7_report(m7["ch"], macro=macro_now, shocks=shocks, history=hist,
+                                       session=current_session()):
+                print(line)
+        return
+    q = b.quotes(MC.MAG7) or {}
+    ch = {}
+    for s, px in q.items():
+        pc = b.prev_close(s)
+        if px and pc:
+            ch[s] = (px / pc - 1) * 100
+    print()
+    for line in MC.mag7_report(ch, prices=q, macro=macro_now, shocks=shocks, history=hist,
+                               session=current_session()):
+        print(line)
+
+
 def main():
     _ensure_packages()
     argv = sys.argv[1:]
@@ -1626,6 +1692,10 @@ def main():
         return
     if argv[0] == "why":
         cmd_why()
+        return
+    if argv[0] == "mag7":
+        os.environ["TRADER_MODE"] = "live"
+        cmd_mag7()
         return
     if argv[0] == "macro":
         os.environ["TRADER_MODE"] = "live"

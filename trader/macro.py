@@ -54,6 +54,43 @@ def mag7_shocks(hist: list, t: float, ch: dict) -> list:
     return out
 
 
+def mag7_report(ch: dict, *, prices: dict | None = None, macro: float | None = None, shocks: list | None = None,
+                history: list | None = None, session: str | None = None) -> list[str]:
+    """(r83) `python -m trader mag7`: each of the 7 names (price, day change, vote), the MAG7 score next to the
+    macro score, today's news shocks and logged MAG7 readings."""
+    sc, votes = mag7_score(ch)
+    lines = [f"Session now: {session or 'closed'}", ""]
+    if not votes:
+        return lines + ["No MAG7 prices available (Robinhood returned none)."]
+    mark = {1: "up  ", -1: "down", 0: "flat"}
+    lines.append(f"{'Stock':<6} {'Price':>10} {'Day':>8}  Vote")
+    for s in sorted(votes, key=lambda s: -ch[s]):
+        px = (prices or {}).get(s)
+        lines.append(f"{s:<6} {('$' + format(px, ',.2f')) if px else 'n/a':>10} {ch[s]:>+7.2f}%  {mark[votes[s]]}")
+    for s in MAG7:
+        if s not in votes:
+            lines.append(f"{s:<6} {'n/a':>10}")
+    up = sum(v > 0 for v in votes.values())
+    down = sum(v < 0 for v in votes.values())
+    avg = sum(ch[s] for s in votes) / len(votes)
+    lines.append("")
+    lines.append(f"MAG7 score: {sc:+.2f}   ({up} up, {down} down, {len(votes) - up - down} flat; "
+                 f"vote = day change beyond +/-{MAG7_VOTE_PCT}%; average day change {avg:+.2f}%)"
+                 if sc is not None else f"MAG7 score: unknown (only {len(votes)} priced; 4 needed)")
+    if macro is not None:
+        agree = "agree" if sc is not None and (sc > 0) == (macro > 0) and sc != 0 and macro != 0 else "disagree or flat"
+        lines.append(f"Macro score: {macro:+.2f}  ->  MAG7 and macro {agree}")
+    lines.append(f"News shocks today (a name moving >= {MAG7_SHOCK_PCT} points within {MAG7_SHOCK_MIN} min):")
+    lines += [f"  {t}  {s} {m:+.2f} points (day {d:+.2f}%)" for t, s, m, d in (shocks or [])] or ["  none"]
+    if history:
+        lines.append("Today's MAG7 readings (logged with macro): "
+                     + ", ".join(f"{t} {v:+.2f}" for t, v in history[-12:] if v is not None))
+    lines.append("")
+    lines.append("How the trader uses it (r82): recorded next to macro on every reading, day type, opening tier, "
+                 "6 pm reopen and shadow trade; not used in decisions yet (compared by context first).")
+    return lines
+
+
 def changes(broker) -> dict:
     """% change vs the previous close for every macro instrument the broker can price."""
     out = {}

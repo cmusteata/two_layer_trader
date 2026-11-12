@@ -13,7 +13,8 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
 - Never place, cancel, or modify orders, and never call Robinhood write tools yourself.
 - Do not start, stop, or restart the trader on your own. Only when the user asks for it in the conversation
   (e.g. "restart once committed", 2026-11-11): commit and push first, then `python -m trader restart`, and
-  confirm with `python -m trader` that the new version is RUNNING.
+  confirm with `python -m trader` that the new version is RUNNING. `python -m trader restart` is allowed in
+  .claude/settings.local.json (user, 2026-11-11).
 - Never commit secrets or records: .robinhood_*.json, config.yaml, data/ (see .gitignore).
 
 ## Build routine (every change)
