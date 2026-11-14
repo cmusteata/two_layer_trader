@@ -2490,7 +2490,8 @@ def gapdown_tests(base):
         f.unlink(missing_ok=True)
     cfg = copy.deepcopy(base)
     cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
-    cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown"}
+    cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown",
+                         "setups": ["gapdown"]}
 
     class GB(PaperBroker):
         prev = {}
@@ -2602,6 +2603,142 @@ def gapdown_tests(base):
     check("(r100) S&P 1500 list refreshed once a day after 16:30 (adds/drops members); a short or failed read keeps the old list",
           ok1 and not bad[0] and "keeping" in bad[1] and not boom[0] and GD.pool() == p1, str((n0, fetched, bad, boom)))
     GD.live_pool_file().unlink(missing_ok=True)
+
+
+def selloff_tests(base):
+    """(r101) Sell-off reversal setup running beside the gap-down setup."""
+    from . import learnmode as LM, learnshadow as LS, selloff as SO, setups as SU
+    print(chr(10) + "Sell-off reversal setup (r101): SPY <= -1% near the close, 5 biggest losers held 5 days; runs beside gap-down:")
+    ny = _ZoneInfo("America/New_York")
+    clock = {"t": 0.0}
+    when = {"t": None}
+
+    def at(d, h, m):
+        when["t"] = dt.datetime(2026, 11, d, h, m, tzinfo=ny)          # 11-16 Mon .. 11-20 Fri, 11-23 Mon
+        clock["t"] = when["t"].timestamp()
+
+    check("signal SPY <= -1%; picks = biggest drops among liquid stocks only",
+          SO.market_ok(-1.2) and not SO.market_ok(-0.9) and not SO.market_ok(None)
+          and SO.picks({"A": -3, "B": -8, "C": -12, "D": 1}, ["A", "B", "D"], n=2) == ["B", "A"])
+    e = dt.datetime(2026, 11, 18, 15, 51, tzinfo=ny).timestamp()       # Wednesday
+    check("exit: -15% stop any day; else sold near the close 5 trading days later (weekend not counted)",
+          SO.exit_reason(100, 84.9, e, dt.date(2026, 11, 19), 10 * 60).startswith("stop")
+          and SO.exit_reason(100, 90, e, dt.date(2026, 11, 24), 15 * 60 + 55) is None
+          and SO.exit_reason(100, 90, e, dt.date(2026, 11, 25), 15 * 60 + 40) is None
+          and SO.exit_reason(100, 103, e, dt.date(2026, 11, 25), 15 * 60 + 50).startswith("time"))
+    check("enabled setups: both by default; management.setups selects; entry_mode playbook = none",
+          SU.enabled({}) == ["gapdown", "selloff"] and SU.enabled({"management": {"setups": ["selloff", "x"]}}) == ["selloff"]
+          and SU.enabled({"management": {"entry_mode": "playbook"}}) == [])
+    for f in (LM.STATE_FILE, LM.TRADES_FILE, LM.WEIGHTS_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    cfg = copy.deepcopy(base)
+    cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
+    cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown"}
+    cfg["management"].pop("setups", None)
+
+    class SB(PaperBroker):
+        prev = {}
+        orders = []
+
+        def prev_close(self, t):
+            return SB.prev.get(t)
+
+        def spread_pct(self, t):
+            return 0.001
+
+        def place_order(self, t, side, qty, limit, session="regular"):
+            SB.orders.append((t, side, session))
+            return super().place_order(t, side, qty, limit, session)
+
+    stocks = {"V1": 8.0, "V2": 7.0, "V3": 6.0, "V4": 5.0}
+    liquid = ["V1", "V2", "L1", "L2", "L3", "L4", "L5", "L6"]
+    SB.prev = {"SPY": 600.0, **{s_: 20.0 for s_ in set(stocks) | set(liquid)}}
+    px = {"SPY": 600.0, **{s_: 20.0 for s_ in set(stocks) | set(liquid)}}
+    b = SB(5000.0, Prices(px))
+    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t_.gd_ranges_loader = lambda syms: stocks
+    t_.so_liquid_loader = lambda syms: liquid
+    t_.overnight_reader = lambda: None
+    # Wednesday 11-18: gap-down at the open (SPY -0.8%) AND a sell-off into the close (SPY -1.5%)
+    at(18, 8, 5)
+    t_.tick("premarket", [])
+    b.prices.px.update({"SPY": 595.2, "V1": 19.4, "V2": 19.8, "V3": 19.2, "V4": 19.5})
+    at(18, 9, 31)
+    t_.tick("regular", [])
+    gd_buys = [o[0] for o in SB.orders if o[1] == "buy"]
+    b.prices.px.update({"SPY": 591.0, "V1": 17.6, "L1": 18.0, "L2": 16.0, "L3": 19.0, "L4": 18.5, "L5": 17.5, "L6": 19.9,
+                        "V3": 19.0, "V4": 19.4, "V2": 19.9})
+    at(18, 15, 45)
+    t_.tick("regular", [])
+    early = [o for o in SB.orders if o[1] == "buy"][len(gd_buys):]
+    at(18, 15, 51)
+    t_.tick("regular", [])                       # gap-down picks still open (sold 15:55); V1 is held by gap-down
+    so_buys = [o[0] for o in SB.orders if o[1] == "buy"][len(gd_buys):]
+    pos = t_.state["positions"]
+    check("same day: gap-down buys at 9:31; sell-off buys at 15:51 the 5 biggest liquid losers, skipping V1 (held by "
+          "gap-down) for the next pick; each position tagged by its setup",
+          gd_buys == ["V1", "V3", "V4"] and not early and so_buys == ["L2", "L5", "L1", "L4", "L3"]
+          and all(pos[s_]["ekind"] == "selloff" and pos[s_]["policy"] == "so_5d" for s_ in so_buys)
+          and pos["V1"]["ekind"] == "gapdown", str((gd_buys, early, so_buys)))
+    at(18, 15, 56)
+    t_.tick("regular", [])
+    left = set(t_.state["positions"])
+    check("15:55: gap-down picks sold, sell-off picks kept",
+          left == set(so_buys), str(left))
+    at(18, 17, 0)
+    t_.tick("afterhours", [])
+    at(18, 22, 0)
+    t_.tick("overnight", [])
+    at(19, 8, 0)
+    t_.tick("premarket", [])
+    check("held through after hours, overnight and premarket (no sells outside regular hours)",
+          set(t_.state["positions"]) == set(so_buys) and not [o for o in SB.orders if o[1] == "sell" and o[0] in so_buys])
+    b.prices.px.update({"L2": 13.0})
+    at(19, 10, 0)
+    t_.tick("regular", [])
+    check("-15% stop: L2 (bought 16.0, now 13.0) sold", "L2" not in t_.state["positions"])
+    b.prices.px.update({"SPY": 600.0})            # later days: no new sell-off signal
+    # Friday 11-20: the weekend flatten keeps the multi-day positions; Monday 11-23 = 3 days, Wednesday 11-25 = 5
+    at(20, 15, 52)
+    t_.tick("regular", [])
+    at(20, 19, 50)
+    t_.tick("afterhours", [])
+    check("Friday flatten (15:50 and 19:45) leaves sell-off positions in place over the weekend",
+          set(t_.state["positions"]) == set(so_buys) - {"L2"}, str(t_.state["positions"].keys()))
+    for d_ in (23, 24):
+        at(d_, 15, 52)
+        t_.tick("regular", [])
+    mid = set(t_.state["positions"])
+    at(25, 15, 51)
+    t_.tick("regular", [])
+    check("sold near the close 5 trading days after the buy (Wed -> next Wed), not before",
+          mid == set(so_buys) - {"L2"} and not t_.state["positions"], str((mid, t_.state["positions"].keys())))
+    tr = [json.loads(x) for x in open(LM.TRADES_FILE) if x.strip()]
+    check("closed trades record their setup (ekind) for per-setup results",
+          {x["ekind"] for x in tr} == {"gapdown", "selloff"} and len(tr) == 8, str([(x["ticker"], x.get("ekind")) for x in tr]))
+    # no signal: SPY -0.6% at 15:50 -> no buys; cash short -> skipped and logged, next pick not forced
+    for f in (LM.STATE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    SB.orders = []
+    b2 = SB(30.0, Prices({"SPY": 596.4, **{s_: 15.0 for s_ in liquid}}))
+    t2 = LM.LearnTrader(cfg, b2, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t2.gd_ranges_loader = lambda syms: stocks
+    t2.so_liquid_loader = lambda syms: liquid
+    t2.overnight_reader = lambda: None
+    at(24, 8, 30)
+    t2.tick("premarket", [])
+    at(24, 15, 51)
+    t2.tick("regular", [])
+    no_sig = not [o for o in SB.orders if o[1] == "buy"] and (t2.state.get("so") or {}).get("done") is True
+    b2.prices.px.update({"SPY": 590.0})
+    at(25, 8, 30)
+    t2.tick("premarket", [])
+    at(25, 15, 51)
+    t2.tick("regular", [])
+    check("SPY only -0.6%: no sell-off buys; low cash: buys only what the cash covers (1 x $15 of $30), the rest skipped",
+          no_sig and len([o for o in SB.orders if o[1] == "buy"]) == 1, str(SB.orders))
 
 
 def learnmode_tests(base):
@@ -3724,6 +3861,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     learnmode_tests(base)
     playbook_tests(base)
     gapdown_tests(base)
+    selloff_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")
     usage_tests(base)
     print("\nClaude Code planner (claude faked, no subscription used):")

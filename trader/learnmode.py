@@ -22,6 +22,7 @@ import time
 from .common import DATA, log, now, read_json, round_px, write_json
 from . import playbook as PB
 from . import gapdown as GD
+from . import setups as SU
 
 STATE_FILE = DATA / "learn_state.json"
 TRADES_FILE = DATA / "learn_trades.jsonl"
@@ -890,7 +891,7 @@ class LearnTrader:
             self.state.setdefault("backoff", {})[sym] = self.clock() + FAILED_BUY_BACKOFF_MIN * 60
             return False
         group = self._kind(session)
-        pol = "gd_close" if ekind == "gapdown" else self._policy_for(ekind, group)
+        pol = SU.POLICY.get(ekind) or self._policy_for(ekind, group)
         self.state["positions"][sym] = {"entry": r.fill_price or px, "at": self.clock(), "kind": why, "ekind": ekind,
                                         "policy": pol, "pstate": {}, "stop_px": stop_px, "qty": qty,
                                         "filled": bool(r.fill_price), "buy_order": r.order_id,
@@ -1402,11 +1403,18 @@ class LearnTrader:
             self._rollover(session)
             self._reopen_track(session)
         rule = friday_rule(self.et_now(), playbook=pb)
-        if rule == "flatten":                          # never hold over the weekend
+        if rule == "flatten":                          # never hold over the weekend ...
             for sym in list(self.state["positions"]):
+                p_ = self.state["positions"].get(sym, {})
+                if SU.holds_overnight(p_.get("ekind")):
+                    if p_.get("filled") and pb:
+                        self._hold(sym, p_, session)   # ... except multi-day setups (r101): own exit rule
+                    continue
                 px = self._px.get(sym)
-                if px and not self.state["positions"].get(sym, {}).get("selling"):
+                if px and not p_.get("selling"):
                     self._sell(sym, px, "Friday close: no positions over the weekend", session, protective=True)
+            if pb and self._entry_mode() != "playbook":
+                self._run_setups(session, rule)
             return
         for sym, p in list(self.state["positions"].items()):
             if p.get("filled") or not pb:
@@ -1417,11 +1425,10 @@ class LearnTrader:
         self._shadow_scan(candidates, session)         # ... even when the guards below block real buys
         protected = self._day_guard()                  # day's total (realized + open), logged every 5 min
         if pb:
-            if self._entry_mode() == "gapdown":
-                # (r99, user) the only entry: market gap-down day, buy the most volatile gap-downs at the open
-                # (regular hours only; nothing is bought in premarket, after hours or overnight)
-                if rule != "no_buys":
-                    self._gapdown(session)
+            if self._entry_mode() != "playbook":
+                # (r99/r101, user) entries only from tested setups (setups.py), several side by side;
+                # regular hours only; nothing is bought in premarket, after hours or overnight
+                self._run_setups(session, rule)
                 return
             self._playbook_buys(candidates, session, rule, protected, n_before, picks)
             return
@@ -1451,8 +1458,31 @@ class LearnTrader:
                 break
 
     def _entry_mode(self) -> str:
-        """(r99) 'gapdown' (default) or 'playbook' (the r68-r98 momentum entries; management.entry_mode)."""
+        """(r99) 'gapdown' (default: tested setups, see setups.py) or 'playbook' (the r68-r98 momentum entries)."""
         return (self.cfg.get("management") or {}).get("entry_mode", "gapdown")
+
+    def _run_setups(self, session, rule) -> None:
+        """(r101) Each enabled setup checks its own signal; Friday's no-buy/flatten window only lets setups that
+        hold overnight buy (their entry is at the close)."""
+        for name in SU.enabled(self.cfg):
+            su = SU.SETUPS[name]
+            if rule in ("no_buys", "flatten") and not su.HOLDS_OVERNIGHT:
+                if name == "gapdown":
+                    self._gapdown_housekeeping()
+                continue
+            try:
+                su.run(self, session)
+            except Exception as e:
+                log("setup_error", setup=name, error=repr(e)[:200])
+
+    def _gapdown_housekeeping(self) -> None:
+        """Daily member-list refresh still runs when gap-down entries are blocked (Friday evening)."""
+        day_ = self.et_now().date().isoformat()
+        if self._et_hm() >= GD.POOL_REFRESH_HM and self.state.get("gd_pool_day") != day_:
+            self.state["gd_pool_day"] = day_
+            changed, summary = GD.refresh_pool(getattr(self, "gd_pool_fetch", None), day_)
+            log("gapdown_pool", changed=changed, summary=summary)
+            self._save()
 
     def _gapdown(self, session) -> None:
         """(r99) From 8:00 build the day's list of volatile S&P 1500 stocks (20-day range >= GD.MIN_RANGE_PCT);
@@ -1796,9 +1826,10 @@ class LearnTrader:
             p["stop"] = round_px(p["entry"] * (1 - 3 * rng0))         # ~3 daily ranges below entry
             p["high"] = p["entry"]
         p["high"] = max(p.get("high", p["entry"]), px)
-        if self._playbook() and p.get("ekind") == "gapdown":
-            # (r99) gap-down day trade: held to the close; only an emergency stop (stops cut the edge in tests)
-            why = GD.exit_reason(p["entry"], px, self._et_hm())
+        if self._playbook() and p.get("ekind") in SU.BY_EKIND:
+            # (r99/r101) setup trades exit by their setup's own rule (gap-down: 15:55 + emergency stop;
+            # sell-off: 5 trading days + -15% stop)
+            why = SU.BY_EKIND[p["ekind"]].exit(self, p, px, session)
             if why:
                 self._sell(sym, px, why, session, protective=True)
             return
@@ -2071,7 +2102,8 @@ class LearnTrader:
         qty = getattr(self, "_sold_qty", None) or p.get("qty", 1)
         self._sold_qty = None
         pnl = (exit_px - p["entry"]) * qty if exit_px else 0.0
-        t = {"status": "closed", "ticker": sym, "id": p["id"], "kind": p["kind"], "entry": p["entry"], "qty": qty,
+        t = {"status": "closed", "ticker": sym, "id": p["id"], "kind": p["kind"], "ekind": p.get("ekind"),
+             "entry": p["entry"], "qty": qty,
              "exit": exit_px, "pnl": round(pnl, 2), "return_pct": round((exit_px / p["entry"] - 1) * 100, 2) if exit_px else 0.0,
              "why": why, "entry_context": p["entry_context"], "assessments": p.get("assessments", [])[-10:],
              "approx_context": bool(p.get("kind") == "adopted" and not p.get("rebuilt")),

@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.12-r100)
+# Two-Layer Trader: Handoff (version 2026.11.13-r101)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -28,7 +28,17 @@ Updating: Claude Code edits the repository in place; the trader is restarted wit
 ## Standing instruction (2026-11-10, changed 2026-11-12)
 Improve the trader on my own: analyse, decide, build, ship without asking. Since r99 (user, 2026-11-12): live money only on setups that are positive after costs on history (hindsight-free stock lists, counted per day, both halves of the period); regular hours only; nothing bought in premarket, after hours or overnight. Shadow trades keep recording every session.
 
-## Entries since r99: market gap-down setup (`trader/gapdown.py`, default `management.entry_mode: gapdown`)
+## Entries since r101: tested setups side by side (`trader/setups.py`, config `management.setups`, default `[gapdown, selloff]`)
+- Each setup: module with NAME, EKIND, POLICY, HOLDS_OVERNIGHT, run(trader, session), exit rule; registered in `SETUPS`. Positions carry `ekind`; `_hold` exits them by their setup; closed trades record `ekind`; `python -m trader` shows per-setup results. A stock held by one setup is skipped by another (next pick); a buy the cash can't cover is skipped (`buy_skipped_cash`). All at 1 share. Adding a setup: research evidence first (CLAUDE.md), then module + registry + self-tests.
+- Friday: the weekend flatten and the 15:30 no-buy window skip setups with HOLDS_OVERNIGHT (they buy at the close and hold over weekends).
+
+### Sell-off reversal (r101, `trader/selloff.py`)
+- 8:00: liquid list (S&P 1500, 20-day avg $ volume >= $20M, price >= $5; `so_liquid_loader` injectable; event `selloff_list`; ~1,330 stocks).
+- 15:50-15:57: SPY <= -1% vs previous close -> buy the 5 biggest losers of the day (spread <= 0.6%; events `selloff_signal`, `selloff_no_signal`).
+- Exit: near the close (>= 15:50) 5 trading days later (holidays counted as days), -15% stop; regular hours only. Policy `so_5d`.
+- Evidence: 3 years daily, per signal: SPY <= -1% 69 days +2.68% (t=3.1), every year positive; first day of each sell-off only +2.75% (t=1.9). Survivorship bias strongest here; no crash in the sample.
+
+### Market gap-down setup (r99, `trader/gapdown.py`)
 - Member list: `data/sp1500.json`, refreshed daily after 16:30 from Wikipedia (r100, event `gapdown_pool`; < 1,400 symbols or an error keeps the old list); fallback `trader/sp1500.json` (11-12). Today's members only, so the backtest has survivorship bias.
 - 8:00: list of volatile S&P 1500 stocks (20-day avg range >= 4%, top 200; `gd_ranges_loader` injectable; event `gapdown_list`).
 - 9:30-9:35: SPY open <= -0.5% vs previous close -> buy the 3 most volatile that gapped <= -2% (spread <= 0.6%; events `gapdown_signal`, `gapdown_no_signal`). Otherwise no buys that day.
@@ -84,20 +94,20 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-12; r100 built; r99 running live since ~22:10 UTC, r100 needs `python -m trader restart`)
-- Live 11-12 ~11:00 ET: 45 trades today, realized -$2.60; 253 closed overall, net -$9.18; Claude expenses $5.80.
-- Research 11-12 (after costs): replay of r98's live code on 60 days of 5-min bars (trader's 64): 2,117 trades -0.23%/trade (-0.10% before costs), every window negative in both periods; slower exits -0.31%. Gap-down reversals on high volume: negative in the last 16 days at every threshold. Gap-and-go (2 years hourly): +0.40% on the trader's 64 but about 0 on hindsight-free lists. First 3 hours (15 setups, 1M stock-days): no stable long edge; gap-ups bought at the open lose -0.25..-0.29% in every quarter.
-- Market gap-down setup (r99), per day, S&P 1500 only: 86 days +1.37%/day (t=2.3); SPY <= -1%: 32 days +2.2%/day at the close, +2.5% at 12:30 (t=2.9). Last 2 months negative: 5 signal days in the 60-day 5-min data -2.6%/day.
-- Signal days: about 3-4 per month; no buys on other days.
+## Current state (2026-11-13; r101 built, r100 running live; r101 needs `python -m trader restart`)
+- Overall: 285 closed, net -$10.19 (all from the r68-r98 momentum entries); expenses $6.35. No positions open (QCOM, left from r98, closed outside the trader on 11-12).
+- 11-13: no gap-down signal (SPY opened +0.38%).
+- Research 11-13: early-drop longs (SPY first hour <= -0.5%: +0.29%/day, t=0.6) and the liquidity-grab bounce after a straight-down 9:30 bar (9 months of Robinhood 5-min bars, SPY/QQQ/TSLA/COIN/MSTR; Robinhood keeps 5-min history only from 2026-02-23) did not hold. Shorting gap-ups >= 2% (3 most volatile, open -> close): +0.36%/day, t=2.2, both halves positive - not live (shorting through the agent account unconfirmed, unlimited risk). Sell-off reversal (multi-day) is live in r101.
+- Signal days: gap-down ~3-4/month, sell-off ~2-3/month; they often coincide (38 of 87 gap-down days had a -1% close).
 
 ## Risk controls NOT active in learning mode
 Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (they belong to the paused strategy mode in `executor.py`/`risk.py`).
 
 ## Open items (decided by Claude from data; see standing instruction)
-1. **Watch r99 live:** each signal day's 3 trades vs the backtest (+1.4%/day expected, wide spread); fills at the open vs the 9:30 price; days with no qualifying stock. Re-run `data/research/daytest.py` monthly with fresh bars (`fetch_bars.py --update`); if the rolling 6-month per-day result turns negative, stop the setup.
-2. **More hindsight-free research** before any new entry goes live (cached data, monthly lists from prior data, count per day, both halves). Candidates: SPY <= -1% only; selling at 12:30; sizing by signal strength.
-3. **Daily loss / drawdown limits** (not active in learning mode).
-4. Positions opened before r99 keep their old policies until sold; shadow learning keeps running (data only).
+1. **Watch both setups live** vs their backtests (gap-down ~+1.4%/day; sell-off ~+2.7%/signal over 5 days): fills, skipped buys, the 15:50 quote pass over ~1,330 stocks (time it takes). Re-run `daytest.py` and `edges2.py` monthly after `fetch_bars.py --update`; stop a setup whose rolling 6-month result turns negative. Size stays 1 share until ~20-30 live signal days per setup.
+2. **Next research:** short gap-ups (needs a confirmed short-capable account + stop); premarket volume / float filters on Robinhood 5-min bars (9 months); start logging short interest daily for later tests.
+3. **Daily loss / drawdown limits** across setups (not active in learning mode).
+4. Shadow learning keeps running (data only).
 
 ## Evidence log (past findings that shaped the rules)
 - r62 (11-06/11-09): pullbacks tiny (median 0.33% vs 5.2% daily range); VWAP distance separated winners/losers; holding 60-120 min beat old exits. After-hours spreads 0.06-0.9% typical, some 2-12%.
@@ -109,5 +119,5 @@ Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (t
 `universe.py` lists/filters/refresh; `usage.py` Claude budget/backup; `analyst.py` Claude calls (plans, reviews, explanations);
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
-`gapdown.py` r99 entry setup; `sp1500.json` S&P 1500 list;
-`selftest.py` 403 checks (`python -m trader test`).
+`setups.py` setup registry (r101); `gapdown.py` r99 gap-down setup; `selloff.py` r101 sell-off reversal; `sp1500.json` S&P 1500 list;
+`selftest.py` 414 checks (`python -m trader test`).

@@ -1,0 +1,58 @@
+"""(r101) Registry of live entry setups. Several run side by side; each tags its positions with its own `ekind`
+and exits them by its own rule. To add a setup: write a module with NAME, EKIND, POLICY, HOLDS_OVERNIGHT,
+run(trader, session) and an exit (see exit_reason below), register it in SETUPS, add self-tests and research
+evidence (CLAUDE.md: live money only on setups positive after costs on history).
+Enabled list: config management.setups (default DEFAULT); management.entry_mode: playbook = r98 entries instead."""
+from __future__ import annotations
+
+from . import gapdown as GD
+from . import selloff as SO
+
+
+class _GapDown:
+    NAME = EKIND = "gapdown"
+    POLICY = "gd_close"
+    HOLDS_OVERNIGHT = False
+
+    @staticmethod
+    def run(t, session):
+        t._gapdown(session)
+
+    @staticmethod
+    def exit(t, p, px, session):
+        return GD.exit_reason(p["entry"], px, t._et_hm())
+
+
+class _SellOff:
+    NAME, EKIND, POLICY, HOLDS_OVERNIGHT = SO.NAME, SO.EKIND, SO.POLICY, SO.HOLDS_OVERNIGHT
+
+    @staticmethod
+    def run(t, session):
+        SO.run(t, session)
+
+    @staticmethod
+    def exit(t, p, px, session):
+        if (session or "regular") != "regular":
+            return None                                # multi-day hold: exits only in regular hours
+        return SO.exit_reason(p["entry"], px, p.get("at") or 0, t.et_now().date(), t._et_hm())
+
+
+SETUPS = {"gapdown": _GapDown, "selloff": _SellOff}
+DEFAULT = ["gapdown", "selloff"]
+LABEL = {"gapdown": "gap-down day (3 most volatile gap-downs, 9:30 -> 15:55)",
+         "selloff": "sell-off reversal (5 biggest losers when SPY <= -1%, 15:50 -> 5 days)"}
+BY_EKIND = {s.EKIND: s for s in SETUPS.values()}
+POLICY = {s.EKIND: s.POLICY for s in SETUPS.values()}
+
+
+def enabled(cfg) -> list[str]:
+    m = (cfg or {}).get("management") or {}
+    if m.get("entry_mode") == "playbook":
+        return []
+    names = m.get("setups") or DEFAULT
+    return [n for n in names if n in SETUPS]
+
+
+def holds_overnight(ekind) -> bool:
+    s = BY_EKIND.get(ekind)
+    return bool(s and s.HOLDS_OVERNIGHT)

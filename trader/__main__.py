@@ -618,8 +618,9 @@ def cmd_go(code: bool = True, restart: bool = True):
     say(5, "Starting live autopilot in the background...")
     os.environ["TRADER_MODE"] = "live"
     cmd_start(True, code=code, auto=True, learn=True)
-    print("\nGAP-DOWN SETUP (r99): on a day SPY opens down >= 0.5%, buys at 9:30-9:35 the 3 most volatile S&P 1500"
-          " stocks that gapped down >= 2% and sells them at 15:55; no other buys, regular hours only.")
+    print("\nSETUPS (r101): gap-down day (SPY opens <= -0.5%: 3 most volatile S&P 1500 gap-downs bought 9:30-9:35,"
+          " sold 15:55) and sell-off reversal (SPY <= -1% at 15:50: 5 biggest liquid losers bought, held 5 days,"
+          " -15% stop); no other buys, regular hours only.")
     print(f"\nDone: LIVE autopilot, 24/5, Claude Code first with the Claude API as backup."
           " It trades, protects positions and learns on its own.")
     print("  python -m trader        status")
@@ -1070,10 +1071,23 @@ def cmd_dashboard():
     if learn:
         from . import learnmode as _lm
         _pos = (read_json(_lm.STATE_FILE) or {}).get("positions", {})
-        _em = (cfg.get("management") or {}).get("entry_mode", "gapdown")
-        print(f"Mode:     {'gap-down setup (regular hours only)' if _em == 'gapdown' else 'learning (momentum)'}; "
+        from . import setups as _su
+        _en = _su.enabled(cfg)
+        print(f"Mode:     {'setups: ' + ', '.join(_en) + ' (buys in regular hours only)' if _en else 'learning (momentum)'}; "
               f"{len(_pos)} position(s) open"
               f"      market session now: {current_session() or 'closed'}")
+        _tr = []
+        try:
+            _tr = [json.loads(x) for x in open(_lm.TRADES_FILE) if x.strip()]
+        except OSError:
+            pass
+        for _n in _en:
+            _k = _su.SETUPS[_n].EKIND
+            _t = [x for x in _tr if x.get("ekind") == _k]
+            _o = [s_ for s_, p_ in _pos.items() if p_.get("ekind") == _k]
+            _w = sum(1 for x in _t if (x.get("pnl") or 0) > 0)
+            print(f"  {_n:8} {_su.LABEL[_n]}: {len(_t)} closed, {_w} won, P&L ${sum(x.get('pnl') or 0 for x in _t):+.2f}"
+                  f"; open {', '.join(_o) or 'none'}")
     else:
         print(f"Stocks:   {sym}      market session now: {current_session() or 'closed'}")
         from . import activity as _act
@@ -1320,8 +1334,8 @@ def _run(cfg, live, auto=False, learn=False):
     if learn:
         from .learnmode import LearnTrader
         lt = LearnTrader(cfg, broker, explain=lambda t: analyst.explain_trade(cfg, t))
-        print("GAP-DOWN SETUP (r99): market gap-down days only, 3 most volatile S&P 1500 gap-downs bought at"
-              " 9:30-9:35, sold at 15:55; all positions in the account are managed.")
+        print("SETUPS (r101): gap-down day (9:30-9:35 -> 15:55) and sell-off reversal (15:50 -> 5 days);"
+              " all positions in the account are managed.")
     if auto and not learn:
         from .strategy import ACTIVE_FILE
         print(f"Day-trading mode: entries from the {'evolved' if ACTIVE_FILE.exists() else 'default'} "
