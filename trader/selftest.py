@@ -2747,6 +2747,8 @@ def selloff_tests(base):
     t_.gd_ranges_loader = lambda syms: stocks
     t_.so_liquid_loader = lambda syms: liquid
     t_.overnight_reader = lambda: None
+    explained = []
+    t_.explain = explained.append                    # (r105) no Claude explanation for setup trades
     # Wednesday 11-18: gap-down at the open (SPY -0.8%) AND a sell-off into the close (SPY -1.5%)
     at(18, 8, 5)
     t_.tick("premarket", [])
@@ -2802,8 +2804,8 @@ def selloff_tests(base):
     check("sold near the close 5 trading days after the buy (Wed -> next Wed), not before",
           mid == set(so_buys) - {"L2"} and not t_.state["positions"], str((mid, t_.state["positions"].keys())))
     tr = [json.loads(x) for x in open(LM.TRADES_FILE) if x.strip()]
-    check("closed trades record their setup (ekind) for per-setup results",
-          {x["ekind"] for x in tr} == {"gapdown", "selloff"} and len(tr) == 8, str([(x["ticker"], x.get("ekind")) for x in tr]))
+    check("closed trades record their setup (ekind) for per-setup results; no Claude explanation for them (r105)",
+          {x["ekind"] for x in tr} == {"gapdown", "selloff"} and len(tr) == 8 and not explained, str([(x["ticker"], x.get("ekind")) for x in tr]))
     # no signal: SPY -0.6% at 15:50 -> no buys; cash short -> skipped and logged, next pick not forced
     for f in (LM.STATE_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
@@ -2826,6 +2828,27 @@ def selloff_tests(base):
     t2.tick("regular", [])
     check("SPY only -0.6%: no sell-off buys; low cash: buys only what the cash covers (1 x $15 of $30), the rest skipped",
           no_sig and len([o for o in SB.orders if o[1] == "buy"]) == 1, str(SB.orders))
+    # (r105) hard ceilings: a share over the max position is skipped (next pick); total exposure capped
+    for f in (LM.STATE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    SB.orders = []
+    cfg3 = copy.deepcopy(cfg)
+    cfg3["limits"] = {**cfg3["limits"], "max_position_usd": 30.0, "max_total_usd": 50.0}
+    b3 = SB(5000.0, Prices({"SPY": 590.0, "L1": 14.0, "L2": 40.0, "L3": 15.0, "L4": 15.0, "L5": 15.0, "L6": 15.0,
+                            "V1": 20.0, "V2": 20.0}))
+    t3 = LM.LearnTrader(cfg3, b3, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t3.gd_ranges_loader = lambda syms: stocks
+    t3.so_liquid_loader = lambda syms: ["L1", "L2", "L3", "L4", "L5", "L6"]
+    t3.overnight_reader = lambda: None
+    at(24, 8, 30)                                     # Tuesday (Wed 11-25 is a pre-holiday flatten day)
+    t3.tick("premarket", [])
+    at(24, 15, 51)
+    t3.tick("regular", [])
+    capped = [o[0] for o in SB.orders if o[1] == "buy"]
+    check("(r105) setup buys respect the hard ceilings: L2 ($40 > $30 max position) skipped for the next pick; "
+          "total open stops at $50 (L5 would make $59)",
+          capped == ["L1", "L3", "L4"], str(capped))
 
 
 def learnmode_tests(base):

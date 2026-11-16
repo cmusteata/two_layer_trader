@@ -1,5 +1,9 @@
 # Changelog
 
+## r105 (2026-11-16)
+Hard ceilings now apply to setup buys: a share above the max position (limits.max_position_usd, 25% of the account) is skipped for the setup's next pick, and no buy may take open exposure (all account positions + unfilled buys, at the latest price) above max total (limits.max_total_usd, 50%); event `buy_skipped_cap`. No Claude explanation/lesson for setup trades any more. CLAUDE.md: live rules change only with a paired t >= 2 vs the current rule.
+Why: on 11-16 the startup banner showed $199 / $497 / $995 ceilings but setup buys only checked cash: exposure reached ~$1,190 (60% of the account) at 15:50 and one LITE share was 27% of it. Claude's explanations of setup trades used the momentum-era framing ("no entry context recorded") and wrote misleading lessons. r103/r104 were each +0.26% (paired t=1.1 for r103): kept (neutral at worst, plateau, both halves) but marked unproven.
+
 ## r104 (2026-11-16)
 Sell-off reversal: stop widened from -15% to -20%.
 Why: 3-year replay (data/research/sopicks.py, daily lows, 69 signal days): no stop +2.68%/signal, -20% +2.70% (worst day -11.6%), -15% +2.44% (worst -13.2%), -10% +2.00%, -7% +1.31%: these losers often dip further before the bounce, so a tighter stop sells near the low. Pick-rule variants tested after the first live signal (11-16: BBWI, ADEA, DOCN, LITE, CIEN; drops verified against Robinhood closes) and rejected, all below the live rule's +2.68%: diversify by 60-day correlation (+2.13..+2.65%), drop scaled by volatility (+1.01%), skip news crashes worse than -12/-15/-20% (+1.76/+1.69/+2.53%), normal-volume only (+2.22%), high-volume only (+1.35%), skip stocks already down 10% in 5 days (+2.67%), 10 picks (+2.37%).

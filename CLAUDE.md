@@ -10,6 +10,9 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
   on history: hindsight-free stock lists, counted per day, both halves of the period (data/research/).
   Regular hours only; nothing is bought in premarket, after hours or overnight. Shadow trades keep recording.
   Base changes on data (bar replays, shadow trades), not on one session.
+- (Claude, 2026-11-16, after r103/r104) A live rule changes only if the new rule beats the current one in a
+  paired test on the same days with t >= 2 (and both halves agree). Weaker results are logged in HANDOFF.md
+  as "unproven" and re-tested when more data exists. A live day can suggest a test, never decide it.
 - Batch changes into one build.
 - Self-tests must never call live services (Robinhood, Yahoo): inject fakes (e.g. `overnight_reader`, loaders).
 - Never place, cancel, or modify orders, and never call Robinhood write tools yourself.

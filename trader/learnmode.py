@@ -880,6 +880,11 @@ class LearnTrader:
         if px * 1.003 > cash_now:
             self._cash_short("buy_skipped_cash", sym, price=px, cash=round(cash_now, 2), why=why)
             return False
+        if ekind in SU.BY_EKIND:
+            cap_why = self._setup_cap(sym, px)
+            if cap_why:
+                self._cash_short("buy_skipped_cap", sym, price=px, limit=cap_why, why=why)
+                return False                           # the setup takes its next pick
         if hasattr(self.broker, "_pf_time"):
             self.broker._pf_time = 0.0
         if sym in self.broker.positions():
@@ -906,6 +911,30 @@ class LearnTrader:
         self.state["buy_times"] = [t_ for t_ in self.state.get("buy_times", [])
                                    if self.clock() - t_ < PACE_WINDOW_MIN * 60] + [self.clock()]
         return True
+
+    def _setup_cap(self, sym, px) -> str | None:
+        """(r105) Hard ceilings for setup buys (limits.max_position_usd / max_total_usd, scaled from the account at
+        start: 25% / 50%). Exposure = every position in the account (broker) plus bought-but-unfilled ones (state),
+        at the latest price. Returns why a 1-share buy at px would break a ceiling, or None."""
+        L = self.cfg.get("limits") or {}
+        pos_max, tot_max = L.get("max_position_usd"), L.get("max_total_usd")
+        if pos_max and px > pos_max:
+            return f"1 share ${px:,.2f} over the max position ${pos_max:,.2f}"
+        if not tot_max:
+            return None
+        px_now = getattr(self, "_px", {}) or {}
+        held = {}
+        try:
+            for s_, p_ in (self.broker.positions() or {}).items():
+                held[s_] = p_.qty * (px_now.get(s_) or p_.avg_cost)
+        except Exception:
+            pass
+        for s_, p_ in self.state["positions"].items():
+            held.setdefault(s_, (p_.get("qty") or 1) * (px_now.get(s_) or p_.get("entry") or 0))
+        total = sum(held.values())
+        if total + px > tot_max:
+            return f"open ${total:,.2f} + ${px:,.2f} over the max total ${tot_max:,.2f}"
+        return None
 
     def _shadow_add(self, sym, px, kind, group, stop_px=None, info=None):
         """(r68) A shadow trade for an opening setup (bought or not)."""
@@ -2117,7 +2146,9 @@ class LearnTrader:
         with open(TRADES_FILE, "a") as f:
             f.write(json.dumps(t) + "\n")
         if exit_px:
-            if self.explain:
+            if self.explain and p.get("ekind") not in SU.BY_EKIND:
+                # (r105) no Claude explanation for tested-setup trades: its momentum-era framing ("no entry
+                # context") produced misleading lessons; setups are judged on their per-setup results instead
                 try:
                     self.explain(t)
                 except Exception as e:

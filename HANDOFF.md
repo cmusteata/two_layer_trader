@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.16-r104)
+# Two-Layer Trader: Handoff (version 2026.11.16-r105)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -95,21 +95,24 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-16; r104 built, r101 running live; r102-r104 need `python -m trader restart`)
+## Current state (2026-11-16; r105 built, r104 running live; r105 needs `python -m trader restart`)
 - Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
 - 11-16, first live signals of both setups. Gap-down (SPY open -0.64%): MXL +1.27% (+$0.65), CLSK +0.48% (+$0.03), MRNA -1.83% (-$3.98) = -$3.30; CCOI and PENG skipped by the spread cap (7.0%, 3.5%); fills at or better than the limit; sold 15:55 as designed. Under r103 MRNA (gap -2.5%) would not qualify.
-- Sell-off (SPY -1.96% at 15:50): bought 1 share each BBWI 19.32, ADEA 14.79, DOCN 78.79, LITE 545.28, CIEN 257.65; -20% stops after the r104 restart (15.46 / 11.83 / 63.03 / 436.22 / 206.12; -15% until then); sold near the close Mon 11-23.
-- Claude's trade explanations/lessons for setup trades still use the momentum-era framing ("no entry context recorded"): noise, not used by the setups.
+- Sell-off (SPY -1.96% at 15:50): bought 1 share each BBWI 19.32, ADEA 14.79, DOCN 78.79, LITE 545.28, CIEN 257.65; -20% stops (15.46 / 11.83 / 63.03 / 436.22 / 206.12); sold near the close Mon 11-23.
+- Exposure at 15:50 on 11-16 was ~$1,190 (60%): setup buys ignored the hard ceilings until r105.
 - Signal days: gap-down ~3-4/month, sell-off ~2-3/month; they often coincide (as on 11-16).
 
-## Risk controls NOT active in learning mode
-Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (they belong to the paused strategy mode in `executor.py`/`risk.py`).
+## Risk controls
+- (r105) Setup buys: hard ceilings from `limits` (scaled at start: max position 25%, max total 50% of the account; ~$497 / ~$995). A share above the max position is skipped for the next pick; a buy that would take open exposure (all account positions + unfilled buys) over max total is skipped (`buy_skipped_cap`). Effect now: with ~$916 of sell-off positions open until 11-23, a gap-down signal this week can add only ~$80.
+- Not active: daily loss / drawdown limits (would block the sell-off setup exactly on its signal days; to be designed from data), max trades per day/stock, risk-% sizing (paused strategy mode in `executor.py`/`risk.py`).
+- Rule changes need a paired t >= 2 vs the live rule (CLAUDE.md, 2026-11-16). Unproven but live: r103 gap <= -3% (+0.26%/day, t=1.1), r104 sell-off stop -20% (+0.26%/signal); re-test with more data.
 
 ## Open items (decided by Claude from data; see standing instruction)
 1. **Watch both setups live** vs their backtests (gap-down ~+1.4%/day; sell-off ~+2.7%/signal over 5 days): fills, skipped buys, the 15:50 quote pass over ~1,330 stocks (time it takes). Re-run `daytest.py` and `edges2.py` monthly after `fetch_bars.py --update`; stop a setup whose rolling 6-month result turns negative. Size stays 1 share until ~20-30 live signal days per setup.
 2. **Next research:** short gap-ups (needs a confirmed short-capable account + stop); premarket volume / float filters on Robinhood 5-min bars (9 months); start logging short interest daily for later tests.
-3. **Daily loss / drawdown limits** across setups (not active in learning mode).
-4. Shadow learning keeps running (data only).
+3. **Daily loss / drawdown limits** across setups: design from data (a naive limit would block sell-off buys on their signal days). Exposure ceilings are active since r105.
+4. **Re-test unproven rules** (r103 gap <= -3%, r104 stop -20%) when the replay data grows (`fetch_bars.py --update`).
+5. Shadow learning keeps running (data only).
 
 ## Evidence log (past findings that shaped the rules)
 - r62 (11-06/11-09): pullbacks tiny (median 0.33% vs 5.2% daily range); VWAP distance separated winners/losers; holding 60-120 min beat old exits. After-hours spreads 0.06-0.9% typical, some 2-12%.
