@@ -103,7 +103,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Signal days: gap-down ~3-4/month, sell-off ~2-3/month; they often coincide (as on 11-16).
 
 ## Risk controls
-- (r105) Setup buys: hard ceilings from `limits` (scaled at start: max position 25%, max total 50% of the account; ~$497 / ~$995). A share above the max position is skipped for the next pick; a buy that would take open exposure (all account positions + unfilled buys) over max total is skipped (`buy_skipped_cap`). Effect now: with ~$916 of sell-off positions open until 11-23, a gap-down signal this week can add only ~$80.
+- (r105) Setup buys: hard ceilings from `limits` (scaled at start: max position 25%, max total 75% of the account via config `management.max_total_pct: 0.75` (user 2026-11-16; default 50%); ~$497 / ~$1,490). A share above the max position is skipped for the next pick; a buy that would take open exposure (all account positions + unfilled buys) over max total is skipped (`buy_skipped_cap`). Effect now: with ~$916 of sell-off positions open until 11-23, a gap-down signal this week can add ~$575.
 - Not active: daily loss / drawdown limits (would block the sell-off setup exactly on its signal days; to be designed from data), max trades per day/stock, risk-% sizing (paused strategy mode in `executor.py`/`risk.py`).
 - Rule changes need a paired t >= 2 vs the live rule (CLAUDE.md, 2026-11-16). Unproven but live: r103 gap <= -3% (+0.26%/day, t=1.1), r104 sell-off stop -20% (+0.26%/signal); re-test with more data.
 
