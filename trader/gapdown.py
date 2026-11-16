@@ -20,7 +20,7 @@ STOCK_GAP_MAX = -2.0         # % vs previous close for a stock to qualify
 N_PICKS = 3                  # stocks bought per signal day (equal size)
 MIN_RANGE_PCT = 4.0          # 20-day average (high-low)/close, in %
 ENTRY_FROM, ENTRY_UNTIL = 9 * 60 + 30, 9 * 60 + 36   # buy window 9:30-9:35 (timing check: 9:40+ was 0.4-1.3% worse)
-SELL_HM = 15 * 60 + 55       # sell everything bought under this setup
+SELL_HM = 15 * 60 + 55       # sell everything bought under this setup (close clock: 12:55 on early closes, r102)
 EMERG_PCT = 10.0             # emergency stop only (bad news), % under the entry
 SPREAD_CAP = 0.006           # skip a stock whose quoted spread is wider than 0.6% at the open
 PREP_FROM = 8 * 60           # volatility list built once per day from 8:00 (before the open)
@@ -114,7 +114,7 @@ def exit_reason(entry: float, px: float, now_hm: int) -> str | None:
     if px <= entry * (1 - EMERG_PCT / 100):
         return f"emergency stop: {(px / entry - 1) * 100:+.2f}% (gap-down day trade)"
     if now_hm >= SELL_HM:
-        return f"time: gap-down day trade sold at {SELL_HM // 60}:{SELL_HM % 60:02d} ({(px / entry - 1) * 100:+.2f}%)"
+        return f"time: gap-down day trade sold 5 min before the close ({(px / entry - 1) * 100:+.2f}%)"
     return None
 
 

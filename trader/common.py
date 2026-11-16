@@ -97,7 +97,9 @@ ADVANCED_DEFAULTS = {
 }
 
 
-# Trading sessions in US Eastern time (Robinhood's hours). Exchange holidays are not detected.
+# Trading sessions in US Eastern time (Robinhood's hours) on a normal day. (r102) Exchange holidays and 13:00
+# early closes come from the NYSE calendar below (no trading at all on a holiday; early close: regular until
+# 13:00, after hours 13:00-17:00).
 SESSIONS = {
     "premarket": ("07:00", "09:30"),
     "regular": ("09:30", "16:00"),
@@ -105,22 +107,56 @@ SESSIONS = {
     "overnight": ("20:00", "07:00"),     # crosses midnight; Sunday 20:00 through Friday 07:00
 }
 
+# (r102) NYSE holidays and early closes as published by NYSE (2026-2027). Extend before 2028 (a self-test fails
+# when the calendar ends within 60 days).
+_D = dt.date
+HOLIDAYS = {
+    _D(2026, 1, 1), _D(2026, 1, 19), _D(2026, 2, 16), _D(2026, 4, 3), _D(2026, 5, 25), _D(2026, 6, 19),
+    _D(2026, 7, 3), _D(2026, 9, 7), _D(2026, 11, 26), _D(2026, 12, 25),
+    _D(2027, 1, 1), _D(2027, 1, 18), _D(2027, 2, 15), _D(2027, 3, 26), _D(2027, 5, 31), _D(2027, 6, 18),
+    _D(2027, 7, 5), _D(2027, 9, 6), _D(2027, 11, 25), _D(2027, 12, 24),
+}
+EARLY_CLOSE = {_D(2026, 11, 27), _D(2026, 12, 24), _D(2027, 11, 26)}     # regular session ends 13:00
+CALENDAR_END = _D(2027, 12, 31)
+
+
+def trading_day(d: dt.date) -> bool:
+    return d.weekday() < 5 and d not in HOLIDAYS
+
+
+def close_hm(d: dt.date) -> int | None:
+    """Regular-session close in minutes after midnight ET (960, or 780 on an early close); None if no trading."""
+    if not trading_day(d):
+        return None
+    return 13 * 60 if d in EARLY_CLOSE else 16 * 60
+
+
+def close_clock(t: dt.datetime) -> int:
+    """(r102) Minutes after midnight on a 16:00-close clock: on an early-close day the time is moved 3 hours
+    later, so rules written for 'near the close' (15:50 buys, 15:55 sells, Friday flatten) fire before 13:00.
+    Use only for close-relative rules, never for open-relative ones (9:30 entries)."""
+    return t.hour * 60 + t.minute + (16 * 60 - (close_hm(t.date()) or 16 * 60))
+
 
 def current_session(at: dt.datetime | None = None) -> str | None:
-    """Which session is open right now (ET), or None (weekend / Friday night)."""
+    """Which session is open right now (ET), or None (weekend / Friday night / holiday)."""
     from zoneinfo import ZoneInfo
     t = (at or dt.datetime.now(ZoneInfo("America/New_York")))
-    hm, wd = t.strftime("%H:%M"), t.weekday()          # Mon=0 ... Sun=6
-    if hm >= "20:00":
-        return "overnight" if wd in (6, 0, 1, 2, 3) else None    # Sun-Thu evenings
+    hm, wd, d = t.strftime("%H:%M"), t.weekday(), t.date()          # Mon=0 ... Sun=6
+    if hm >= "20:00":                                                  # Sun-Thu evenings, before a trading day
+        return "overnight" if wd in (6, 0, 1, 2, 3) and trading_day(d + dt.timedelta(days=1)) else None
     if hm < "07:00":
-        return "overnight" if wd in (0, 1, 2, 3, 4) else None    # Mon-Fri early mornings
-    if wd >= 5:
+        return "overnight" if trading_day(d) else None                 # Mon-Fri early mornings
+    if not trading_day(d):
         return None
-    for name in ("premarket", "regular", "afterhours"):
-        start, end = SESSIONS[name]
-        if start <= hm < end:
-            return name
+    close = close_hm(d)
+    m = t.hour * 60 + t.minute
+    if m < 9 * 60 + 30:
+        return "premarket"
+    if m < close:
+        return "regular"
+    if m < close + 4 * 60:
+        return "afterhours"
     return None
 
 

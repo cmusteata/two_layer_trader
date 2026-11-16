@@ -6,6 +6,7 @@ Enabled list: config management.setups (default DEFAULT); management.entry_mode:
 from __future__ import annotations
 
 from . import gapdown as GD
+from .common import close_clock
 from . import selloff as SO
 
 
@@ -20,7 +21,7 @@ class _GapDown:
 
     @staticmethod
     def exit(t, p, px, session):
-        return GD.exit_reason(p["entry"], px, t._et_hm())
+        return GD.exit_reason(p["entry"], px, close_clock(t.et_now()))     # (r102) 12:55 on early closes
 
 
 class _SellOff:
@@ -34,7 +35,8 @@ class _SellOff:
     def exit(t, p, px, session):
         if (session or "regular") != "regular":
             return None                                # multi-day hold: exits only in regular hours
-        return SO.exit_reason(p["entry"], px, p.get("at") or 0, t.et_now().date(), t._et_hm())
+        now_ = t.et_now()
+        return SO.exit_reason(p["entry"], px, p.get("at") or 0, now_.date(), close_clock(now_))
 
 
 SETUPS = {"gapdown": _GapDown, "selloff": _SellOff}

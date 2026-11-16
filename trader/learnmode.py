@@ -19,7 +19,7 @@ import json
 import math
 import time
 
-from .common import DATA, log, now, read_json, round_px, write_json
+from .common import DATA, current_session, log, now, read_json, round_px, write_json
 from . import playbook as PB
 from . import gapdown as GD
 from . import setups as SU
@@ -468,11 +468,15 @@ def _et_now():
 def friday_rule(at=None, playbook: bool = False) -> str | None:
     """Fridays: nothing is held over the weekend. Classic: 'no_buys' from 2:30 pm, 'flatten' from 3:50 pm.
     Playbook (r68, keeps trading): no buys 3:30-3:50 pm, flatten 3:50-4:00 pm; after hours trade again, no buys
-    from 7:30 pm, flatten from 7:45 pm (no overnight session on Friday night)."""
+    from 7:30 pm, flatten from 7:45 pm (no overnight session on Friday night).
+    (r102) Applies to the last trading day before any break (weekend or exchange holiday, e.g. the Wednesday
+    before Thanksgiving); times follow the close (3 hours earlier on a 13:00 early-close day)."""
+    import datetime as dt
+    from .common import close_clock, trading_day
     t = at or _et_now()
-    if t.weekday() != 4:
+    if not trading_day(t.date()) or trading_day(t.date() + dt.timedelta(days=1)):
         return None
-    hm = t.hour * 60 + t.minute
+    hm = close_clock(t)
     if not playbook:
         if hm >= 15 * 60 + 50:
             return "flatten"
@@ -721,7 +725,7 @@ class LearnTrader:
             left_out=", ".join(MC.SKIPPED)[:200] or None)
         self.state["macro"]["logged"] = self.clock()
         hm_ = self._et_hm()
-        if not (9 * 60 + 30 <= hm_ < 16 * 60):
+        if current_session(self.et_now()) != "regular":
             # (r87) outside regular hours the day type uses the overnight direction score (futures, ETFs vs the
             # 16:00 close, Asia, USD/JPY, gold, bitcoin) when it has >= 5 inputs; the regular macro score
             # (thin overnight) stays recorded and still anchors the opening tier at 9:00-9:29
@@ -1078,7 +1082,7 @@ class LearnTrader:
                     continue
                 hm_ = self._et_hm()
                 if LS.step(sh, self.clock(), px if px is not None else sh["px"], regime, regime_exit,
-                           now_hm=hm_, regular_now=9 * 60 + 30 <= hm_ < 16 * 60,
+                           now_hm=hm_, regular_now=current_session(self.et_now()) == "regular",
                            roll=bool(getattr(self, "_roll_on", False))):
                     LS.finish(sh, self.clock())
                     opened.pop(sym)

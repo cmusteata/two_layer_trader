@@ -2605,6 +2605,92 @@ def gapdown_tests(base):
     GD.live_pool_file().unlink(missing_ok=True)
 
 
+def calendar_tests(base):
+    """(r102) NYSE calendar: holidays (no trading), 13:00 early closes (close-relative rules move 3 hours earlier)."""
+    from . import common as C, learnmode as LM, learnshadow as LS, selloff as SO
+    print(chr(10) + "Exchange calendar (r102): holidays and 13:00 early closes:")
+    ny = _ZoneInfo("America/New_York")
+    et = lambda y, mo, d, h, m: dt.datetime(y, mo, d, h, m, tzinfo=ny)
+    cases = {(2026, 11, 26, 12, 0): None, (2026, 11, 25, 20, 30): None, (2026, 11, 26, 3, 0): None,
+             (2026, 11, 26, 20, 0): "overnight", (2026, 11, 27, 8, 0): "premarket", (2026, 11, 27, 12, 59): "regular",
+             (2026, 11, 27, 13, 0): "afterhours", (2026, 11, 27, 16, 59): "afterhours", (2026, 11, 27, 17, 0): None,
+             (2027, 1, 17, 20, 0): None, (2027, 1, 18, 10, 0): None, (2027, 1, 18, 20, 0): "overnight",
+             (2026, 11, 30, 9, 30): "regular", (2026, 11, 30, 16, 0): "afterhours", (2026, 12, 24, 13, 30): "afterhours",
+             (2026, 12, 24, 20, 0): None, (2026, 12, 25, 21, 0): None}
+    wrong = {k: C.current_session(et(*k)) for k, v in cases.items() if C.current_session(et(*k)) != v}
+    check("sessions: closed on holidays (and the overnight session into one); early close: regular until 13:00, "
+          "after hours 13:00-17:00", not wrong, str(wrong))
+    check("close clock: 12:55 on an early close reads 15:55; normal days unchanged",
+          C.close_clock(et(2026, 11, 27, 12, 55)) == 15 * 60 + 55 and C.close_clock(et(2026, 11, 30, 15, 55)) == 15 * 60 + 55)
+    check("calendar covers the next 60 days (extend HOLIDAYS / EARLY_CLOSE in common.py)",
+          dt.date.today() + dt.timedelta(days=60) <= C.CALENDAR_END)
+    fr = [LM.friday_rule(et(*x)) for x in ((2026, 11, 25, 15, 51), (2026, 11, 24, 15, 51), (2026, 11, 27, 11, 31),
+                                           (2026, 11, 27, 12, 51), (2026, 12, 24, 12, 51), (2026, 11, 20, 15, 51),
+                                           (2026, 11, 26, 15, 51))]
+    check("weekend rule on the last trading day before any break (Wed before Thanksgiving, Thu Dec 24), at "
+          "close-relative times on early closes", fr == ["flatten", None, "no_buys", "flatten", "flatten", "flatten", None], str(fr))
+    e = et(2026, 11, 20, 15, 51).timestamp()
+    check("sell-off hold counts trading days: Fri 11-20 -> Mon 11-30 is 5 (Thanksgiving skipped)",
+          SO.days_held(e, dt.date(2026, 11, 25)) == 3 and SO.days_held(e, dt.date(2026, 11, 27)) == 4
+          and SO.days_held(e, dt.date(2026, 11, 30)) == 5)
+    # Friday 11-27 (13:00 close): gap-down picks sold before 13:00; sell-off buys at 12:51, not at 15:51
+    clock, when = {"t": 0.0}, {"t": None}
+
+    def at(h, m):
+        when["t"] = et(2026, 11, 27, h, m)
+        clock["t"] = when["t"].timestamp()
+
+    for f in (LM.STATE_FILE, LM.TRADES_FILE, LM.WEIGHTS_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    cfg = copy.deepcopy(base)
+    cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
+    cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown"}
+    cfg["management"].pop("setups", None)
+
+    class CB(PaperBroker):
+        orders = []
+
+        def prev_close(self, t):
+            return 600.0 if t == "SPY" else 20.0
+
+        def spread_pct(self, t):
+            return 0.001
+
+        def place_order(self, t, side, qty, limit, session="regular"):
+            CB.orders.append((t, side, session, when["t"].strftime("%H:%M")))
+            return super().place_order(t, side, qty, limit, session)
+
+    stocks = {"V1": 8.0, "V2": 7.0, "V3": 6.0}
+    liquid = ["L1", "L2", "L3", "L4", "L5", "L6"]
+    b = CB(5000.0, Prices({"SPY": 600.0, **{s_: 20.0 for s_ in list(stocks) + liquid}}))
+    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t_.gd_ranges_loader = lambda syms: stocks
+    t_.so_liquid_loader = lambda syms: liquid
+    t_.overnight_reader = lambda: None
+    at(8, 5)
+    t_.tick("premarket", [])
+    b.prices.px.update({"SPY": 595.2, "V1": 19.4, "V2": 19.2, "V3": 19.5})
+    at(9, 31)
+    t_.tick("regular", [])
+    gd = [o[0] for o in CB.orders if o[1] == "buy"]
+    b.prices.px.update({"SPY": 591.0, "L1": 18.0, "L2": 16.0, "L3": 19.0, "L4": 18.5, "L5": 17.5, "L6": 19.9})
+    at(12, 45)
+    t_.tick("regular", [])
+    mid = [o for o in CB.orders if o[3] == "12:45"]
+    at(12, 51)
+    t_.tick("regular", [])
+    at(12, 56)
+    t_.tick("regular", [])
+    so = [o[0] for o in CB.orders if o[1] == "buy" and o[3] == "12:51"]
+    gd_sold = sorted(o[0] for o in CB.orders if o[1] == "sell" and o[0] in gd and o[3] < "13:00")
+    check("early close (11-27): gap-down picks sold before 13:00; sell-off buys at 12:51 (none at 12:45), all in "
+          "regular hours, kept over the weekend",
+          gd == ["V1", "V2", "V3"] and not mid and so == ["L2", "L5", "L1", "L4", "L3"] and gd_sold == gd
+          and all(o[2] == "regular" for o in CB.orders) and set(t_.state["positions"]) == set(so),
+          str((gd, mid, so, gd_sold, CB.orders)))
+
+
 def selloff_tests(base):
     """(r101) Sell-off reversal setup running beside the gap-down setup."""
     from . import learnmode as LM, learnshadow as LS, selloff as SO, setups as SU
@@ -3862,6 +3948,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     playbook_tests(base)
     gapdown_tests(base)
     selloff_tests(base)
+    calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")
     usage_tests(base)
     print("\nClaude Code planner (claude faked, no subscription used):")

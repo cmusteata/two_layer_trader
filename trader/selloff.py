@@ -9,7 +9,8 @@ SPY <= -1.0%: 69 days +2.68%/signal (t=3.1), halves +2.34/+3.00, every year posi
 2026 +3.1); vs all liquid stocks over the same 5 days +2.0%. SPY <= -1.5%: +4.1%; <= -2%: +5.3%. Large caps only
 (>= $100M/day): +3.3% (t=2.9). First day of each sell-off only (20 episodes): +2.75% (t=1.9).
 Caveats: survivorship (today's index members; strongest for losers), no real crash in the sample, holidays are
-not trading days but are counted as such here (a hold can end one day early)."""
+skipped when counting the hold (r102, NYSE calendar in common.py); on a 13:00 early close the 15:50 times move
+to 12:50."""
 from __future__ import annotations
 
 import datetime as dt
@@ -44,12 +45,13 @@ def picks(day_chg: dict, liquid, n: int = N_PICKS) -> list[str]:
 
 
 def days_held(entry_ts: float, today: dt.date) -> int:
-    """Weekdays from the entry date to today (holidays counted)."""
+    """Trading days from the entry date to today (weekends and exchange holidays skipped, r102)."""
+    from .common import trading_day
     d0 = dt.datetime.fromtimestamp(entry_ts, NY).date()
     n, d = 0, d0
     while d < today:
         d += dt.timedelta(days=1)
-        if d.weekday() < 5:
+        if trading_day(d):
             n += 1
     return n
 
@@ -93,8 +95,10 @@ def run(t, session) -> None:
     """Entry step, called every loop by LearnTrader (t)."""
     from .common import log
     from . import gapdown as GD
+    from .common import close_clock
     from .learnmode import cycle_of
     hm, cyc = t._et_hm(), cycle_of(t.clock())
+    hm_c = close_clock(t.et_now())                    # (r102) close-relative: 12:50 on a 13:00 early close
     st = t.state.setdefault("so", {})
     if session in ("premarket", "regular") and hm >= PREP_FROM and st.get("cycle") != cyc:
         loader = getattr(t, "so_liquid_loader", None) or yahoo_liquid
@@ -107,7 +111,7 @@ def run(t, session) -> None:
         st.update({"cycle": cyc, "liquid": liq, "done": False, "bought": []})
         log("selloff_list", stocks=len(liq), rule=f"bought at 15:50 only if SPY is down <= {SPY_DAY_MAX}% on the day")
         t._save()
-    if session != "regular" or st.get("done") or not (BUY_FROM <= hm < BUY_UNTIL):
+    if session != "regular" or st.get("done") or not (BUY_FROM <= hm_c < BUY_UNTIL):
         return
     if st.get("cycle") != cyc or not st.get("liquid"):
         return
@@ -140,6 +144,6 @@ def run(t, session) -> None:
                       f"market sell-off day (SPY {spy_day:+.2f}%): {s} {chg[s]:+.2f}% today, hold {HOLD_DAYS} days",
                       None, SPREAD_CAP):
             bought.append(s)
-    if len(bought) >= N_PICKS or hm >= BUY_UNTIL - 1:
+    if len(bought) >= N_PICKS or hm_c >= BUY_UNTIL - 1:
         st["done"] = True
     t._save()

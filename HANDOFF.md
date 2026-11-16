@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.13-r101)
+# Two-Layer Trader: Handoff (version 2026.11.15-r102)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -30,12 +30,13 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 
 ## Entries since r101: tested setups side by side (`trader/setups.py`, config `management.setups`, default `[gapdown, selloff]`)
 - Each setup: module with NAME, EKIND, POLICY, HOLDS_OVERNIGHT, run(trader, session), exit rule; registered in `SETUPS`. Positions carry `ekind`; `_hold` exits them by their setup; closed trades record `ekind`; `python -m trader` shows per-setup results. A stock held by one setup is skipped by another (next pick); a buy the cash can't cover is skipped (`buy_skipped_cash`). All at 1 share. Adding a setup: research evidence first (CLAUDE.md), then module + registry + self-tests.
-- Friday: the weekend flatten and the 15:30 no-buy window skip setups with HOLDS_OVERNIGHT (they buy at the close and hold over weekends).
+- Friday: the weekend flatten and the 15:30 no-buy window skip setups with HOLDS_OVERNIGHT (they buy at the close and hold over weekends). (r102) "Friday" = the last trading day before any break (weekend or holiday).
+- (r102) Exchange calendar in `common.py` (NYSE holidays + 13:00 early closes, 2026-2027; extend before 2028, a self-test fails 60 days ahead). Holidays: no session. Early close: regular to 13:00, after hours 13:00-17:00; close-relative times (15:50/15:55, Friday rule) use `close_clock` and fire 3 hours earlier. Next: Thanksgiving 11-26 closed, 11-27 13:00 close, 12-24 13:00 close, 12-25 closed.
 
 ### Sell-off reversal (r101, `trader/selloff.py`)
 - 8:00: liquid list (S&P 1500, 20-day avg $ volume >= $20M, price >= $5; `so_liquid_loader` injectable; event `selloff_list`; ~1,330 stocks).
 - 15:50-15:57: SPY <= -1% vs previous close -> buy the 5 biggest losers of the day (spread <= 0.6%; events `selloff_signal`, `selloff_no_signal`).
-- Exit: near the close (>= 15:50) 5 trading days later (holidays counted as days), -15% stop; regular hours only. Policy `so_5d`.
+- Exit: near the close (>= 15:50) 5 trading days later (exchange holidays skipped, r102), -15% stop; regular hours only. Policy `so_5d`.
 - Evidence: 3 years daily, per signal: SPY <= -1% 69 days +2.68% (t=3.1), every year positive; first day of each sell-off only +2.75% (t=1.9). Survivorship bias strongest here; no crash in the sample.
 
 ### Market gap-down setup (r99, `trader/gapdown.py`)
@@ -94,9 +95,9 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-13; r101 built, r100 running live; r101 needs `python -m trader restart`)
+## Current state (2026-11-15; r102 built, r101 running live; r102 needs `python -m trader restart`)
 - Overall: 285 closed, net -$10.19 (all from the r68-r98 momentum entries); expenses $6.35. No positions open (QCOM, left from r98, closed outside the trader on 11-12).
-- 11-13: no gap-down signal (SPY opened +0.38%).
+- 11-13: no gap-down signal (SPY opened +0.38%), no sell-off signal. r101 live since 11-13 evening; no setup trades yet.
 - Research 11-13: early-drop longs (SPY first hour <= -0.5%: +0.29%/day, t=0.6) and the liquidity-grab bounce after a straight-down 9:30 bar (9 months of Robinhood 5-min bars, SPY/QQQ/TSLA/COIN/MSTR; Robinhood keeps 5-min history only from 2026-02-23) did not hold. Shorting gap-ups >= 2% (3 most volatile, open -> close): +0.36%/day, t=2.2, both halves positive - not live (shorting through the agent account unconfirmed, unlimited risk). Sell-off reversal (multi-day) is live in r101.
 - Signal days: gap-down ~3-4/month, sell-off ~2-3/month; they often coincide (38 of 87 gap-down days had a -1% close).
 
