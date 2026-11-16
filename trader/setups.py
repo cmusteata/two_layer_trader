@@ -41,6 +41,7 @@ class _SellOff:
 
 SETUPS = {"gapdown": _GapDown, "selloff": _SellOff}
 DEFAULT = ["gapdown", "selloff"]
+SHARES = 1          # (r106) shares per setup pick; raise only after ~20-30 live signal days per setup (HANDOFF)
 LABEL = {"gapdown": "gap-down day (3 most volatile gap-downs, 9:30 -> 15:55)",
          "selloff": "sell-off reversal (5 biggest losers when SPY <= -1%, 15:50 -> 5 days)"}
 BY_EKIND = {s.EKIND: s for s in SETUPS.values()}

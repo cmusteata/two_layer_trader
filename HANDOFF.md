@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.16-r105)
+# Two-Layer Trader: Handoff (version 2026.11.16-r106)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -95,7 +95,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-16; r105 built, r104 running live; r105 needs `python -m trader restart`)
+## Current state (2026-11-16; r106 built, r104 running live; r105+r106 need `python -m trader restart`)
 - Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
 - 11-16, first live signals of both setups. Gap-down (SPY open -0.64%): MXL +1.27% (+$0.65), CLSK +0.48% (+$0.03), MRNA -1.83% (-$3.98) = -$3.30; CCOI and PENG skipped by the spread cap (7.0%, 3.5%); fills at or better than the limit; sold 15:55 as designed. Under r103 MRNA (gap -2.5%) would not qualify.
 - Sell-off (SPY -1.96% at 15:50): bought 1 share each BBWI 19.32, ADEA 14.79, DOCN 78.79, LITE 545.28, CIEN 257.65; -20% stops (15.46 / 11.83 / 63.03 / 436.22 / 206.12); sold near the close Mon 11-23.
@@ -108,16 +108,19 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Rule changes need a paired t >= 2 vs the live rule (CLAUDE.md, 2026-11-16). Unproven but live: r103 gap <= -3% (+0.26%/day, t=1.1), r104 sell-off stop -20% (+0.26%/signal); re-test with more data.
 
 ## Open items (decided by Claude from data; see standing instruction)
-1. **Watch both setups live** vs their backtests (gap-down ~+1.4%/day; sell-off ~+2.7%/signal over 5 days): fills, skipped buys, the 15:50 quote pass over ~1,330 stocks (time it takes). Re-run `daytest.py` and `edges2.py` monthly after `fetch_bars.py --update`; stop a setup whose rolling 6-month result turns negative. Size stays 1 share until ~20-30 live signal days per setup.
-2. **Next research:** short gap-ups (needs a confirmed short-capable account + stop); premarket volume / float filters on Robinhood 5-min bars (9 months); start logging short interest daily for later tests.
-3. **Daily loss / drawdown limits** across setups: design from data (a naive limit would block sell-off buys on their signal days). Exposure ceilings are active since r105.
-4. **Re-test unproven rules** (r103 gap <= -3%, r104 stop -20%) when the replay data grows (`fetch_bars.py --update`).
-5. Shadow learning keeps running (data only).
+1. **Watch both setups live** vs the r106 review (gap-down +1.7%/day equal-dollar, +1.5% at 1 share; sell-off +3.0%/signal, honest t about 1.8): fills vs the official open (gap-down entries must stay in the first seconds: the edge is gone by 9:35-9:40), skipped buys. Re-run `data/research/review/*.py` monthly after `fetch_bars.py --update` and `fetch_5m.py --update`; stop a setup whose rolling 6-month result turns negative. Size is fixed at `setups.SHARES` = 1 (r106) until ~20-30 live signal days per setup; then decide equal-dollar sizing (backtests assume it).
+2. **Survivorship test for the sell-off setup:** add stocks removed from the S&P 1500 in the last 3 years (Wikipedia change tables) to the replay; today only current members are tested.
+3. **Next research:** short gap-ups (needs a confirmed short-capable account + stop); premarket volume / float filters on Robinhood 5-min bars (9 months); start logging short interest daily for later tests.
+4. **Daily loss / drawdown limits** across setups: design from data (a naive limit would block sell-off buys on their signal days). Exposure ceilings are active since r105.
+5. **Re-test unproven rules** (r103 gap <= -3%, r104 stop -20%) when the replay data grows (`fetch_bars.py --update`).
+6. Shadow learning keeps running (data only).
 
 ## Evidence log (past findings that shaped the rules)
 - r62 (11-06/11-09): pullbacks tiny (median 0.33% vs 5.2% daily range); VWAP distance separated winners/losers; holding 60-120 min beat old exits. After-hours spreads 0.06-0.9% typical, some 2-12%.
 - r64 (11-10 overnight): 8 small losses about the spread (spreads 1-3x the 5-min move) -> spread vs ATR rule, separate extended-hours learning.
 - r66 (11-10 review): 33 trades -$11.12; 9 buys on one SPY bounce (-$7.17); stocks flat on the day; 15 re-entries -$4.81 -> leaders only, pacing, weak-market limit, stricter re-entries.
+
+- r106 review (11-16; `data/research/review/*.out`): gap-down +1.68%/day (t=2.8, CI +0.5..+2.9), all of it in the first hour after the open (later entries lose it), half carried by the 5 best days, SPY gap <= -1% is the solid part (+2.50%), last 60 days -0.72%/day over 8 signals. Sell-off +2.98%/signal (t=3.5; independent bunches only: +2.07%, t=1.8), holds in the most liquid tier (+2.88%), last 5 signals ~0%. Backtests are equal-dollar; live is 1 share per pick (price-weighted). 2-year 1-share simulation of both: +$1,954 on $1,990, drawdown -$339 (upper bound: survivorship, no crash in the sample).
 
 ## Code map (`trader/`)
 `__main__.py` CLI, start/restart/run loop, status/why/watch/report; `learnmode.py` learning-mode trader; `robinhood.py` MCP adapter;

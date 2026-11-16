@@ -892,6 +892,10 @@ class LearnTrader:
         bid, ask = self._bid_ask(sym)
         limit = round_px(min(ask, px * (1 + cap)) if ask and sp is not None else px * 1.002)
         want, why_q = shares_per_position()
+        if ekind in SU.BY_EKIND:
+            # (r106) setups have their own fixed size: the momentum-era rule above (shadow average, all closed
+            # trades) could have raised setup buys to 5 shares on results that have nothing to do with them
+            want, why_q = SU.SHARES, f"setup size: {SU.SHARES} share(s) per pick (fixed in setups.py)"
         qty = max(1, min(want, int(cash_now // (px * 1.003))))
         r = self.broker.place_order(sym, "buy", qty, limit, session or "regular")
         log("ORDER " + ("sent" if r.ok else "FAILED"), ticker=sym, side="buy", qty=qty, limit=limit, size=why_q,

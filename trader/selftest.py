@@ -329,6 +329,7 @@ def safety_tests(base, T, PX):
     # ---------- limits as a share of the account ----------
     from .common import scale_limits
     c2 = copy.deepcopy(base)
+    c2["management"].update({"max_order_pct": 0.10, "max_position_pct": 0.25, "max_total_pct": 0.50})  # not the user's config
     Ls = scale_limits(c2, 2000.0, 2000.0)
     dl = c2["management"]["daily_loss_pct"]
     check("limits scale with a $2,000 account (order 10% / position 25% / total 50% / daily loss)",
@@ -2749,6 +2750,8 @@ def selloff_tests(base):
     t_.overnight_reader = lambda: None
     explained = []
     t_.explain = explained.append                    # (r105) no Claude explanation for setup trades
+    real_spp = LM.shares_per_position
+    LM.shares_per_position = lambda: (5, "test: momentum rule says 5 shares")
     # Wednesday 11-18: gap-down at the open (SPY -0.8%) AND a sell-off into the close (SPY -1.5%)
     at(18, 8, 5)
     t_.tick("premarket", [])
@@ -2773,6 +2776,9 @@ def selloff_tests(base):
     at(18, 15, 56)
     t_.tick("regular", [])
     left = set(t_.state["positions"])
+    check("(r106) setup picks are always setups.SHARES (1) each, whatever the momentum-era size rule says",
+          SU.SHARES == 1 and all(p_["qty"] == 1 for p_ in pos.values()),
+          str({k_: p_["qty"] for k_, p_ in pos.items()}))
     check("15:55: gap-down picks sold, sell-off picks kept",
           left == set(so_buys), str(left))
     at(18, 17, 0)
@@ -2803,6 +2809,7 @@ def selloff_tests(base):
     t_.tick("regular", [])
     check("sold near the close 5 trading days after the buy (Wed -> next Wed), not before",
           mid == set(so_buys) - {"L2"} and not t_.state["positions"], str((mid, t_.state["positions"].keys())))
+    LM.shares_per_position = real_spp
     tr = [json.loads(x) for x in open(LM.TRADES_FILE) if x.strip()]
     check("closed trades record their setup (ekind) for per-setup results; no Claude explanation for them (r105)",
           {x["ekind"] for x in tr} == {"gapdown", "selloff"} and len(tr) == 8 and not explained, str([(x["ticker"], x.get("ekind")) for x in tr]))
