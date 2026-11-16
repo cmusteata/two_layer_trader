@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.16-r103)
+# Two-Layer Trader: Handoff (version 2026.11.16-r104)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -36,7 +36,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 ### Sell-off reversal (r101, `trader/selloff.py`)
 - 8:00: liquid list (S&P 1500, 20-day avg $ volume >= $20M, price >= $5; `so_liquid_loader` injectable; event `selloff_list`; ~1,330 stocks).
 - 15:50-15:57: SPY <= -1% vs previous close -> buy the 5 biggest losers of the day (spread <= 0.6%; events `selloff_signal`, `selloff_no_signal`).
-- Exit: near the close (>= 15:50) 5 trading days later (exchange holidays skipped, r102), -15% stop; regular hours only. Policy `so_5d`.
+- Exit: near the close (>= 15:50) 5 trading days later (exchange holidays skipped, r102), -20% stop (r104; -15% cost 0.26%/signal on the replay, pick filters tested 11-16 all worse); regular hours only. Policy `so_5d`.
 - Evidence: 3 years daily, per signal: SPY <= -1% 69 days +2.68% (t=3.1), every year positive; first day of each sell-off only +2.75% (t=1.9). Survivorship bias strongest here; no crash in the sample.
 
 ### Market gap-down setup (r99, `trader/gapdown.py`)
@@ -95,10 +95,10 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-16; r103 built, r101 running live; r102+r103 need `python -m trader restart`)
+## Current state (2026-11-16; r104 built, r101 running live; r102-r104 need `python -m trader restart`)
 - Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
 - 11-16, first live signals of both setups. Gap-down (SPY open -0.64%): MXL +1.27% (+$0.65), CLSK +0.48% (+$0.03), MRNA -1.83% (-$3.98) = -$3.30; CCOI and PENG skipped by the spread cap (7.0%, 3.5%); fills at or better than the limit; sold 15:55 as designed. Under r103 MRNA (gap -2.5%) would not qualify.
-- Sell-off (SPY -1.96% at 15:50): bought 1 share each BBWI 19.32, ADEA 14.79, DOCN 78.79, LITE 545.28, CIEN 257.65; -15% stops (16.42 / 12.57 / 66.97 / 463.49 / 219.00); sold near the close Mon 11-23.
+- Sell-off (SPY -1.96% at 15:50): bought 1 share each BBWI 19.32, ADEA 14.79, DOCN 78.79, LITE 545.28, CIEN 257.65; -20% stops after the r104 restart (15.46 / 11.83 / 63.03 / 436.22 / 206.12; -15% until then); sold near the close Mon 11-23.
 - Claude's trade explanations/lessons for setup trades still use the momentum-era framing ("no entry context recorded"): noise, not used by the setups.
 - Signal days: gap-down ~3-4/month, sell-off ~2-3/month; they often coincide (as on 11-16).
 

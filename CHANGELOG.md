@@ -1,5 +1,9 @@
 # Changelog
 
+## r104 (2026-11-16)
+Sell-off reversal: stop widened from -15% to -20%.
+Why: 3-year replay (data/research/sopicks.py, daily lows, 69 signal days): no stop +2.68%/signal, -20% +2.70% (worst day -11.6%), -15% +2.44% (worst -13.2%), -10% +2.00%, -7% +1.31%: these losers often dip further before the bounce, so a tighter stop sells near the low. Pick-rule variants tested after the first live signal (11-16: BBWI, ADEA, DOCN, LITE, CIEN; drops verified against Robinhood closes) and rejected, all below the live rule's +2.68%: diversify by 60-day correlation (+2.13..+2.65%), drop scaled by volatility (+1.01%), skip news crashes worse than -12/-15/-20% (+1.76/+1.69/+2.53%), normal-volume only (+2.22%), high-volume only (+1.35%), skip stocks already down 10% in 5 days (+2.67%), 10 picks (+2.37%).
+
 ## r103 (2026-11-16)
 Gap-down setup: a stock must gap <= -3% (was -2%) to qualify.
 Why: hindsight-free S&P 1500 replay (data/research/daytest.py data, 2 years hourly): 85 days +1.68%/day (median +1.32%, 62% winning days, t=2.8, halves +1.57/+1.78) vs +1.37% (t=2.3) at -2%; every threshold from -2.5% to -4% beats -2% in both halves, so -3% is the middle of a plateau, not a single best point. Prompted by the first live signal (11-16: MXL +1.27%, CLSK +0.48%, MRNA -1.83% with only a -2.5% gap; MRNA's own record on such days is -0.41% over 34 days) but decided on the 85-day replay. Tried and rejected: skipping stocks with a negative past record of their own (+1.58% or +1.00% depending on the definition: not robust).

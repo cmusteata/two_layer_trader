@@ -2,7 +2,7 @@
 
 On a day SPY is down <= SPY_DAY_MAX vs the previous close near the close, buy at 15:50-15:57 the N_PICKS liquid
 S&P 1500 stocks (20-day average dollar volume >= MIN_DOLLAR_VOL, price >= MIN_PRICE) with the biggest drop on the
-day; sell them at the close HOLD_DAYS trading days later. Stop at -STOP_PCT (crash protection; not in the backtest).
+day; sell them at the close HOLD_DAYS trading days later. Stop at -STOP_PCT (crash protection).
 
 Evidence (data/research/edges.py, edges2.py; 3 years of daily bars, S&P 1500, per signal day, 0.2% costs):
 SPY <= -1.0%: 69 days +2.68%/signal (t=3.1), halves +2.34/+3.00, every year positive (2024 +2.8, 2025 +2.3,
@@ -29,7 +29,7 @@ PREP_FROM = 8 * 60           # liquid list built once a day from 8:00
 BUY_FROM, BUY_UNTIL = 15 * 60 + 50, 15 * 60 + 58      # buy near the close (the backtest bought at the close)
 HOLD_DAYS = 5                # trading days
 SELL_FROM = 15 * 60 + 50     # sold near the close of the last day
-STOP_PCT = 15.0
+STOP_PCT = 20.0             # (r104, was 15) replay: none +2.68%, -20% +2.70% (worst day -11.6%), -15% +2.44%, -10% +2.00%
 SPREAD_CAP = 0.006
 
 

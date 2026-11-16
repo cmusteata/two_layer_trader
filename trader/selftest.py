@@ -2707,8 +2707,9 @@ def selloff_tests(base):
           SO.market_ok(-1.2) and not SO.market_ok(-0.9) and not SO.market_ok(None)
           and SO.picks({"A": -3, "B": -8, "C": -12, "D": 1}, ["A", "B", "D"], n=2) == ["B", "A"])
     e = dt.datetime(2026, 11, 18, 15, 51, tzinfo=ny).timestamp()       # Wednesday
-    check("exit: -15% stop any day; else sold near the close 5 trading days later (weekend not counted)",
-          SO.exit_reason(100, 84.9, e, dt.date(2026, 11, 19), 10 * 60).startswith("stop")
+    check("exit: -20% stop any day (r104); else sold near the close 5 trading days later (weekend not counted)",
+          SO.exit_reason(100, 79.9, e, dt.date(2026, 11, 19), 10 * 60).startswith("stop")
+          and SO.exit_reason(100, 84.0, e, dt.date(2026, 11, 19), 10 * 60) is None
           and SO.exit_reason(100, 90, e, dt.date(2026, 11, 24), 15 * 60 + 55) is None
           and SO.exit_reason(100, 90, e, dt.date(2026, 11, 25), 15 * 60 + 40) is None
           and SO.exit_reason(100, 103, e, dt.date(2026, 11, 25), 15 * 60 + 50).startswith("time"))
@@ -2780,10 +2781,10 @@ def selloff_tests(base):
     t_.tick("premarket", [])
     check("held through after hours, overnight and premarket (no sells outside regular hours)",
           set(t_.state["positions"]) == set(so_buys) and not [o for o in SB.orders if o[1] == "sell" and o[0] in so_buys])
-    b.prices.px.update({"L2": 13.0})
+    b.prices.px.update({"L2": 12.5})
     at(19, 10, 0)
     t_.tick("regular", [])
-    check("-15% stop: L2 (bought 16.0, now 13.0) sold", "L2" not in t_.state["positions"])
+    check("-20% stop: L2 (bought 16.0, now 12.5) sold", "L2" not in t_.state["positions"])
     b.prices.px.update({"SPY": 600.0})            # later days: no new sell-off signal
     # Friday 11-20: the weekend flatten keeps the multi-day positions; Monday 11-23 = 3 days, Wednesday 11-25 = 5
     at(20, 15, 52)
