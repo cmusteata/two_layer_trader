@@ -1,5 +1,9 @@
 # Changelog
 
+## r103 (2026-11-16)
+Gap-down setup: a stock must gap <= -3% (was -2%) to qualify.
+Why: hindsight-free S&P 1500 replay (data/research/daytest.py data, 2 years hourly): 85 days +1.68%/day (median +1.32%, 62% winning days, t=2.8, halves +1.57/+1.78) vs +1.37% (t=2.3) at -2%; every threshold from -2.5% to -4% beats -2% in both halves, so -3% is the middle of a plateau, not a single best point. Prompted by the first live signal (11-16: MXL +1.27%, CLSK +0.48%, MRNA -1.83% with only a -2.5% gap; MRNA's own record on such days is -0.41% over 34 days) but decided on the 85-day replay. Tried and rejected: skipping stocks with a negative past record of their own (+1.58% or +1.00% depending on the definition: not robust).
+
 ## r102 (2026-11-15)
 Exchange calendar (`common.py`: NYSE holidays and 13:00 early closes for 2026-2027, `trading_day`, `close_hm`, `close_clock`). No session on a holiday (nor the overnight session leading into one); on an early close regular hours end 13:00 and after hours run 13:00-17:00. Close-relative rules move with the close: gap-down sell 12:55, sell-off buys 12:50-12:57 and sells 12:50, Friday no-buy/flatten 3 hours earlier. The weekend rule now applies on the last trading day before any break (e.g. Wed 11-25 before Thanksgiving, Thu 12-24). Sell-off hold counts trading days (holidays skipped, as in the backtest). Shadow trades and the day-type reader use the calendar for "regular hours now".
 Why: before, the trader had no calendar; on Fri 11-27 and Thu 12-24 (13:00 close) the gap-down 15:55 sell and the sell-off 15:50 buy would have run after the close (after-hours buys break the regular-hours-only rule; a day trade could stay open over the weekend). A self-test fails when the calendar ends within 60 days.

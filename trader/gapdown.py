@@ -8,7 +8,10 @@ the edge (gap-downs dip first, then recover).
 Evidence (data/research/daytest.py, 2 years of hourly bars, S&P 1500 only, counted per day, after costs):
 86 market gap-down days, +1.37%/day (median +1.03%), 59% winning days, t=2.3, both halves positive; SPY on the
 same days -0.03%; volatile stocks that did NOT gap down +0.30% (control). SPY <= -1%: 32 days, +2.2..2.5%/day.
-Caveats: survivorship (today's index members), many variants tried, single days -13%."""
+Caveats: survivorship (today's index members), many variants tried, single days -13%.
+(r103) Stock gap <= -3% instead of -2%: 85 days +1.68%/day (median +1.32%, 62% winning, t=2.8, halves +1.57/+1.78);
+the whole range -2.5..-4% beats -2% (+1.49..+1.57%) in both halves. A per-stock "own past record" filter was
+not robust (+1.58% or +1.00% depending on definition) and is not used."""
 from __future__ import annotations
 
 import json
@@ -16,7 +19,7 @@ import math
 from pathlib import Path
 
 SPY_GAP_MAX = -0.5           # % vs previous close: the market must open at least this far down
-STOCK_GAP_MAX = -2.0         # % vs previous close for a stock to qualify
+STOCK_GAP_MAX = -3.0         # % vs previous close for a stock to qualify (r103: was -2; -2.5..-4 all better)
 N_PICKS = 3                  # stocks bought per signal day (equal size)
 MIN_RANGE_PCT = 4.0          # 20-day average (high-low)/close, in %
 ENTRY_FROM, ENTRY_UNTIL = 9 * 60 + 30, 9 * 60 + 36   # buy window 9:30-9:35 (timing check: 9:40+ was 0.4-1.3% worse)

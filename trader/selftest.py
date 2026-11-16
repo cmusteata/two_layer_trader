@@ -2480,9 +2480,9 @@ def gapdown_tests(base):
     rows = [(10, 10.5, 9.5, 10, 1e6)] * 20
     check("20-day range from daily rows (10% here); volatile list ranks by range and drops < 4%",
           abs(GD.avg_range_pct(rows) - 10) < 1e-9 and GD.volatile({"A": 5.0, "B": 9.0, "C": 3.9}) == ["B", "A"])
-    check("market signal: SPY open <= -0.5% only; picks = the most volatile gap-downs <= -2%",
+    check("market signal: SPY open <= -0.5% only; picks = the most volatile gap-downs <= -3% (r103)",
           GD.market_ok(-0.6) and not GD.market_ok(-0.4) and not GD.market_ok(None)
-          and GD.picks({"A": -3, "B": -2.5, "C": -1.0, "D": -6}, {"A": 5, "B": 8, "C": 9, "D": 4.5}, n=2) == ["B", "A"])
+          and GD.picks({"A": -3.2, "B": -3.5, "C": -2.5, "D": -6}, {"A": 5, "B": 8, "C": 9, "D": 4.5}, n=2) == ["B", "A"])
     check("exit: held to 15:55; only an emergency stop at -10% before that",
           GD.exit_reason(100, 95, 12 * 60) is None and GD.exit_reason(100, 89.9, 10 * 60).startswith("emergency")
           and GD.exit_reason(100, 101, 15 * 60 + 55).startswith("time"))
@@ -2525,7 +2525,7 @@ def gapdown_tests(base):
     check("volatility list built once per day from 8:00 (S&P 1500 pool), stocks under 4% left out",
           len(calls) == 1 and calls[0] > 1000 and set(gd.get("ranges", {})) == {"V1", "V2", "V3", "V4"}, str((calls, gd)))
     # a market gap-down day: SPY -0.8%; V1 -3%, V2 -1% (too small), V3 -4%, V4 -2.5%
-    b.prices.px.update({"SPY": 595.2, "V1": 19.4, "V2": 19.8, "V3": 19.2, "V4": 19.5, "CALM": 19.0})
+    b.prices.px.update({"SPY": 595.2, "V1": 19.2, "V2": 19.8, "V3": 19.2, "V4": 19.3, "CALM": 19.0})
     at(9, 29)
     t_.tick("premarket", [])
     pre = [o for o in GB.orders if o[1] == "buy"]
@@ -2670,7 +2670,7 @@ def calendar_tests(base):
     t_.overnight_reader = lambda: None
     at(8, 5)
     t_.tick("premarket", [])
-    b.prices.px.update({"SPY": 595.2, "V1": 19.4, "V2": 19.2, "V3": 19.5})
+    b.prices.px.update({"SPY": 595.2, "V1": 19.2, "V2": 19.2, "V3": 19.3})
     at(9, 31)
     t_.tick("regular", [])
     gd = [o[0] for o in CB.orders if o[1] == "buy"]
@@ -2749,7 +2749,7 @@ def selloff_tests(base):
     # Wednesday 11-18: gap-down at the open (SPY -0.8%) AND a sell-off into the close (SPY -1.5%)
     at(18, 8, 5)
     t_.tick("premarket", [])
-    b.prices.px.update({"SPY": 595.2, "V1": 19.4, "V2": 19.8, "V3": 19.2, "V4": 19.5})
+    b.prices.px.update({"SPY": 595.2, "V1": 19.2, "V2": 19.8, "V3": 19.2, "V4": 19.3})
     at(18, 9, 31)
     t_.tick("regular", [])
     gd_buys = [o[0] for o in SB.orders if o[1] == "buy"]

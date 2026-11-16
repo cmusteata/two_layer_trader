@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.15-r102)
+# Two-Layer Trader: Handoff (version 2026.11.16-r103)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -42,7 +42,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 ### Market gap-down setup (r99, `trader/gapdown.py`)
 - Member list: `data/sp1500.json`, refreshed daily after 16:30 from Wikipedia (r100, event `gapdown_pool`; < 1,400 symbols or an error keeps the old list); fallback `trader/sp1500.json` (11-12). Today's members only, so the backtest has survivorship bias.
 - 8:00: list of volatile S&P 1500 stocks (20-day avg range >= 4%, top 200; `gd_ranges_loader` injectable; event `gapdown_list`).
-- 9:30-9:35: SPY open <= -0.5% vs previous close -> buy the 3 most volatile that gapped <= -2% (spread <= 0.6%; events `gapdown_signal`, `gapdown_no_signal`). Otherwise no buys that day.
+- 9:30-9:35: SPY open <= -0.5% vs previous close -> buy the 3 most volatile that gapped <= -3% (r103; was -2%: -2.5..-4% all better on the replay, -3% +1.68%/day) (spread <= 0.6%; events `gapdown_signal`, `gapdown_no_signal`). Otherwise no buys that day.
 - Exit: 15:55 (`time:`), emergency stop -10%; no other stop (tests: stops cut the edge). Position `ekind: gapdown`, policy `gd_close`.
 - `entry_mode: playbook` restores the r68-r98 momentum/opening/extended-hours entries described below.
 - Research scripts and cached bars in `data/research/` (git-ignored): `hourly_2y.pkl` (1,506 symbols, 2 years hourly + 3 years daily), `m5_60d.pkl` (60 days 5-min), `daytest.py`, `gapdown_open.py`, `timing.py`, `fetch_bars.py`, `fetch_5m.py`.
@@ -95,11 +95,12 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-15; r102 built, r101 running live; r102 needs `python -m trader restart`)
-- Overall: 285 closed, net -$10.19 (all from the r68-r98 momentum entries); expenses $6.35. No positions open (QCOM, left from r98, closed outside the trader on 11-12).
-- 11-13: no gap-down signal (SPY opened +0.38%), no sell-off signal. r101 live since 11-13 evening; no setup trades yet.
-- Research 11-13: early-drop longs (SPY first hour <= -0.5%: +0.29%/day, t=0.6) and the liquidity-grab bounce after a straight-down 9:30 bar (9 months of Robinhood 5-min bars, SPY/QQQ/TSLA/COIN/MSTR; Robinhood keeps 5-min history only from 2026-02-23) did not hold. Shorting gap-ups >= 2% (3 most volatile, open -> close): +0.36%/day, t=2.2, both halves positive - not live (shorting through the agent account unconfirmed, unlimited risk). Sell-off reversal (multi-day) is live in r101.
-- Signal days: gap-down ~3-4/month, sell-off ~2-3/month; they often coincide (38 of 87 gap-down days had a -1% close).
+## Current state (2026-11-16; r103 built, r101 running live; r102+r103 need `python -m trader restart`)
+- Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
+- 11-16, first live signals of both setups. Gap-down (SPY open -0.64%): MXL +1.27% (+$0.65), CLSK +0.48% (+$0.03), MRNA -1.83% (-$3.98) = -$3.30; CCOI and PENG skipped by the spread cap (7.0%, 3.5%); fills at or better than the limit; sold 15:55 as designed. Under r103 MRNA (gap -2.5%) would not qualify.
+- Sell-off (SPY -1.96% at 15:50): bought 1 share each BBWI 19.32, ADEA 14.79, DOCN 78.79, LITE 545.28, CIEN 257.65; -15% stops (16.42 / 12.57 / 66.97 / 463.49 / 219.00); sold near the close Mon 11-23.
+- Claude's trade explanations/lessons for setup trades still use the momentum-era framing ("no entry context recorded"): noise, not used by the setups.
+- Signal days: gap-down ~3-4/month, sell-off ~2-3/month; they often coincide (as on 11-16).
 
 ## Risk controls NOT active in learning mode
 Daily loss limit, drawdown limit, max trades per day/per stock, risk-% sizing (they belong to the paused strategy mode in `executor.py`/`risk.py`).
