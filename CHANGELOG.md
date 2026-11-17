@@ -1,5 +1,8 @@
 # Changelog
 
+## r113 (2026-11-17)
+Fix: `python -m trader restart` crashed with `PermissionError ... heartbeat.json` when it read the heartbeat at the moment the running trader was replacing it (Windows locks the file for an instant). The read now counts as "no report yet" and is retried a second later.
+
 ## r112 (2026-11-17)
 Pick size ignores manual/transferred positions: the 1/23 slot is taken from the account minus the value of `manual` positions, so transferring a holding in does not make every setup pick bigger while the cash stays the same (which would have cut or skipped picks for cash). Setup results stay separate: manual trades are recorded with `ekind: manual` and are not counted in the per-setup results.
 Tests: 431/431.

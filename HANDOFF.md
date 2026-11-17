@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.17-r112)
+# Two-Layer Trader: Handoff (version 2026.11.17-r113)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -101,7 +101,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-16; r112 built, r108 running live; r109-r112 need `python -m trader restart`)
+## Current state (2026-11-16; r113 built, r111 running live; r112-r113 need `python -m trader restart`)
 - Account $4,974.53 after the user's deposit on 11-16 (cash $4,070.80, sell-off positions $903.73). Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
 - 11-16, first live signals of both setups. Gap-down (SPY open -0.64%): MXL +1.27% (+$0.65), CLSK +0.48% (+$0.03), MRNA -1.83% (-$3.98) = -$3.30; CCOI and PENG skipped by the spread cap (7.0%, 3.5%); fills at or better than the limit; sold 15:55 as designed. Under r103 MRNA (gap -2.5%) would not qualify.
 - Sell-off (SPY -1.96% at 15:50): bought 1 share each BBWI 19.32, ADEA 14.79, DOCN 78.79, LITE 545.28, CIEN 257.65; -20% stops (15.46 / 11.83 / 63.03 / 436.22 / 206.12); sold near the close Mon 11-23.

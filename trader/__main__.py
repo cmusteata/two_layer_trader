@@ -1222,7 +1222,8 @@ def heartbeat_age() -> tuple[float | None, dict]:
     try:
         d = _json.loads((_P(os.environ.get("TRADER_HOME", _P.cwd())) / "heartbeat.json").read_text())
         return time.time() - float(d["ts"]), d
-    except (FileNotFoundError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError):
+        # (r113) OSError: on Windows the file is briefly locked while the trader replaces it (PermissionError)
         return None, {}
 
 
