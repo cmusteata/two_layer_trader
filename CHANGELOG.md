@@ -1,5 +1,9 @@
 # Changelog
 
+## r111 (2026-11-17)
+Manual and transferred positions (user): shares in the account the trader did not buy (bought by hand, or transferred in from another account) are adopted as `ekind: manual`: kept until the user sells them, sold only if the price falls 20% under the current average cost (the sell-off setup's stop, `setups.MANUAL`), checked in regular hours only, held overnight and over weekends (no Friday close), never sold to make room. Before r111 they got the old r68 intraday exits (trailing stops, Friday close), which could sell a transferred long-term holding within minutes. Shares added by hand to any held position (r90) keep one position: quantity and average cost follow Robinhood and the stop moves with the new average; `position_changed` now logs the new stop.
+Tests: 430/430 (4 new).
+
 ## r110 (2026-11-16)
 Gap-down entry (user's choice): the 3 picks and their prices are fixed at the first look after 9:30; each is bought as soon as it trades 1% under that price, or at 9:35, whichever comes first (`gapdown.DIP_PCT`, `BUY_AT_HM`, `entry_due`; retries until 9:38). Before: bought at once at 9:30. The reason for each buy ("bought on a -1.2% dip" / "bought at the 9:35 cut-off") is in the position's text; `gapdown_signal` logs the rule.
 Why (data/research/review/drop_or_time.out, first5_rh.out): best cell of the drop x time grid in both data sets. 15 days of real 1-minute bars: +0.50..0.59%/day for the 3 picks against the 9:30 buy (t=3.4..4.2, 12-13 of 15 days); cut-offs 9:33-9:37 within 0.1% of each other. 27 signal days of 5-minute bars: +0.19%/day (t=1.1, both halves +). Unproven on signal days alone (t < 2): adopted on the user's decision, to be re-tested as signal days accumulate.

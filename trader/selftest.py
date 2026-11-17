@@ -2465,6 +2465,75 @@ def playbook_tests(base):
     reset()
 
 
+def manual_tests(base):
+    """(r111, user) Shares bought by hand or transferred in: adopted, kept, -20% stop under the average cost."""
+    from . import learnmode as LM, learnshadow as LS, setups as SU
+    from .brokers import Position as _Pos
+    print(chr(10) + "Manual / transferred positions (r111): adopted, held, stop -20% under the average cost:")
+    ny = _ZoneInfo("America/New_York")
+    clock = {"t": 0.0}
+    when = {"t": None}
+
+    def at(d, h, m):
+        when["t"] = dt.datetime(2026, 11, d, h, m, tzinfo=ny)
+        clock["t"] = when["t"].timestamp()
+
+    for f in (LM.STATE_FILE, LM.TRADES_FILE, LM.WEIGHTS_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    cfg = copy.deepcopy(base)
+    cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown", "setups": []}
+    b = PaperBroker(5000.0, Prices({"TRF": 100.0, "SO1": 50.0, "SPY": 600.0, "QQQ": 600.0}))
+    held = {"TRF": _Pos(10, 100.0)}                     # 10 shares transferred in at $100
+    b.positions = lambda: dict(held)
+    sold = []
+    real_po = b.place_order
+    b.place_order = lambda t_, side, qty, limit, session="regular": (sold.append((t_, side, qty)), real_po(t_, side, qty, limit, session))[1]
+    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t_.overnight_reader = lambda: None
+    at(17, 11, 0)                                       # Tuesday
+    t_.tick("regular", [])
+    p_ = t_.state["positions"].get("TRF") or {}
+    check("a transferred position is adopted as 'manual' with the -20% stop ($80 on $100)",
+          p_.get("ekind") == "manual" and p_.get("policy") == "manual_stop" and SU.MANUAL.stop_px(100.0) == 80.0, str(p_))
+    b.prices.px["TRF"] = 82.0
+    at(20, 15, 55)                                      # Friday close: kept over the weekend, -18% is above the stop
+    t_.tick("regular", [])
+    at(20, 18, 0)
+    t_.tick("afterhours", [])
+    kept = "TRF" in t_.state["positions"] and not sold
+    held["TRF"] = _Pos(20, 90.0)                        # 10 more bought by hand at $80: average $90, stop $72
+    b.prices.px["TRF"] = 79.0
+    at(23, 10, 0)
+    t_.tick("regular", [])
+    p_ = t_.state["positions"].get("TRF") or {}
+    moved = p_.get("qty") == 20 and abs(p_.get("entry", 0) - 90.0) < 1e-9 and not sold
+    check("kept over the weekend at -18% (no time exit, no Friday close); shares added by hand move the average to "
+          "$90 and the stop to $72, so $79 does not sell",
+          kept and moved, str((kept, p_.get("qty"), p_.get("entry"), sold)))
+    b.prices.px["TRF"] = 71.5
+    at(23, 18, 0)
+    t_.tick("afterhours", [])
+    after_hours = list(sold)
+    at(24, 9, 31)
+    t_.tick("regular", [])
+    check("under the stop: not sold after hours, sold (all 20 shares) in regular hours",
+          not after_hours and [x for x in sold if x[1] == "sell"] == [("TRF", "sell", 20)], str((after_hours, sold)))
+    # shares added by hand to a sell-off position: the setup's stop follows the new average
+    at(24, 11, 0)
+    t_.state["positions"]["SO1"] = {"entry": 50.0, "at": clock["t"] - 3600, "kind": "sell-off", "qty": 4, "filled": True,
+                                    "cost_confirmed": True, "entry_context": {"features": {}, "levels": {}},
+                                    "last_assess": 0, "id": "SO1-1", "ekind": "selloff", "policy": "so_5d"}
+    held.clear()
+    held["SO1"] = _Pos(8, 45.0)                         # 4 more at $40: average $45, stop $36
+    b.prices.px["SO1"] = 38.5                           # -23% vs the old $50 entry, -14% vs the new average
+    t_.tick("regular", [])
+    p_ = t_.state["positions"].get("SO1") or {}
+    check("shares added by hand to a sell-off position: one position, quantity 8, average $45, stop on the new average "
+          "($38.50 = -14% does not sell; the old $50 entry would have stopped it)",
+          p_.get("qty") == 8 and abs(p_.get("entry", 0) - 45.0) < 1e-9 and not [x for x in sold if x[0] == "SO1"], str((p_, sold)))
+
+
 def gapdown_tests(base):
     """(r99) Market gap-down setup: list, signal, picks, buy window, regular hours only, hold to the close."""
     from . import learnmode as LM, learnshadow as LS, gapdown as GD
@@ -4104,6 +4173,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     learnmode_tests(base)
     playbook_tests(base)
     gapdown_tests(base)
+    manual_tests(base)
     selloff_tests(base)
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")

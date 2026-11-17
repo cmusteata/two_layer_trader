@@ -1460,8 +1460,17 @@ class LearnTrader:
                                                 "entry_context": c or {"features": {}, "levels": {}},
                                                 "last_assess": 0, "id": f"{sym}-{int(self.clock())}",
                                                 "filled": True}
-                log("learn_adopt", ticker=sym, qty=pos.qty, avg_cost=pos.avg_cost,
-                    note="managed from now on (profit-taking, trailing stop)")
+                if self._playbook():
+                    # (r111, user) bought by hand or transferred in: kept, with the sell-off stop under the average
+                    self.state["positions"][sym].update({"ekind": SU.MANUAL.EKIND, "policy": SU.MANUAL.POLICY,
+                                                         "cost_confirmed": True})
+                    log("learn_adopt", ticker=sym, qty=pos.qty, avg_cost=pos.avg_cost,
+                        stop=SU.MANUAL.stop_px(pos.avg_cost),
+                        note=f"kept until you sell it; sold only at -{SU.MANUAL.STOP_PCT:.0f}% under the average cost "
+                             f"(regular hours); shares added later move the average and the stop")
+                else:
+                    log("learn_adopt", ticker=sym, qty=pos.qty, avg_cost=pos.avg_cost,
+                        note="managed from now on (profit-taking, trailing stop)")
                 self._save()
         self._check_pending_sells(positions)
         # a position missing from the account: still filling (wait up to 10 min), or sold outside
@@ -2192,8 +2201,9 @@ class LearnTrader:
         if abs(real_q - old_q) < 1e-9:
             return
         if real_q > old_q:
+            stop_ = SU.BY_EKIND[p["ekind"]].stop_px(real_c) if hasattr(SU.BY_EKIND.get(p.get("ekind")), "stop_px") else None
             log("position_changed", ticker=sym, change="shares added by hand", qty_was=old_q, qty_now=real_q,
-                entry_was=p["entry"], entry_now=real_c,
+                entry_was=p["entry"], entry_now=real_c, stop_now=stop_,
                 effect="the whole position is managed now: exits sell all shares; stops/locks use the new average")
             p["qty"], p["entry"] = real_q, real_c
         else:

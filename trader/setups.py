@@ -39,6 +39,30 @@ class _SellOff:
         return SO.exit_reason(p["entry"], px, p.get("at") or 0, now_.date(), close_clock(now_))
 
 
+class _Manual:
+    """(r111, user) Shares the trader did not buy (bought by hand, or transferred in from another account): kept
+    until the user sells them, protected by the sell-off setup's stop (STOP_PCT under the current average cost,
+    which follows Robinhood when shares are added). Checked in regular hours only; held overnight and over
+    weekends; never sold to make room. Not an entry setup (not in SETUPS): it never buys."""
+    NAME = EKIND = "manual"
+    POLICY = "manual_stop"
+    HOLDS_OVERNIGHT = True
+    STOP_PCT = SO.STOP_PCT
+
+    @staticmethod
+    def stop_px(entry: float) -> float:
+        return round(entry * (1 - _Manual.STOP_PCT / 100), 2)
+
+    @staticmethod
+    def exit(t, p, px, session):
+        if (session or "regular") != "regular" or not px or not p.get("entry"):
+            return None
+        if px <= _Manual.stop_px(p["entry"]):
+            return f"stop: {(px / p['entry'] - 1) * 100:+.2f}% (manual/transferred position, -{_Manual.STOP_PCT:.0f}% under the average cost)"
+        return None
+
+
+MANUAL = _Manual
 SETUPS = {"gapdown": _GapDown, "selloff": _SellOff}
 DEFAULT = ["gapdown", "selloff"]
 # (r107, user 2026-11-16) Equal dollars per pick: the account is divided into SLOTS equal parts and every pick of
@@ -50,7 +74,7 @@ SLOTS = 23
 MAX_OPEN = {"gapdown": 3, "selloff": 15}
 LABEL = {"gapdown": "gap-down day (3 most volatile gap-downs, 1% dip or 9:35 -> 15:55)",
          "selloff": "sell-off reversal (5 biggest losers when SPY <= -1%, 15:50 -> 5 days)"}
-BY_EKIND = {s.EKIND: s for s in SETUPS.values()}
+BY_EKIND = {**{s.EKIND: s for s in SETUPS.values()}, _Manual.EKIND: _Manual}
 POLICY = {s.EKIND: s.POLICY for s in SETUPS.values()}
 
 

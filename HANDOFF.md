@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.16-r110)
+# Two-Layer Trader: Handoff (version 2026.11.17-r111)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -85,6 +85,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - **Size:** 1 share until 100+ shadow trades show a positive live-rule average (r67); then `shares_per_position()`: 1 until 20 closed trades with net profit and >= half in profit; then 2 (3 at 40, 4 at 60, 5 max at 80), capped by buying power. Never adds to a position. Currently **1 share** again (83 closed, 35 in profit: fewer than half).
 - **Max positions:** `learn_max_stocks` (default 15).
 - **Orders:** limit only (buy +0.2%, sell -0.2%), session-marked; one batched quote request per loop; whole shares as integers; entry = Robinhood avg cost once filled (`entry_corrected`); exit = order's real fill (`order_fill` via `get_equity_orders`); unfilled sell -> position stays "selling", cancelled (`cancel_equity_order`) and resent after 5 min; never sells unheld shares; never buys a stock already held; a position must be missing on 3 fresh reads before it counts as gone.
+- **(r111) Manual / transferred positions:** adopted as `ekind: manual` (`setups.MANUAL`): kept until the user sells, stop -20% under the current average cost (regular hours only), held over nights and weekends, never used to make room. Shares added by hand to any position move its average and its stop (r90 `_sync_manual`).
 - **Adoption:** any shares in the account not tracked are adopted; entry context rebuilt at the real fill time (`get_equity_orders` last buy) or marked approximate (half learning weight).
 - **Cycle:** one trading day; the evening/overnight session before it counts toward it (`cycle_of`).
 - **Learning:** two weight sets, regular (9:30-16:00) and extended hours, chosen by the trade's entry time (`trade_group`); picks use the current hours' set. File `learn_weights.json` = {"groups": {"regular", "extended"}}; a pre-r64 file is rebuilt from the trade history at trader start (reads never write). At entry, ~16 features are recorded (r62 added near_vwap and upper_range, starting at weight 0) (yesterday/premarket/overnight range+POC, VWAP vs yesterday's, SMA 20/50/150/200, support, HVN/LVN, momentum_on, pullback_to_trend, volume_rising). On close, each feature's weight moves with the % result (tanh, lr 0.5; 0.25 if approximate). Weights are used only to score picks. Entry/exit rules are fixed.
@@ -100,7 +101,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-16; r110 built, r108 running live; r109 + r110 need `python -m trader restart`)
+## Current state (2026-11-16; r111 built, r108 running live; r109-r111 need `python -m trader restart`)
 - Account $4,974.53 after the user's deposit on 11-16 (cash $4,070.80, sell-off positions $903.73). Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
 - 11-16, first live signals of both setups. Gap-down (SPY open -0.64%): MXL +1.27% (+$0.65), CLSK +0.48% (+$0.03), MRNA -1.83% (-$3.98) = -$3.30; CCOI and PENG skipped by the spread cap (7.0%, 3.5%); fills at or better than the limit; sold 15:55 as designed. Under r103 MRNA (gap -2.5%) would not qualify.
 - Sell-off (SPY -1.96% at 15:50): bought 1 share each BBWI 19.32, ADEA 14.79, DOCN 78.79, LITE 545.28, CIEN 257.65; -20% stops (15.46 / 11.83 / 63.03 / 436.22 / 206.12); sold near the close Mon 11-23.
