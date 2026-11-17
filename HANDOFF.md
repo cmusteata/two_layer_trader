@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.16-r106)
+# Two-Layer Trader: Handoff (version 2026.11.16-r107)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -9,7 +9,7 @@ Updating: Claude Code edits the repository in place; the trader is restarted wit
 
 ## Environment
 - Windows, PowerShell, project at `C:\Users\muste\robin\two_layer_trader`, Python venv `.venv` (trader re-runs itself with `.venv` if not activated).
-- Broker: Robinhood agentic account ****0001 via MCP (`https://agent.robinhood.com/mcp/trading`), ~$2,000; buying power ~$1,890.
+- Broker: Robinhood agentic account ****0001 via MCP (`https://agent.robinhood.com/mcp/trading`), ~$4,975 (deposit 11-16); buying power ~$4,070.
 - Claude: Pro plan (prepaid yearly) via Claude Code (`--code`); API key set (`ANTHROPIC_API_KEY`), balance auto-reloads under $5.
 - `config.yaml` (user's):
   ```yaml
@@ -29,7 +29,7 @@ Updating: Claude Code edits the repository in place; the trader is restarted wit
 Improve the trader on my own: analyse, decide, build, ship without asking. Since r99 (user, 2026-11-12): live money only on setups that are positive after costs on history (hindsight-free stock lists, counted per day, both halves of the period); regular hours only; nothing bought in premarket, after hours or overnight. Shadow trades keep recording every session.
 
 ## Entries since r101: tested setups side by side (`trader/setups.py`, config `management.setups`, default `[gapdown, selloff]`)
-- Each setup: module with NAME, EKIND, POLICY, HOLDS_OVERNIGHT, run(trader, session), exit rule; registered in `SETUPS`. Positions carry `ekind`; `_hold` exits them by their setup; closed trades record `ekind`; `python -m trader` shows per-setup results. A stock held by one setup is skipped by another (next pick); a buy the cash can't cover is skipped (`buy_skipped_cash`). All at 1 share. Adding a setup: research evidence first (CLAUDE.md), then module + registry + self-tests.
+- Each setup: module with NAME, EKIND, POLICY, HOLDS_OVERNIGHT, run(trader, session), exit rule; registered in `SETUPS`. Positions carry `ekind`; `_hold` exits them by their setup; closed trades record `ekind`; `python -m trader` shows per-setup results. A stock held by one setup is skipped by another (next pick); a buy the cash can't cover is skipped (`buy_skipped_cash`). Size (r107): each pick = account / `setups.SLOTS` (23; config `management.setup_slots`) in whole shares, at least 1; cash and ceilings cut the order, a partial fill keeps what filled (`buy_partial`). Adding a setup: add its `MAX_OPEN`, re-run `data/research/review/size_now.py` to choose SLOTS again (user: sizes are re-set each time a strategy is added); research evidence first (CLAUDE.md), then module + registry + self-tests.
 - Friday: the weekend flatten and the 15:30 no-buy window skip setups with HOLDS_OVERNIGHT (they buy at the close and hold over weekends). (r102) "Friday" = the last trading day before any break (weekend or holiday).
 - (r102) Exchange calendar in `common.py` (NYSE holidays + 13:00 early closes, 2026-2027; extend before 2028, a self-test fails 60 days ahead). Holidays: no session. Early close: regular to 13:00, after hours 13:00-17:00; close-relative times (15:50/15:55, Friday rule) use `close_clock` and fire 3 hours earlier. Next: Thanksgiving 11-26 closed, 11-27 13:00 close, 12-24 13:00 close, 12-25 closed.
 
@@ -95,8 +95,8 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-16; r106 built, r104 running live; r105+r106 need `python -m trader restart`)
-- Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
+## Current state (2026-11-16; r107 built, r104 running live; r105-r107 need `python -m trader restart`)
+- Account $4,974.53 after the user's deposit on 11-16 (cash $4,070.80, sell-off positions $903.73). Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
 - 11-16, first live signals of both setups. Gap-down (SPY open -0.64%): MXL +1.27% (+$0.65), CLSK +0.48% (+$0.03), MRNA -1.83% (-$3.98) = -$3.30; CCOI and PENG skipped by the spread cap (7.0%, 3.5%); fills at or better than the limit; sold 15:55 as designed. Under r103 MRNA (gap -2.5%) would not qualify.
 - Sell-off (SPY -1.96% at 15:50): bought 1 share each BBWI 19.32, ADEA 14.79, DOCN 78.79, LITE 545.28, CIEN 257.65; -20% stops (15.46 / 11.83 / 63.03 / 436.22 / 206.12); sold near the close Mon 11-23.
 - Exposure at 15:50 on 11-16 was ~$1,190 (60%): setup buys ignored the hard ceilings until r105.
@@ -108,7 +108,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Rule changes need a paired t >= 2 vs the live rule (CLAUDE.md, 2026-11-16). Unproven but live: r103 gap <= -3% (+0.26%/day, t=1.1), r104 sell-off stop -20% (+0.26%/signal); re-test with more data.
 
 ## Open items (decided by Claude from data; see standing instruction)
-1. **Watch both setups live** vs the r106 review (gap-down +1.7%/day equal-dollar, +1.5% at 1 share; sell-off +3.0%/signal, honest t about 1.8): fills vs the official open (gap-down entries must stay in the first seconds: the edge is gone by 9:35-9:40), skipped buys. Re-run `data/research/review/*.py` monthly after `fetch_bars.py --update` and `fetch_5m.py --update`; stop a setup whose rolling 6-month result turns negative. Size is fixed at `setups.SHARES` = 1 (r106) until ~20-30 live signal days per setup; then decide equal-dollar sizing (backtests assume it).
+1. **Watch both setups live** vs the r106 review (gap-down +1.7%/day equal-dollar, +1.5% at 1 share; sell-off +3.0%/signal, honest t about 1.8): fills vs the official open (gap-down entries must stay in the first seconds: the edge is gone by 9:35-9:40), skipped buys. Re-run `data/research/review/*.py` monthly after `fetch_bars.py --update` and `fetch_5m.py --update`; stop a setup whose rolling 6-month result turns negative. Size since r107: 1/23 of the account per pick (replay: at most 70% invested, drawdown -9%); watch `buy_partial`, `buy_skipped_cash` and the first multi-share fills and sells.
 2. **Survivorship test for the sell-off setup:** add stocks removed from the S&P 1500 in the last 3 years (Wikipedia change tables) to the replay; today only current members are tested.
 3. **Next research:** short gap-ups (needs a confirmed short-capable account + stop); premarket volume / float filters on Robinhood 5-min bars (9 months); start logging short interest daily for later tests.
 4. **Daily loss / drawdown limits** across setups: design from data (a naive limit would block sell-off buys on their signal days). Exposure ceilings are active since r105.

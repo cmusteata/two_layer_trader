@@ -41,7 +41,13 @@ class _SellOff:
 
 SETUPS = {"gapdown": _GapDown, "selloff": _SellOff}
 DEFAULT = ["gapdown", "selloff"]
-SHARES = 1          # (r106) shares per setup pick; raise only after ~20-30 live signal days per setup (HANDOFF)
+# (r107, user 2026-11-16) Equal dollars per pick: the account is divided into SLOTS equal parts and every pick of
+# every setup gets one part (whole shares, at least 1: a higher-ranked pick is never dropped for its price).
+# MAX_OPEN = the most picks each setup held at once on the replay. When a setup is added, add its MAX_OPEN and
+# re-run data/research/review/size_now.py to choose SLOTS again (config: management.setup_slots).
+# Replay at $4,975 (2 years, both setups): 1/23 -> all 587 picks bought, at most 70% invested, drawdown -9%.
+SLOTS = 23
+MAX_OPEN = {"gapdown": 3, "selloff": 15}
 LABEL = {"gapdown": "gap-down day (3 most volatile gap-downs, 9:30 -> 15:55)",
          "selloff": "sell-off reversal (5 biggest losers when SPY <= -1%, 15:50 -> 5 days)"}
 BY_EKIND = {s.EKIND: s for s in SETUPS.values()}
@@ -54,6 +60,21 @@ def enabled(cfg) -> list[str]:
         return []
     names = m.get("setups") or DEFAULT
     return [n for n in names if n in SETUPS]
+
+
+def slots(cfg) -> int:
+    try:
+        n = int(((cfg or {}).get("management") or {}).get("setup_slots") or SLOTS)
+    except (TypeError, ValueError):
+        n = SLOTS
+    return max(1, n)
+
+
+def pick_qty(px: float, equity: float | None, n_slots: int) -> int:
+    """Whole shares for one pick: about equity / n_slots dollars, at least 1 share."""
+    if not px or not equity or equity <= 0:
+        return 1
+    return max(1, int(round(equity / n_slots / px)))
 
 
 def holds_overnight(ekind) -> bool:

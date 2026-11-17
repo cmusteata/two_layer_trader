@@ -880,8 +880,9 @@ class LearnTrader:
         if px * 1.003 > cash_now:
             self._cash_short("buy_skipped_cash", sym, price=px, cash=round(cash_now, 2), why=why)
             return False
+        room_ = None
         if ekind in SU.BY_EKIND:
-            cap_why = self._setup_cap(sym, px)
+            cap_why, room_ = self._setup_cap(sym, px)
             if cap_why:
                 self._cash_short("buy_skipped_cap", sym, price=px, limit=cap_why, why=why)
                 return False                           # the setup takes its next pick
@@ -895,7 +896,17 @@ class LearnTrader:
         if ekind in SU.BY_EKIND:
             # (r106) setups have their own fixed size: the momentum-era rule above (shadow average, all closed
             # trades) could have raised setup buys to 5 shares on results that have nothing to do with them
-            want, why_q = SU.SHARES, f"setup size: {SU.SHARES} share(s) per pick (fixed in setups.py)"
+            # (r107) equal dollars per pick: account / slots, whole shares, at least 1
+            n_sl = SU.slots(self.cfg)
+            try:
+                eq_ = float(self.broker.equity(getattr(self, "_px", {}) or {}))
+            except Exception:
+                eq_ = 0.0
+            want = SU.pick_qty(px, eq_, n_sl)
+            why_q = f"setup size: 1/{n_sl} of the account (${eq_ / n_sl:,.0f}) per pick = {want} share(s)"
+            if room_ is not None and want * px > room_:        # (r107) the ceilings shrink the order, not skip it
+                want = max(1, int(room_ // px))
+                why_q += f", cut to {want} by the account ceilings"
         qty = max(1, min(want, int(cash_now // (px * 1.003))))
         r = self.broker.place_order(sym, "buy", qty, limit, session or "regular")
         log("ORDER " + ("sent" if r.ok else "FAILED"), ticker=sym, side="buy", qty=qty, limit=limit, size=why_q,
@@ -919,13 +930,14 @@ class LearnTrader:
     def _setup_cap(self, sym, px) -> str | None:
         """(r105) Hard ceilings for setup buys (limits.max_position_usd / max_total_usd, scaled from the account at
         start: 25% / 50%). Exposure = every position in the account (broker) plus bought-but-unfilled ones (state),
-        at the latest price. Returns why a 1-share buy at px would break a ceiling, or None."""
+        at the latest price. Returns (why a 1-share buy at px would break a ceiling or None, dollars still allowed
+        for this pick or None = no ceiling). (r107) Larger orders are cut to the allowed dollars by the caller."""
         L = self.cfg.get("limits") or {}
         pos_max, tot_max = L.get("max_position_usd"), L.get("max_total_usd")
         if pos_max and px > pos_max:
-            return f"1 share ${px:,.2f} over the max position ${pos_max:,.2f}"
+            return f"1 share ${px:,.2f} over the max position ${pos_max:,.2f}", 0.0
         if not tot_max:
-            return None
+            return None, pos_max or None
         px_now = getattr(self, "_px", {}) or {}
         held = {}
         try:
@@ -937,8 +949,8 @@ class LearnTrader:
             held.setdefault(s_, (p_.get("qty") or 1) * (px_now.get(s_) or p_.get("entry") or 0))
         total = sum(held.values())
         if total + px > tot_max:
-            return f"open ${total:,.2f} + ${px:,.2f} over the max total ${tot_max:,.2f}"
-        return None
+            return f"open ${total:,.2f} + ${px:,.2f} over the max total ${tot_max:,.2f}", 0.0
+        return None, min(pos_max or 1e18, tot_max - total)
 
     def _shadow_add(self, sym, px, kind, group, stop_px=None, info=None):
         """(r68) A shadow trade for an opening setup (bought or not)."""
@@ -1406,6 +1418,13 @@ class LearnTrader:
                     if abs(real - p["entry"]) > 1e-9:
                         log("entry_corrected", ticker=sym, recorded=p["entry"], robinhood_avg_cost=real)
                     p["entry"], p["cost_confirmed"] = real, True
+                    got_ = float(positions[sym].qty)
+                    if p.get("ekind") in SU.BY_EKIND and got_ < float(p.get("qty") or 1):
+                        # (r107) a setup buy of several shares filled only in part: keep what filled, cancel the rest
+                        # (setups do not chase: the gap-down edge is gone within minutes of the open)
+                        ok_ = self.broker.cancel_order(p.get("buy_order")) if hasattr(self.broker, "cancel_order") else False
+                        log("buy_partial", ticker=sym, wanted=p.get("qty"), filled=got_, rest_cancelled=ok_)
+                        p["qty"] = int(got_) if got_.is_integer() else got_
                     self._save()
                 elif p.get("cost_confirmed") and not p.get("selling"):
                     self._sync_manual(sym, p, positions[sym])

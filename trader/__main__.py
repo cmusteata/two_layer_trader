@@ -1073,7 +1073,7 @@ def cmd_dashboard():
         _pos = (read_json(_lm.STATE_FILE) or {}).get("positions", {})
         from . import setups as _su
         _en = _su.enabled(cfg)
-        print(f"Mode:     {'setups: ' + ', '.join(_en) + ' (buys in regular hours only)' if _en else 'learning (momentum)'}; "
+        print(f"Mode:     {'setups: ' + ', '.join(_en) + ' (buys in regular hours only; each pick 1/' + str(_su.slots(cfg)) + ' of the account)' if _en else 'learning (momentum)'}; "
               f"{len(_pos)} position(s) open"
               f"      market session now: {current_session() or 'closed'}")
         _tr = []

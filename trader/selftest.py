@@ -2647,6 +2647,7 @@ def calendar_tests(base):
     cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
     cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown"}
     cfg["management"].pop("setups", None)
+    cfg["limits"] = {**cfg["limits"], "max_position_usd": 1e9, "max_total_usd": 1e9}
 
     class CB(PaperBroker):
         orders = []
@@ -2723,6 +2724,7 @@ def selloff_tests(base):
     cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
     cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown"}
     cfg["management"].pop("setups", None)
+    cfg["limits"] = {**cfg["limits"], "max_position_usd": 1e9, "max_total_usd": 1e9}     # ceilings tested below
 
     class SB(PaperBroker):
         prev = {}
@@ -2776,9 +2778,16 @@ def selloff_tests(base):
     at(18, 15, 56)
     t_.tick("regular", [])
     left = set(t_.state["positions"])
-    check("(r106) setup picks are always setups.SHARES (1) each, whatever the momentum-era size rule says",
-          SU.SHARES == 1 and all(p_["qty"] == 1 for p_ in pos.values()),
-          str({k_: p_["qty"] for k_, p_ in pos.items()}))
+    sizes = {k_: round(p_["qty"] * p_["entry"]) for k_, p_ in pos.items()}
+    check("(r107) equal dollars per pick: about 1/23 of the $5,000 account each (whole shares), whatever the "
+          "momentum-era size rule says (5 shares)",
+          SU.slots(cfg) == 23 and all(150 <= v_ <= 290 for v_ in sizes.values())
+          and all(p_["qty"] > 5 for p_ in pos.values()), str(sizes))
+    check("(r107) pick size: account / slots in whole shares, at least 1 share (a $545 share is still bought); "
+          "slots from config management.setup_slots; declared picks of all setups fit in the slots",
+          SU.pick_qty(20.0, 4975.0, 23) == 11 and SU.pick_qty(545.0, 4975.0, 23) == 1 and SU.pick_qty(6.26, 4975.0, 23) == 35
+          and SU.pick_qty(50.0, 0, 23) == 1 and SU.slots({"management": {"setup_slots": 36}}) == 36
+          and set(SU.MAX_OPEN) == set(SU.SETUPS) and sum(SU.MAX_OPEN.values()) <= SU.SLOTS)
     check("15:55: gap-down picks sold, sell-off picks kept",
           left == set(so_buys), str(left))
     at(18, 17, 0)
@@ -2835,12 +2844,65 @@ def selloff_tests(base):
     t2.tick("regular", [])
     check("SPY only -0.6%: no sell-off buys; low cash: buys only what the cash covers (1 x $15 of $30), the rest skipped",
           no_sig and len([o for o in SB.orders if o[1] == "buy"]) == 1, str(SB.orders))
+    # (r107) a ceiling smaller than the pick size cuts the order instead of skipping the pick
+    for f in (LM.STATE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    SB.orders = []
+    cfg4 = copy.deepcopy(cfg)
+    cfg4["limits"] = {**cfg4["limits"], "max_position_usd": 60.0, "max_total_usd": 1e9}
+    b4 = SB(5000.0, Prices({"SPY": 590.0, "L1": 14.0, "L2": 15.0, "L3": 15.0, "L4": 15.0, "L5": 15.0, "L6": 15.0,
+                            "V1": 20.0, "V2": 20.0}))
+    t4 = LM.LearnTrader(cfg4, b4, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t4.gd_ranges_loader = lambda syms: stocks
+    t4.so_liquid_loader = lambda syms: ["L1", "L2", "L3", "L4", "L5", "L6"]
+    t4.overnight_reader = lambda: None
+    at(24, 8, 30)
+    t4.tick("premarket", [])
+    at(24, 15, 51)
+    t4.tick("regular", [])
+    cut = {k_: p_["qty"] for k_, p_ in t4.state["positions"].items()}
+    check("(r107) a $60 max position cuts a ~$217 pick to 4 shares of $14-15; no pick is skipped",
+          len(cut) == 5 and all(v_ == 4 for v_ in cut.values()), str(cut))
+    # (r107) a buy of several shares that fills only in part: keep what filled, cancel the rest
+    for f in (LM.STATE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    SB.orders = []
+    cancelled = []
+
+    class PB_(SB):
+        def place_order(self, t, side, qty, limit, session="regular"):
+            return super().place_order(t, side, min(qty, 4) if side == "buy" else qty, limit, session)
+
+        def cancel_order(self, oid):
+            cancelled.append(oid)
+            return True
+
+    bp = PB_(5000.0, Prices({"SPY": 590.0, "L1": 14.0, "L2": 15.0, "L3": 15.0, "L4": 15.0, "L5": 15.0, "L6": 15.0,
+                             "V1": 20.0, "V2": 20.0}))
+    tp = LM.LearnTrader(cfg, bp, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    tp.gd_ranges_loader = lambda syms: stocks
+    tp.so_liquid_loader = lambda syms: ["L1", "L2", "L3", "L4", "L5", "L6"]
+    tp.overnight_reader = lambda: None
+    at(24, 8, 30)
+    tp.tick("premarket", [])
+    at(24, 15, 51)
+    tp.tick("regular", [])
+    wanted = {k_: p_["qty"] for k_, p_ in tp.state["positions"].items()}
+    at(24, 15, 52)
+    tp.tick("regular", [])
+    kept = {k_: p_["qty"] for k_, p_ in tp.state["positions"].items()}
+    check("(r107) partial fill of a setup buy: the position keeps the filled shares (4 of ~14) and the rest is cancelled",
+          len(wanted) == 5 and all(v_ > 4 for v_ in wanted.values()) and all(v_ == 4 for v_ in kept.values())
+          and len(cancelled) == 5 and all(bp.positions()[k_].qty == 4 for k_ in kept), str((wanted, kept, cancelled)))
     # (r105) hard ceilings: a share over the max position is skipped (next pick); total exposure capped
     for f in (LM.STATE_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
     SB.orders = []
     cfg3 = copy.deepcopy(cfg)
     cfg3["limits"] = {**cfg3["limits"], "max_position_usd": 30.0, "max_total_usd": 50.0}
+    cfg3["management"]["setup_slots"] = 400              # $12.50 per pick of $5,000: 1 share each
     b3 = SB(5000.0, Prices({"SPY": 590.0, "L1": 14.0, "L2": 40.0, "L3": 15.0, "L4": 15.0, "L5": 15.0, "L6": 15.0,
                             "V1": 20.0, "V2": 20.0}))
     t3 = LM.LearnTrader(cfg3, b3, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],

@@ -1,5 +1,9 @@
 # Changelog
 
+## r107 (2026-11-16)
+Equal dollars per pick (user): every pick of every setup gets 1/23 of the account (`setups.SLOTS`, config `management.setup_slots`; about $216 on $4,975) in whole shares, at least 1 share, so a higher-ranked pick is never dropped for its price. Cash and the account ceilings cut an order to what fits instead of skipping the pick (skipped only when not even 1 share fits). A setup buy that fills only in part keeps the filled shares and cancels the rest (`buy_partial`). `setups.MAX_OPEN` records the most picks each setup holds at once (gap-down 3, sell-off 15); a self-test checks they fit in the slots. Positions opened before r107 keep their size.
+Why: the backtests weight picks equally while live bought 1 share each (a $545 share counted 37x a $15 one); the account was raised to $4,975. Replay of both setups at $4,975 (2 years, data/research/review/size_now.out): 1/23 -> all 587 picks bought, at most 70% invested, +$4,693, worst drawdown -$450 (-9%); 1 share +$2,042 / -$391; 1/18 +$5,945 / -$623 with 88% invested. Upper bounds (today's index members only, no crash in the sample). When a strategy is added: add its MAX_OPEN and choose SLOTS again with size_now.py.
+
 ## r106 (2026-11-16)
 Setup picks are always `setups.SHARES` (1) share each. Before, setup buys used the momentum-era size rule (`shares_per_position`: all closed trades + the momentum shadow average), which could have raised them to 5 shares on results unrelated to the setups. Self-test for account limits no longer reads the user's config.yaml percentages.
 Full review of both setups (data/research/review/: gd_hourly.py, m5_replay.py, so_daily.py + .out). No rule change (nothing reached a paired t >= 2). Findings:
