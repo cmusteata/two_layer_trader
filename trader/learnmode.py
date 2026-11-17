@@ -943,6 +943,12 @@ class LearnTrader:
             eq_ = float(self.broker.equity(getattr(self, "_px", {}) or {}))
         except Exception:
             eq_ = 0.0
+        # (r112) shares bought by hand or transferred in are not trading capital: a transferred holding must not
+        # make every pick bigger while the cash stays the same
+        px_ = getattr(self, "_px", {}) or {}
+        man_ = sum(float(p_.get("qty") or 0) * float(px_.get(s_) or p_.get("entry") or 0)
+                   for s_, p_ in self.state["positions"].items() if p_.get("ekind") == SU.MANUAL.EKIND)
+        eq_ = max(0.0, eq_ - man_)
         want = SU.pick_qty(px, eq_, n_sl)
         return want, f"setup size: 1/{n_sl} of the account (${eq_ / n_sl:,.0f}) per pick = {want} share(s)"
 

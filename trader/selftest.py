@@ -2496,6 +2496,11 @@ def manual_tests(base):
     p_ = t_.state["positions"].get("TRF") or {}
     check("a transferred position is adopted as 'manual' with the -20% stop ($80 on $100)",
           p_.get("ekind") == "manual" and p_.get("policy") == "manual_stop" and SU.MANUAL.stop_px(100.0) == 80.0, str(p_))
+    b.equity = lambda px_=None: 5000.0 + 1000.0         # $5,000 trading account + the $1,000 transferred holding
+    t_._px = {"TRF": 100.0}
+    w_, _ = t_._setup_want(10.0)
+    check("(r112) pick size ignores manual/transferred shares: 1/23 of $5,000 = $217 -> 22 shares of a $10 stock (not 26)",
+          w_ == 22, str(w_))
     b.prices.px["TRF"] = 82.0
     at(20, 15, 55)                                      # Friday close: kept over the weekend, -18% is above the stop
     t_.tick("regular", [])

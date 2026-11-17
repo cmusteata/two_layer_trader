@@ -1,5 +1,9 @@
 # Changelog
 
+## r112 (2026-11-17)
+Pick size ignores manual/transferred positions: the 1/23 slot is taken from the account minus the value of `manual` positions, so transferring a holding in does not make every setup pick bigger while the cash stays the same (which would have cut or skipped picks for cash). Setup results stay separate: manual trades are recorded with `ekind: manual` and are not counted in the per-setup results.
+Tests: 431/431.
+
 ## r111 (2026-11-17)
 Manual and transferred positions (user): shares in the account the trader did not buy (bought by hand, or transferred in from another account) are adopted as `ekind: manual`: kept until the user sells them, sold only if the price falls 20% under the current average cost (the sell-off setup's stop, `setups.MANUAL`), checked in regular hours only, held overnight and over weekends (no Friday close), never sold to make room. Before r111 they got the old r68 intraday exits (trailing stops, Friday close), which could sell a transferred long-term holding within minutes. Shares added by hand to any held position (r90) keep one position: quantity and average cost follow Robinhood and the stop moves with the new average; `position_changed` now logs the new stop.
 Tests: 430/430 (4 new).
