@@ -48,7 +48,7 @@ DEFAULT = ["gapdown", "selloff"]
 # Replay at $4,975 (2 years, both setups): 1/23 -> all 587 picks bought, at most 70% invested, drawdown -9%.
 SLOTS = 23
 MAX_OPEN = {"gapdown": 3, "selloff": 15}
-LABEL = {"gapdown": "gap-down day (3 most volatile gap-downs, 9:30 -> 15:55)",
+LABEL = {"gapdown": "gap-down day (3 most volatile gap-downs, 1% dip or 9:35 -> 15:55)",
          "selloff": "sell-off reversal (5 biggest losers when SPY <= -1%, 15:50 -> 5 days)"}
 BY_EKIND = {s.EKIND: s for s in SETUPS.values()}
 POLICY = {s.EKIND: s.POLICY for s in SETUPS.values()}

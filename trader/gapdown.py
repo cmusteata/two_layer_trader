@@ -11,7 +11,10 @@ same days -0.03%; volatile stocks that did NOT gap down +0.30% (control). SPY <=
 Caveats: survivorship (today's index members), many variants tried, single days -13%.
 (r103) Stock gap <= -3% instead of -2%: 85 days +1.68%/day (median +1.32%, 62% winning, t=2.8, halves +1.57/+1.78);
 the whole range -2.5..-4% beats -2% (+1.49..+1.57%) in both halves. A per-stock "own past record" filter was
-not robust (+1.58% or +1.00% depending on definition) and is not used."""
+not robust (+1.58% or +1.00% depending on definition) and is not used.
+(r110, user's choice) Entry '1% under the 9:30 price or at 9:35, whichever first' instead of buying at 9:30:
+15 days of 1-minute bars +0.50..0.59%/day for the 3 picks (t=3.4..4.2); 27 signal days of 5-minute bars +0.19%/day
+(t=1.1, both halves +). Best cell of both grids, but unproven on signal days alone (data/research/review/drop_or_time.out)."""
 from __future__ import annotations
 
 import json
@@ -22,7 +25,9 @@ SPY_GAP_MAX = -0.5           # % vs previous close: the market must open at leas
 STOCK_GAP_MAX = -3.0         # % vs previous close for a stock to qualify (r103: was -2; -2.5..-4 all better)
 N_PICKS = 3                  # stocks bought per signal day (equal size)
 MIN_RANGE_PCT = 4.0          # 20-day average (high-low)/close, in %
-ENTRY_FROM, ENTRY_UNTIL = 9 * 60 + 30, 9 * 60 + 36   # buy window 9:30-9:35 (timing check: 9:40+ was 0.4-1.3% worse)
+ENTRY_FROM, ENTRY_UNTIL = 9 * 60 + 30, 9 * 60 + 39   # buy window 9:30-9:38 (timing check: 9:40+ was 0.4-1.3% worse)
+DIP_PCT = 1.0                # (r110) a pick is bought once it trades this far under its 9:30 price ...
+BUY_AT_HM = 9 * 60 + 35      # ... or at this time, whichever comes first (retries until ENTRY_UNTIL)
 SELL_HM = 15 * 60 + 55       # sell everything bought under this setup (close clock: 12:55 on early closes, r102)
 EMERG_PCT = 10.0             # emergency stop only (bad news), % under the entry
 SPREAD_CAP = 0.006           # skip a stock whose quoted spread is wider than 0.6% at the open
@@ -111,6 +116,15 @@ def picks(gaps: dict, ranges: dict, n: int = N_PICKS, stock_max: float = STOCK_G
     """The n most volatile stocks that gapped down <= stock_max (gaps in %)."""
     c = [s for s, g in gaps.items() if g is not None and g <= stock_max and (ranges.get(s) or 0) >= MIN_RANGE_PCT]
     return sorted(c, key=lambda s: -(ranges.get(s) or 0))[:n]
+
+
+def entry_due(ref: float, px: float, now_hm: int) -> str | None:
+    """(r110) Why a pick is bought now: it dipped DIP_PCT under its 9:30 price, or the cut-off time came."""
+    if ref and px <= ref * (1 - DIP_PCT / 100):
+        return f"bought on a {(px / ref - 1) * 100:+.2f}% dip"
+    if now_hm >= BUY_AT_HM:
+        return f"bought at the {BUY_AT_HM // 60}:{BUY_AT_HM % 60:02d} cut-off ({(px / ref - 1) * 100:+.2f}% vs 9:30)" if ref else "bought at the cut-off"
+    return None
 
 
 def exit_reason(entry: float, px: float, now_hm: int) -> str | None:

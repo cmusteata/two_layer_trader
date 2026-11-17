@@ -2532,11 +2532,28 @@ def gapdown_tests(base):
     pre = [o for o in GB.orders if o[1] == "buy"]
     at(9, 31)
     t_.tick("regular", [])
+    first = [o[0] for o in GB.orders if o[1] == "buy"]
+    ref = dict((t_.state.get("gd") or {}).get("ref") or {})
+    b.prices.px.update({"V3": 18.95, "V1": 19.05})          # V3 -1.3% under its 9:30 price, V1 only -0.8%
+    at(9, 32)
+    t_.tick("regular", [])
+    dipped = [o[0] for o in GB.orders if o[1] == "buy"]
+    b.prices.px.update({"V2": 19.0, "V1": 19.4})            # V2 gaps down later: not a candidate (list fixed at 9:30)
+    at(9, 34)
+    t_.tick("regular", [])
+    before_cut = [o[0] for o in GB.orders if o[1] == "buy"]
+    at(9, 35)
+    t_.tick("regular", [])
     buys = [o[0] for o in GB.orders if o[1] == "buy"]
     pos = t_.state["positions"]
-    check("nothing bought before 9:30; at 9:31 the 3 most volatile gap-downs are bought (V2 gap too small, CALM not volatile)",
-          not pre and buys == ["V1", "V3", "V4"] and all(pos[s_]["ekind"] == "gapdown" for s_ in buys), str((pre, buys)))
-    at(9, 34)
+    check("(r110) nothing bought before 9:30; at 9:31 the 3 picks and their 9:30 prices are fixed, no order yet; V3 is "
+          "bought on its 1% dip at 9:32; V1 (-0.8%, then higher) and V4 are bought at the 9:35 cut-off; V2 never",
+          not pre and not first and ref == {"V1": 19.2, "V3": 19.2, "V4": 19.3} and dipped == ["V3"] and before_cut == ["V3"]
+          and buys == ["V3", "V1", "V4"] and all(pos[s_]["ekind"] == "gapdown" for s_ in buys)
+          and "dip" in pos["V3"]["kind"] and "cut-off" in pos["V1"]["kind"]
+          and GD.entry_due(100, 99.5, 9 * 60 + 31) is None and GD.entry_due(100, 99.0, 9 * 60 + 31).startswith("bought on")
+          and GD.entry_due(100, 101, 9 * 60 + 35).startswith("bought at"), str((pre, first, ref, dipped, before_cut, buys)))
+    at(9, 37)
     t_.tick("regular", [])
     check("only once per day", [o[0] for o in GB.orders if o[1] == "buy"] == buys)
     b.prices.px.update({"V1": 18.0, "V3": 18.5, "V4": 18.9})
@@ -2572,7 +2589,7 @@ def gapdown_tests(base):
     t2.tick("overnight", [])
     check("SPY only -0.3%: no buys; and nothing is ever bought after hours or overnight",
           not [o for o in GB.orders if o[1] == "buy"] and (t2.state.get("gd") or {}).get("done") is True, str(GB.orders))
-    # a late start (9:36): the buy window 9:30-9:35 has passed
+    # a late start (9:40): the buy window 9:30-9:38 has passed
     for f in (LM.STATE_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
     GB.orders = []
@@ -2581,9 +2598,9 @@ def gapdown_tests(base):
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t3.gd_ranges_loader = lambda syms: stocks
     t3.overnight_reader = lambda: None
-    at(9, 36)
+    at(9, 40)
     t3.tick("regular", [])
-    check("buy window 9:30-9:35 only (timing check: 9:40+ entries were 0.4-1.3% worse)",
+    check("buy window 9:30-9:38 only (timing check: 9:40+ entries were 0.4-1.3% worse)",
           not [o for o in GB.orders if o[1] == "buy"], str(GB.orders))
     # (r100) index list refreshed once a day after 16:30; a bad read keeps the old list
     GD.live_pool_file().unlink(missing_ok=True)
@@ -2673,7 +2690,7 @@ def calendar_tests(base):
     at(8, 5)
     t_.tick("premarket", [])
     b.prices.px.update({"SPY": 595.2, "V1": 19.2, "V2": 19.2, "V3": 19.3})
-    at(9, 31)
+    at(9, 35)
     t_.tick("regular", [])
     gd = [o[0] for o in CB.orders if o[1] == "buy"]
     b.prices.px.update({"SPY": 591.0, "L1": 18.0, "L2": 16.0, "L3": 19.0, "L4": 18.5, "L5": 17.5, "L6": 19.9})
@@ -2758,7 +2775,7 @@ def selloff_tests(base):
     at(18, 8, 5)
     t_.tick("premarket", [])
     b.prices.px.update({"SPY": 595.2, "V1": 19.2, "V2": 19.8, "V3": 19.2, "V4": 19.3})
-    at(18, 9, 31)
+    at(18, 9, 35)
     t_.tick("regular", [])
     gd_buys = [o[0] for o in SB.orders if o[1] == "buy"]
     b.prices.px.update({"SPY": 591.0, "V1": 17.6, "L1": 18.0, "L2": 16.0, "L3": 19.0, "L4": 18.5, "L5": 17.5, "L6": 19.9,
@@ -2770,7 +2787,7 @@ def selloff_tests(base):
     t_.tick("regular", [])                       # gap-down picks still open (sold 15:55); V1 is held by gap-down
     so_buys = [o[0] for o in SB.orders if o[1] == "buy"][len(gd_buys):]
     pos = t_.state["positions"]
-    check("same day: gap-down buys at 9:31; at 15:51 the 5 biggest liquid losers are L2, L5, V1, L1, L4: V1 (today's "
+    check("same day: gap-down buys at 9:35; at 15:51 the 5 biggest liquid losers are L2, L5, V1, L1, L4: V1 (today's "
           "gap-down pick) is handed over to the sell-off setup (r109), the other 4 are bought; L3 (6th) is not",
           gd_buys == ["V1", "V3", "V4"] and not early and so_buys == ["L2", "L5", "L1", "L4"]
           and all(pos[s_]["ekind"] == "selloff" and pos[s_]["policy"] == "so_5d" for s_ in so_buys)

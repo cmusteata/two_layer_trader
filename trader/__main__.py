@@ -618,7 +618,7 @@ def cmd_go(code: bool = True, restart: bool = True):
     say(5, "Starting live autopilot in the background...")
     os.environ["TRADER_MODE"] = "live"
     cmd_start(True, code=code, auto=True, learn=True)
-    print("\nSETUPS (r101): gap-down day (SPY opens <= -0.5%: 3 most volatile S&P 1500 gap-downs bought 9:30-9:35,"
+    print("\nSETUPS (r101): gap-down day (SPY opens <= -0.5%: 3 most volatile S&P 1500 gap-downs bought 1% under their 9:30 price or at 9:35,"
           " sold 15:55) and sell-off reversal (SPY <= -1% at 15:50: 5 biggest liquid losers bought, held 5 days,"
           " -20% stop); no other buys, regular hours only.")
     print(f"\nDone: LIVE autopilot, 24/5, Claude Code first with the Claude API as backup."
@@ -1334,7 +1334,7 @@ def _run(cfg, live, auto=False, learn=False):
     if learn:
         from .learnmode import LearnTrader
         lt = LearnTrader(cfg, broker, explain=lambda t: analyst.explain_trade(cfg, t))
-        print("SETUPS (r101): gap-down day (9:30-9:35 -> 15:55) and sell-off reversal (15:50 -> 5 days);"
+        print("SETUPS (r101): gap-down day (1% dip or 9:35 -> 15:55) and sell-off reversal (15:50 -> 5 days);"
               " all positions in the account are managed.")
     if auto and not learn:
         from .strategy import ACTIVE_FILE

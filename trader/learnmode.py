@@ -1599,8 +1599,8 @@ class LearnTrader:
 
     def _gapdown(self, session) -> None:
         """(r99) From 8:00 build the day's list of volatile S&P 1500 stocks (20-day range >= GD.MIN_RANGE_PCT);
-        at 9:30-9:40 on a market gap-down day (SPY <= GD.SPY_GAP_MAX) buy the GD.N_PICKS most volatile stocks
-        that gapped down <= GD.STOCK_GAP_MAX. They are sold at GD.SELL_HM (see _hold)."""
+        at 9:30 on a market gap-down day (SPY <= GD.SPY_GAP_MAX) pick the GD.N_PICKS most volatile stocks
+        that gapped down <= GD.STOCK_GAP_MAX; (r110) each is bought GD.DIP_PCT under its 9:30 price or at GD.BUY_AT_HM. They are sold at GD.SELL_HM (see _hold)."""
         hm, cyc = self._et_hm(), cycle_of(self.clock())
         day_ = self.et_now().date().isoformat()
         if hm >= GD.POOL_REFRESH_HM and self.state.get("gd_pool_day") != day_:
@@ -1641,22 +1641,40 @@ class LearnTrader:
         for k in range(0, len(syms), 50):
             px.update(self.broker.quotes(syms[k:k + 50]) or {})
         self._px = {**(getattr(self, "_px", {}) or {}), **px}
-        gaps = {s_: GD.gap_pct(px.get(s_), self.broker.prev_close(s_)) for s_ in syms}
-        order = GD.picks(gaps, st_["ranges"], n=len(syms))
         bought = st_.setdefault("bought", [])
-        if not st_.get("signal_logged"):
+        if st_.get("order") is None:
+            # (r110) the candidates and their reference prices are fixed at the first look after 9:30
+            gaps = {s_: GD.gap_pct(px.get(s_), self.broker.prev_close(s_)) for s_ in syms}
+            order = GD.picks(gaps, st_["ranges"], n=len(syms))
+            st_["order"] = order
+            st_["ref"] = {s_: px[s_] for s_ in order}
+            st_["gaps"] = {s_: round(gaps[s_], 2) for s_ in order}
+            st_["spy_gap"] = round(spy_gap, 2)
             log("gapdown_signal", spy_gap=round(spy_gap, 2), candidates=len(order),
-                first=[f"{s_} {gaps[s_]:+.1f}%" for s_ in order[:6]])
-            st_["signal_logged"] = True
+                first=[f"{s_} {gaps[s_]:+.1f}%" for s_ in order[:6]],
+                entry=f"each pick is bought {GD.DIP_PCT}% under its price now, or at "
+                      f"{GD.BUY_AT_HM // 60}:{GD.BUY_AT_HM % 60:02d}, whichever comes first")
+        order, ref, late, waiting = st_["order"], st_["ref"], hm >= GD.BUY_AT_HM, 0
         for s_ in order:
-            if len(bought) >= GD.N_PICKS:
+            if len(bought) + waiting >= GD.N_PICKS:
                 break
             if s_ in bought or s_ in self.state["positions"]:
                 continue
-            if self._buy_now(s_, px[s_], session, "gapdown",
-                             f"market gap-down day (SPY {spy_gap:+.2f}%): {s_} gapped {gaps[s_]:+.2f}%, "
-                             f"20-day range {st_['ranges'][s_]:.1f}%", None, GD.SPREAD_CAP):
+            p_ = px.get(s_)
+            if not p_:
+                waiting += 0 if late else 1
+                continue
+            dip = GD.entry_due(ref[s_], p_, hm)
+            if not dip:
+                waiting += 1                             # keeps its place: bought on the dip or at the cut-off
+                continue
+            if self._buy_now(s_, p_, session, "gapdown",
+                             f"market gap-down day (SPY {st_['spy_gap']:+.2f}%): {s_} gapped {st_['gaps'][s_]:+.2f}%, "
+                             f"20-day range {st_['ranges'][s_]:.1f}%; {dip} (9:30 price ${ref[s_]:.2f})",
+                             None, GD.SPREAD_CAP):
                 bought.append(s_)
+            elif not late:
+                waiting += 1                             # not filled yet (cash wait, spread): tried again next loop
         if len(bought) >= GD.N_PICKS or hm >= GD.ENTRY_UNTIL - 1:
             st_["done"] = True
         self._save()
