@@ -138,8 +138,22 @@ def run(t, session) -> None:
     for s in order:
         if len(bought) >= N_PICKS:
             break
-        if s in bought or s in t.state["positions"]:
-            continue                                   # held by another setup: take the next pick
+        if s in bought:
+            continue
+        held = t.state["positions"].get(s)
+        if held is not None:
+            if held.get("ekind") == "gapdown" and held.get("filled") and not held.get("selling"):
+                # (r109, user's idea) today's gap-down pick is also one of today's biggest losers: hand it over.
+                # It is kept as a sell-off position (5 days from now, -20% stop from its real entry) instead of
+                # being skipped here and sold at 15:55. Replay: +11.2% vs +1.6% for the next-ranked stock bought
+                # instead (12 picks on 11 days, t=3.2, better on 11 of 12; data/research/review/handover.out).
+                held.update({"ekind": EKIND, "policy": POLICY, "bought_at": held.get("at"), "at": t.clock(),
+                             "kind": f"{held.get('kind')} -> handed over to sell-off (SPY {spy_day:+.2f}%: "
+                                     f"{s} {chg[s]:+.2f}% today, hold {HOLD_DAYS} days)"})
+                bought.append(s)
+                log("handover", ticker=s, to=EKIND, day_pct=round(chg[s], 2), entry=held.get("entry"),
+                    effect=f"kept {HOLD_DAYS} trading days as a sell-off pick; not sold at 15:55")
+            continue                                   # otherwise held: take the next pick
         if t._buy_now(s, px[s], session, EKIND,
                       f"market sell-off day (SPY {spy_day:+.2f}%): {s} {chg[s]:+.2f}% today, hold {HOLD_DAYS} days",
                       None, SPREAD_CAP):

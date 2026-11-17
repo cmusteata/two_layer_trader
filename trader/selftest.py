@@ -2770,11 +2770,13 @@ def selloff_tests(base):
     t_.tick("regular", [])                       # gap-down picks still open (sold 15:55); V1 is held by gap-down
     so_buys = [o[0] for o in SB.orders if o[1] == "buy"][len(gd_buys):]
     pos = t_.state["positions"]
-    check("same day: gap-down buys at 9:31; sell-off buys at 15:51 the 5 biggest liquid losers, skipping V1 (held by "
-          "gap-down) for the next pick; each position tagged by its setup",
-          gd_buys == ["V1", "V3", "V4"] and not early and so_buys == ["L2", "L5", "L1", "L4", "L3"]
+    check("same day: gap-down buys at 9:31; at 15:51 the 5 biggest liquid losers are L2, L5, V1, L1, L4: V1 (today's "
+          "gap-down pick) is handed over to the sell-off setup (r109), the other 4 are bought; L3 (6th) is not",
+          gd_buys == ["V1", "V3", "V4"] and not early and so_buys == ["L2", "L5", "L1", "L4"]
           and all(pos[s_]["ekind"] == "selloff" and pos[s_]["policy"] == "so_5d" for s_ in so_buys)
-          and pos["V1"]["ekind"] == "gapdown", str((gd_buys, early, so_buys)))
+          and pos["V1"]["ekind"] == "selloff" and pos["V1"]["policy"] == "so_5d" and pos["V3"]["ekind"] == "gapdown"
+          and "L3" not in pos, str((gd_buys, early, so_buys)))
+    so_buys = so_buys + ["V1"]                   # (r109) V1 was handed over: one of the 5 sell-off positions now
     at(18, 15, 56)
     t_.tick("regular", [])
     left = set(t_.state["positions"])
@@ -2788,7 +2790,7 @@ def selloff_tests(base):
           SU.pick_qty(20.0, 4975.0, 23) == 11 and SU.pick_qty(545.0, 4975.0, 23) == 1 and SU.pick_qty(6.26, 4975.0, 23) == 35
           and SU.pick_qty(50.0, 0, 23) == 1 and SU.slots({"management": {"setup_slots": 36}}) == 36
           and set(SU.MAX_OPEN) == set(SU.SETUPS) and sum(SU.MAX_OPEN.values()) <= SU.SLOTS)
-    check("15:55: gap-down picks sold, sell-off picks kept",
+    check("15:55: gap-down picks V3, V4 sold; sell-off picks and the handed-over V1 kept",
           left == set(so_buys), str(left))
     at(18, 17, 0)
     t_.tick("afterhours", [])
@@ -2821,7 +2823,8 @@ def selloff_tests(base):
     LM.shares_per_position = real_spp
     tr = [json.loads(x) for x in open(LM.TRADES_FILE) if x.strip()]
     check("closed trades record their setup (ekind) for per-setup results; no Claude explanation for them (r105)",
-          {x["ekind"] for x in tr} == {"gapdown", "selloff"} and len(tr) == 8 and not explained, str([(x["ticker"], x.get("ekind")) for x in tr]))
+          {x["ekind"] for x in tr} == {"gapdown", "selloff"} and len(tr) == 7 and not explained
+          and [x["ekind"] for x in tr if x["ticker"] == "V1"] == ["selloff"], str([(x["ticker"], x.get("ekind")) for x in tr]))
     # no signal: SPY -0.6% at 15:50 -> no buys; cash short -> skipped and logged, next pick not forced
     for f in (LM.STATE_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)

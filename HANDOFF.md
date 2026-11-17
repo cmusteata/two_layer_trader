@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.16-r108)
+# Two-Layer Trader: Handoff (version 2026.11.16-r109)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -34,6 +34,8 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - (r102) Exchange calendar in `common.py` (NYSE holidays + 13:00 early closes, 2026-2027; extend before 2028, a self-test fails 60 days ahead). Holidays: no session. Early close: regular to 13:00, after hours 13:00-17:00; close-relative times (15:50/15:55, Friday rule) use `close_clock` and fire 3 hours earlier. Next: Thanksgiving 11-26 closed, 11-27 13:00 close, 12-24 13:00 close, 12-25 closed.
 
 - (r108, user's rule) Cash short for a new setup pick: sell-off positions on day 4 and in profit are sold first, largest profit first, until the pick fits (`_make_room`, `room_made`); losers, younger positions and gap-down positions are never sold for this. Unproven on the replay (never fired at 1/23); watch the first live case.
+
+- (r109) Handover: a gap-down pick that is one of the day's 5 biggest losers at 15:50 becomes a sell-off position (5 days from then, -20% stop from its real entry, event `handover`) instead of being sold at 15:55. Replay: +11.2% vs +1.6% for the replacement, 12 picks, t=3.2. Its closed trade is recorded under `selloff` and includes the gap-down day's result.
 
 ### Sell-off reversal (r101, `trader/selloff.py`)
 - 8:00: liquid list (S&P 1500, 20-day avg $ volume >= $20M, price >= $5; `so_liquid_loader` injectable; event `selloff_list`; ~1,330 stocks).
@@ -97,7 +99,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-16; r108 running live (restarted by the user on 11-16))
+## Current state (2026-11-16; r109 built, r108 running live; r109 needs `python -m trader restart`)
 - Account $4,974.53 after the user's deposit on 11-16 (cash $4,070.80, sell-off positions $903.73). Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
 - 11-16, first live signals of both setups. Gap-down (SPY open -0.64%): MXL +1.27% (+$0.65), CLSK +0.48% (+$0.03), MRNA -1.83% (-$3.98) = -$3.30; CCOI and PENG skipped by the spread cap (7.0%, 3.5%); fills at or better than the limit; sold 15:55 as designed. Under r103 MRNA (gap -2.5%) would not qualify.
 - Sell-off (SPY -1.96% at 15:50): bought 1 share each BBWI 19.32, ADEA 14.79, DOCN 78.79, LITE 545.28, CIEN 257.65; -20% stops (15.46 / 11.83 / 63.03 / 436.22 / 206.12); sold near the close Mon 11-23.
