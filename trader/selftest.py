@@ -2844,6 +2844,50 @@ def selloff_tests(base):
     t2.tick("regular", [])
     check("SPY only -0.6%: no sell-off buys; low cash: buys only what the cash covers (1 x $15 of $30), the rest skipped",
           no_sig and len([o for o in SB.orders if o[1] == "buy"]) == 1, str(SB.orders))
+    # (r108) cash short for a new signal: sell-off positions on day 4 and in profit are sold, largest profit first
+    for f in (LM.STATE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    SB.orders = []
+    prev_saved = dict(SB.prev)
+    cfg5 = copy.deepcopy(cfg)
+    cfg5["management"]["setup_slots"] = 5                # 1/5 of $1,200 = $240 per pick: 5 picks use all the cash
+    old5, new5 = ["L1", "L2", "L3", "L4", "L5"], ["N1", "N2", "N3", "N4", "N5"]
+    SB.prev = {"SPY": 600.0, **{s_: 20.0 for s_ in old5 + new5 + ["V1", "V2", "V3", "V4"]}}
+    b5 = SB(1215.0, Prices({"SPY": 590.0, "L1": 16.0, "L2": 16.0, "L3": 16.0, "L4": 16.0, "L5": 16.0,
+                            **{s_: 20.0 for s_ in new5 + ["V1", "V2", "V3", "V4"]}}))
+    t5 = LM.LearnTrader(cfg5, b5, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t5.gd_ranges_loader = lambda syms: stocks
+    t5.so_liquid_loader = lambda syms: old5 + new5
+    t5.overnight_reader = lambda: None
+    at(17, 8, 30)                                        # Tuesday 11-17: first signal, 5 picks
+    t5.tick("premarket", [])
+    at(17, 15, 51)
+    t5.tick("regular", [])
+    first5 = sorted(t5.state["positions"])
+    # day 3 (Friday 11-20): winners exist but the positions are too young
+    b5.prices.px.update({"SPY": 600.0, "L1": 17.0, "L2": 18.0, "L3": 15.0, "L4": 16.0, "L5": 16.5})
+    at(20, 10, 0)
+    t5.tick("regular", [])
+    young = t5._make_room(200.0, "regular", "X")
+    n_young = len([o for o in SB.orders if o[1] == "sell"])
+    # day 4 (Monday 11-23): a new signal, no cash. L2 +12.5%, L1 +6%, L5 +3%; L3 at a loss, L4 flat
+    SB.prev = {**SB.prev, "SPY": 600.0, "L1": 17.0, "L2": 18.0, "L3": 15.0, "L4": 16.0, "L5": 16.5}
+    b5.prices.px.update({"SPY": 590.0, "N1": 17.0, "N2": 17.5, "N3": 18.0, "N4": 18.5, "N5": 19.0})
+    at(23, 8, 30)
+    t5.tick("premarket", [])
+    at(23, 15, 51)
+    t5.tick("regular", [])
+    sold5 = [o[0] for o in SB.orders if o[1] == "sell"]
+    pos5 = t5.state["positions"]
+    full5 = [s_ for s_ in new5 if s_ in pos5 and pos5[s_]["qty"] * pos5[s_]["entry"] > 200]
+    check("(r108) no cash for a new signal: day-4 sell-off winners are sold, largest profit first (L2, L1, L5); "
+          "the loser L3 and the flat L4 stay; nothing is sold on day 3; the new picks are bought at full size "
+          "while the freed cash lasts",
+          first5 == old5 and not young and n_young == 0 and sold5 == ["L2", "L1", "L5"]
+          and "L3" in pos5 and "L4" in pos5 and full5 == ["N1", "N2", "N3"],
+          str((first5, young, n_young, sold5, sorted(pos5), {k_: v_["qty"] for k_, v_ in pos5.items()})))
+    SB.prev = prev_saved
     # (r107) a ceiling smaller than the pick size cuts the order instead of skipping the pick
     for f in (LM.STATE_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)

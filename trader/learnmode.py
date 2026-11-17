@@ -365,6 +365,10 @@ def trades() -> list:
     return out
 
 
+ROOM_WAIT_SECONDS = 20        # (r108) after selling to make room: wait for the cash before the next setup buy
+ROOM_NO_REBUY_MIN = 30        # a stock sold to make room is not bought back in the same signal
+
+
 def shares_per_position() -> tuple[int, str]:
     """1 share until a track record exists. Then: 20+ closed trades with net profit and at least
     half of them closed in profit -> 2 shares; 40+ -> 3; 60+ -> 4; 80+ -> 5 (max)."""
@@ -876,6 +880,17 @@ class LearnTrader:
         if sp is not None and sp > cap:
             log("buy_waiting", ticker=sym, why=f"{why}: spread {sp:.2%} over {cap:.2%}")
             return False
+        if ekind in SU.BY_EKIND:
+            if self.clock() < getattr(self, "_room_wait", 0):
+                return False                           # (r108) sells that make room are filling: buy on the next loop
+            need_ = self._setup_want(px)[0] * px * 1.003
+            short_ = need_ - self.broker.cash()
+            if short_ > 0 and self._make_room(short_, session, sym):
+                if hasattr(self.broker, "_pf_time"):
+                    self.broker._pf_time = 0.0
+                if need_ > self.broker.cash():
+                    self._room_wait = self.clock() + ROOM_WAIT_SECONDS
+                    return False
         cash_now = self.broker.cash()
         if px * 1.003 > cash_now:
             self._cash_short("buy_skipped_cash", sym, price=px, cash=round(cash_now, 2), why=why)
@@ -897,13 +912,7 @@ class LearnTrader:
             # (r106) setups have their own fixed size: the momentum-era rule above (shadow average, all closed
             # trades) could have raised setup buys to 5 shares on results that have nothing to do with them
             # (r107) equal dollars per pick: account / slots, whole shares, at least 1
-            n_sl = SU.slots(self.cfg)
-            try:
-                eq_ = float(self.broker.equity(getattr(self, "_px", {}) or {}))
-            except Exception:
-                eq_ = 0.0
-            want = SU.pick_qty(px, eq_, n_sl)
-            why_q = f"setup size: 1/{n_sl} of the account (${eq_ / n_sl:,.0f}) per pick = {want} share(s)"
+            want, why_q = self._setup_want(px)
             if room_ is not None and want * px > room_:        # (r107) the ceilings shrink the order, not skip it
                 want = max(1, int(room_ // px))
                 why_q += f", cut to {want} by the account ceilings"
@@ -926,6 +935,54 @@ class LearnTrader:
         self.state["buy_times"] = [t_ for t_ in self.state.get("buy_times", [])
                                    if self.clock() - t_ < PACE_WINDOW_MIN * 60] + [self.clock()]
         return True
+
+    def _setup_want(self, px) -> tuple[int, str]:
+        """(r107) Shares for one setup pick: account / slots in whole shares, at least 1."""
+        n_sl = SU.slots(self.cfg)
+        try:
+            eq_ = float(self.broker.equity(getattr(self, "_px", {}) or {}))
+        except Exception:
+            eq_ = 0.0
+        want = SU.pick_qty(px, eq_, n_sl)
+        return want, f"setup size: 1/{n_sl} of the account (${eq_ / n_sl:,.0f}) per pick = {want} share(s)"
+
+    def _make_room(self, shortfall: float, session, for_sym: str) -> bool:
+        """(r108, user) A new setup pick would be cut or skipped for cash: sell sell-off positions that are on
+        their 4th trading day (sold tomorrow anyway) and in profit, the largest profit first, until the pick
+        fits. Losers and younger positions are never sold for this (they still recover: data/research/review/
+        day5_odds.out). Regular hours only. Returns True if anything was sold."""
+        from . import selloff as _SO
+        if (session or "regular") != "regular":
+            return False
+        today = self.et_now().date()
+        px_now = getattr(self, "_px", {}) or {}
+        cands = []
+        for s_, p_ in self.state["positions"].items():
+            if p_.get("ekind") != _SO.EKIND or not p_.get("filled") or p_.get("selling"):
+                continue
+            if _SO.days_held(p_.get("at") or 0, today) != _SO.HOLD_DAYS - 1:
+                continue
+            q_ = px_now.get(s_)
+            if not q_ or q_ <= p_["entry"]:
+                continue
+            cands.append((q_ / p_["entry"] - 1, s_, q_))
+        freed, sold = 0.0, []
+        for pr_, s_, q_ in sorted(cands, reverse=True):
+            if freed >= shortfall:
+                break
+            qty_ = float(self.state["positions"][s_].get("qty") or 1)
+            self._sell(s_, q_, f"making room for a new signal ({for_sym}): day 4 of 5, in profit {pr_ * 100:+.2f}%",
+                       session, protective=True)
+            p_after = self.state["positions"].get(s_)
+            if p_after is None or p_after.get("selling"):
+                freed += qty_ * q_ * 0.997
+                sold.append(s_)
+                self.state.setdefault("backoff", {})[s_] = self.clock() + ROOM_NO_REBUY_MIN * 60
+        if sold:
+            log("room_made", for_pick=for_sym, sold=sold, short_by=round(shortfall, 2), freed=round(freed, 2),
+                rule="sell-off positions on day 4 and in profit, largest profit first")
+            self._save()
+        return bool(sold)
 
     def _setup_cap(self, sym, px) -> str | None:
         """(r105) Hard ceilings for setup buys (limits.max_position_usd / max_total_usd, scaled from the account at
