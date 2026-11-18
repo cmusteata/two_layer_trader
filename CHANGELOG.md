@@ -1,5 +1,12 @@
 # Changelog
 
+## r114 (2026-11-17)
+From the outside review (user: items 1, 2, 3, 4, 7, 8, in order).
+1. Account crash breakers for setup buys (`LearnTrader._guard_ok`, `data/live/guard.json`, events `ACCOUNT_GUARD`, `buy_blocked`): no new setup buys for the rest of the day once the trading account (without manual positions) is 7% under the day's start; none once 15% under its peak, until `python -m trader resume` (the peak then restarts). Stops and exits keep working; the status shows when a guard is on. Why these levels (data/research/review/pf_guard.out, 2 years, both setups, $4,975 at 1/23): worst day -6.2%, worst drawdown -6.2%; every guard tight enough to fire on history only blocked profitable buys (-2% a day: -$1,141; 5% under the peak: stuck, -$3,845), so the breakers sit just outside the tested range - insurance against a crash the data does not contain, at no cost on history.
+3. Fill cost log: each setup position records the quote its buy was decided on and the price the backtest assumed (gap-down: the 9:30 print; sell-off: the 15:50 quote) and the quote its sell was decided on; each closed trade gets `fill` (entry vs quote, entry vs backtest, exit vs quote, total vs backtest, %) and an event `fill_cost`; the status shows the average per setup.
+Tested, no change (t < 2 vs live on the same signal days): 2. skipping earnings drops (picks on an earnings day +0.87% vs +3.89% without, but replacing them with the next-ranked stock: -0.34%, t=-0.9; volume-spike proxies -0.2..+0.1%); 4. sell-off liquidity floor $50M/$100M/$200M: -0.06/-0.24/+0.25% (t<0.6); 8. gap-down SPY trigger -0.6/-0.75/-1.0%: the skipped days still earned -0.50/+0.59/+1.18% (total +149/+124/+80% vs +143% live; -0.6% gains +6% on 12 days, t=-0.4). 7. Per-year check of tuned rules: r103 gap -3% vs -2% -0.38/+0.35/+0.64% in 2024/25/26 (unstable, stays unproven); r104 -20% stop vs none +0.02/-0.10/+0.04% (insurance only).
+Tests: 434/434 (3 new).
+
 ## r113 (2026-11-17)
 Fix: `python -m trader restart` crashed with `PermissionError ... heartbeat.json` when it read the heartbeat at the moment the running trader was replacing it (Windows locks the file for an instant). The read now counts as "no report yet" and is retried a second later.
 

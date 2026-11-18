@@ -365,7 +365,11 @@ def trades() -> list:
     return out
 
 
-ROOM_WAIT_SECONDS = 20        # (r108) after selling to make room: wait for the cash before the next setup buy
+ROOM_WAIT_SECONDS = 20
+# (r114) crash breakers for setup buys (data/research/review/pf_guard.out: never hit in 2 years of both setups, so they
+# cost nothing on history; every guard tight enough to fire there only blocked profitable buys). Stops keep working.
+GUARD_DAY_PCT = 7.0          # no new setup buys for the rest of the day once the account is 7% under the day's start
+GUARD_PEAK_PCT = 15.0        # no new setup buys once 15% under the peak, until `python -m trader resume`        # (r108) after selling to make room: wait for the cash before the next setup buy
 ROOM_NO_REBUY_MIN = 30        # a stock sold to make room is not bought back in the same signal
 
 
@@ -492,6 +496,23 @@ def friday_rule(at=None, playbook: bool = False) -> str | None:
     if 15 * 60 + 30 <= hm < 15 * 60 + 50 or hm >= 19 * 60 + 30:
         return "no_buys"
     return None
+
+
+def GUARD_FILE():
+    return STATE_FILE.parent / "guard.json"
+
+
+def fill_cost(p: dict, exit_px) -> dict | None:
+    """(r114) Real fills vs the quotes decided on and the prices the backtest assumed, in % (positive = cost)."""
+    e, ref, bt, xr = p.get("entry"), p.get("ref_px"), p.get("bt_px"), p.get("exit_ref")
+    if not e or not ref:
+        return None
+    out = {"entry_vs_quote_pct": round((e / ref - 1) * 100, 3),
+           "entry_vs_backtest_pct": round((e / (bt or ref) - 1) * 100, 3)}
+    if exit_px and xr:
+        out["exit_vs_quote_pct"] = round((1 - exit_px / xr) * 100, 3)
+        out["total_vs_backtest_pct"] = round(out["entry_vs_backtest_pct"] + out["exit_vs_quote_pct"], 3)
+    return out
 
 
 class LearnTrader:
@@ -881,6 +902,11 @@ class LearnTrader:
             log("buy_waiting", ticker=sym, why=f"{why}: spread {sp:.2%} over {cap:.2%}")
             return False
         if ekind in SU.BY_EKIND:
+            if not self._guard_ok():
+                if self.clock() - getattr(self, "_guard_logged", 0) > 1800:
+                    log("buy_blocked", ticker=sym, why="account guard (r114): see ACCOUNT_GUARD", setup=ekind)
+                    self._guard_logged = self.clock()
+                return False
             if self.clock() < getattr(self, "_room_wait", 0):
                 return False                           # (r108) sells that make room are filling: buy on the next loop
             need_ = self._setup_want(px)[0] * px * 1.003
@@ -931,24 +957,56 @@ class LearnTrader:
                                         "entry_context": {"features": {}, "levels": {}}, "last_assess": self.clock(),
                                         "id": f"{sym}-{int(self.clock())}", "daytype": self._daytype(),
                                         "spread_pct": round(sp * 100, 3) if sp is not None else None,
-                                        "day_pct": round((getattr(self, "_daymap", {}) or {}).get(sym, 0), 2)}
+                                        "day_pct": round((getattr(self, "_daymap", {}) or {}).get(sym, 0), 2),
+                                        # (r114) fill cost: the quote the buy was decided on, and the price the
+                                        # backtest assumed (gap-down: the 9:30 print; sell-off: the quote at 15:50)
+                                        "ref_px": px, "bt_px": (getattr(self, "_bt_ref", {}) or {}).get(sym, px)}
         self.state["buy_times"] = [t_ for t_ in self.state.get("buy_times", [])
                                    if self.clock() - t_ < PACE_WINDOW_MIN * 60] + [self.clock()]
         return True
 
-    def _setup_want(self, px) -> tuple[int, str]:
-        """(r107) Shares for one setup pick: account / slots in whole shares, at least 1."""
-        n_sl = SU.slots(self.cfg)
+    def _trading_equity(self) -> float | None:
+        """Account value without manual/transferred positions (r112/r114)."""
         try:
             eq_ = float(self.broker.equity(getattr(self, "_px", {}) or {}))
         except Exception:
-            eq_ = 0.0
-        # (r112) shares bought by hand or transferred in are not trading capital: a transferred holding must not
-        # make every pick bigger while the cash stays the same
+            return None
         px_ = getattr(self, "_px", {}) or {}
         man_ = sum(float(p_.get("qty") or 0) * float(px_.get(s_) or p_.get("entry") or 0)
                    for s_, p_ in self.state["positions"].items() if p_.get("ekind") == SU.MANUAL.EKIND)
-        eq_ = max(0.0, eq_ - man_)
+        return max(0.0, eq_ - man_)
+
+    def _guard_ok(self) -> bool:
+        """(r114) Crash breakers. guard.json: {day, start, peak, halted, day_halted}; `resume` clears `halted`."""
+        eq = self._trading_equity()
+        if not eq:
+            return True
+        gf = GUARD_FILE()
+        g = read_json(gf, {}) or {}
+        day_ = self.et_now().date().isoformat()
+        changed = False
+        if g.get("day") != day_:
+            g.update({"day": day_, "start": round(eq, 2), "day_halted": False}); changed = True
+        if not g.get("peak") or eq > g["peak"]:
+            g["peak"] = round(eq, 2); changed = True
+        if not g.get("halted") and eq <= g["peak"] * (1 - GUARD_PEAK_PCT / 100):
+            g["halted"] = True; changed = True
+            log("ACCOUNT_GUARD", rule=f"{GUARD_PEAK_PCT:.0f}% under the peak", equity=round(eq, 2), peak=g["peak"],
+                effect="no new setup buys until `python -m trader resume`; stops and exits keep working")
+        if not g.get("day_halted") and eq <= g["start"] * (1 - GUARD_DAY_PCT / 100):
+            g["day_halted"] = True; changed = True
+            log("ACCOUNT_GUARD", rule=f"{GUARD_DAY_PCT:.0f}% down today", equity=round(eq, 2), day_start=g["start"],
+                effect="no new setup buys today; stops and exits keep working")
+        if changed:
+            write_json(gf, g)
+        return not (g.get("halted") or g.get("day_halted"))
+
+    def _setup_want(self, px) -> tuple[int, str]:
+        """(r107) Shares for one setup pick: account / slots in whole shares, at least 1."""
+        n_sl = SU.slots(self.cfg)
+        # (r112) shares bought by hand or transferred in are not trading capital: a transferred holding must not
+        # make every pick bigger while the cash stays the same
+        eq_ = self._trading_equity() or 0.0
         want = SU.pick_qty(px, eq_, n_sl)
         return want, f"setup size: 1/{n_sl} of the account (${eq_ / n_sl:,.0f}) per pick = {want} share(s)"
 
@@ -1479,6 +1537,12 @@ class LearnTrader:
                         note="managed from now on (profit-taking, trailing stop)")
                 self._save()
         self._check_pending_sells(positions)
+        if self._playbook() and self.clock() - getattr(self, "_guard_at", 0) >= 300:
+            self._guard_at = self.clock()             # (r114) day start / peak tracked all day, not only at buys
+            try:
+                self._guard_ok()
+            except Exception as e:
+                log("guard_error", error=repr(e)[:120])
         # a position missing from the account: still filling (wait up to 10 min), or sold outside
         for sym, p in list(self.state["positions"].items()):
             if p.get("selling"):
@@ -1683,6 +1747,7 @@ class LearnTrader:
             if not dip:
                 waiting += 1                             # keeps its place: bought on the dip or at the cut-off
                 continue
+            self._bt_ref = {s_: ref[s_]}
             if self._buy_now(s_, p_, session, "gapdown",
                              f"market gap-down day (SPY {st_['spy_gap']:+.2f}%): {s_} gapped {st_['gaps'][s_]:+.2f}%, "
                              f"20-day range {st_['ranges'][s_]:.1f}%; {dip} (9:30 price ${ref[s_]:.2f})",
@@ -2136,6 +2201,7 @@ class LearnTrader:
             return                                        # a sell just failed: retry in a few minutes
         qty = min(held.qty, pos_.get("qty", held.qty)) or held.qty
         qty = int(qty) if float(qty).is_integer() else qty   # whole shares as integers ("1", not "1.0")
+        pos_.setdefault("exit_ref", px)                       # (r114) the quote the sell was decided on
         self._sold_qty = qty
         bid, _ask = self._bid_ask(sym)
         limit = round_px(bid if bid and sp is not None else px * 0.998)       # sell at the bid
@@ -2256,6 +2322,10 @@ class LearnTrader:
              "approx_context": bool(p.get("kind") == "adopted" and not p.get("rebuilt")),
              "spread_pct": p.get("spread_pct"), "day_pct": p.get("day_pct"), "vs_spy": p.get("vs_spy"),
              "closed": now().isoformat(timespec="minutes")}
+        fc = fill_cost(p, exit_px)
+        if fc:
+            t["fill"] = fc
+            log("fill_cost", ticker=sym, setup=p.get("ekind"), **fc)
         TRADES_FILE.parent.mkdir(parents=True, exist_ok=True)
         with open(TRADES_FILE, "a") as f:
             f.write(json.dumps(t) + "\n")

@@ -1086,8 +1086,17 @@ def cmd_dashboard():
             _t = [x for x in _tr if x.get("ekind") == _k]
             _o = [s_ for s_, p_ in _pos.items() if p_.get("ekind") == _k]
             _w = sum(1 for x in _t if (x.get("pnl") or 0) > 0)
+            _fc = [x["fill"]["total_vs_backtest_pct"] for x in _t if (x.get("fill") or {}).get("total_vs_backtest_pct") is not None]
             print(f"  {_n:8} {_su.LABEL[_n]}: {len(_t)} closed, {_w} won, P&L ${sum(x.get('pnl') or 0 for x in _t):+.2f}"
-                  f"; open {', '.join(_o) or 'none'}")
+                  f"; open {', '.join(_o) or 'none'}"
+                  + (f"; fill cost vs backtest {sum(_fc) / len(_fc):+.2f}%/trade ({len(_fc)})" if _fc else ""))
+        try:
+            _g = json.loads((_lm.STATE_FILE.parent / "guard.json").read_text())
+            if _g.get("halted") or _g.get("day_halted"):
+                print("  ACCOUNT GUARD ON: " + ("15% under the peak - setup buys stopped until `python -m trader resume`"
+                                               if _g.get("halted") else "7% down today - no setup buys until tomorrow"))
+        except (OSError, ValueError):
+            pass
     else:
         print(f"Stocks:   {sym}      market session now: {current_session() or 'closed'}")
         from . import activity as _act
@@ -1831,6 +1840,11 @@ def main():
                 if pk and pk.get("halted"):
                     write_json(pf, {})
                     print(f"{mode}: drawdown halt cleared; the peak restarts from current equity.")
+                gf = ROOT / "data" / mode / "guard.json"       # (r114) setup crash breaker
+                g = read_json(gf)
+                if g and g.get("halted"):
+                    write_json(gf, {k: v for k, v in g.items() if k not in ("halted", "peak")})
+                    print(f"{mode}: account guard cleared (setup buys resume); the peak restarts from current equity.")
         log(a.command + "d", by="you")
         return
 
