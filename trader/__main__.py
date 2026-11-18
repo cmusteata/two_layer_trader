@@ -278,9 +278,9 @@ def cmd_start(live, code=True, auto=False, learn=True):
         if tail:
             print("Last lines of its feed:\n  " + "\n  ".join(tail))
         print("Check again in a minute with:  python -m trader   (paste the output if it stays on the same step)")
-    print(f"{'Running' if healthy else 'Launched'} in the background: {sym}, "
+    print(f"{'Running' if healthy else 'Launched'} in the background: " + ("" if learn and auto else f"{sym}, ") +
           f"{'LIVE (real money)' if live else 'paper'}, planner: {msg}. "
-          f"Process id {p.pid}.")
+          f"Process id {heartbeat_age()[1].get('pid') or p.pid}.")
     print("  python -m trader log   latest plans and orders")
     print(f"  python -m trader stop{' ' * (7 if live else 0)}   stop it")
     print("It keeps running if you close this window, until you stop it or the PC sleeps/shuts down.")
@@ -552,8 +552,8 @@ def cmd_go(code: bool = True, restart: bool = True):
         engine_msg = (f"Claude Code unavailable ({engine_msg}); using the Claude API backup" if ok_api
                       else f"no Claude ({engine_msg}); trading continues without explanations")
         ok_engine = True
-    say(2, f"LIVE trading. Planner: {engine_msg if ok_engine else 'none (' + engine_msg + ')'}; "
-           f"sessions: {', '.join(cfg['sessions'])}")
+    say(2, f"LIVE. Watches 24/5 (stops, overnight checks); buys in regular hours only. "
+           f"Claude: {engine_msg if ok_engine else 'none (' + engine_msg + ')'}")
     if not ok_engine:
         print("      Trading continues without Claude's checks; strategy, stops and limits still work.")
     say(3, "Connecting to your live account (read-only)...")
@@ -587,7 +587,7 @@ def cmd_go(code: bool = True, restart: bool = True):
         print("      !! autopilot trade, turn off trade approvals for the agentic account in the Robinhood app.")
     elif appr is False:
         print("      trade approvals: not required (orders execute directly)")
-    say(4, "Choosing stocks that pass every live check...")
+    say(4, "Shadow list (research only, never bought)...")
     t4 = time.time()
     prev = scanner.active_symbols()
     from . import activity
@@ -595,8 +595,7 @@ def cmd_go(code: bool = True, restart: bool = True):
     chosen = []
     cands = scanner.candidates({**cfg, "tickers": prev[:1]}, extra=prev)
     _src = (read_json(_uni.UNIVERSE_FILE) or {}).get("source", "?")
-    print(f"      universe: {_src}")
-    print(f"      ranked {len(cands)} candidates in {time.time() - t4:.0f} s; checking them live...")
+
     try:
         b.quotes(cands[:60])                                 # one request for all candidates' quotes
         pre = dict(getattr(b, "quote_info", {}) or {})
@@ -604,7 +603,6 @@ def cmd_go(code: bool = True, restart: bool = True):
         pre = {}
     for sym in cands:
         ok_t, why_t = _tradable(b, sym, cfg, prefetched=pre, max_price=cash)
-        print(f"      {'OK ' if ok_t else 'no '} {sym:<6} {why_t}")
         if ok_t:
             chosen.append(sym)
             if len(chosen) >= want:
@@ -614,15 +612,12 @@ def cmd_go(code: bool = True, restart: bool = True):
                  "Run  python -m trader start  again in a few minutes.")
     scanner.save_symbols(chosen)
     cfg["tickers"] = chosen
-    print(f"      trading: {', '.join(chosen)}   (step took {time.time() - t4:.0f} s)")
+    print(f"      {', '.join(chosen)}   ({_src}; {time.time() - t4:.0f} s)")
     say(5, "Starting live autopilot in the background...")
     os.environ["TRADER_MODE"] = "live"
     cmd_start(True, code=code, auto=True, learn=True)
-    print("\nSETUPS (r101): gap-down day (SPY opens <= -0.5%: 3 most volatile S&P 1500 gap-downs bought 1% under their 9:30 price or at 9:35,"
-          " sold 15:55) and sell-off reversal (SPY <= -1% at 15:50: 5 biggest liquid losers bought, held 5 days,"
-          " -20% stop); no other buys, regular hours only.")
-    print(f"\nDone: LIVE autopilot, 24/5, Claude Code first with the Claude API as backup."
-          " It trades, protects positions and learns on its own.")
+    from . import setups as _SU
+    print("\nLive setups:\n" + "\n".join(f"  - {v}" for v in _SU.LABEL.values()))
     print("  python -m trader        status")
     print("  python -m trader stop   stop")
     print("  python -m trader restart  restart (after a new build)")
@@ -1274,6 +1269,53 @@ def _connect(cfg, live, attempts=3):
             time.sleep(wait)
 
 
+def _playbook_banner(cfg, eq):
+    """(r115) Feed header in playbook mode: only the rules that trade now."""
+    from . import setups as SU, learnmode as LM
+    print(f"Account ${eq:,.2f}" if eq else "Account value: not read yet")
+    print(f"Live buys (regular hours only), each 1/{SU.SLOTS} of the trading account, whole shares:")
+    for n in SU.LABEL:
+        print(f"  - {SU.LABEL[n]}")
+    print("Stops: gap-down -10% (sold at 15:55 anyway); sell-off and manual/transferred positions -20% of the average cost.")
+    print(f"Crash breakers: no setup buys after -{LM.GUARD_DAY_PCT:.0f}% in a day, or {LM.GUARD_PEAK_PCT:.0f}% under the "
+          "peak (until `python -m trader resume`). Stops and exits always run.")
+    print("Shadow list (recorded for research, never bought): " + ", ".join(cfg["tickers"]))
+
+
+def _strategy_banner(cfg, eq, M, L):
+    """Feed header of the paused strategy mode."""
+    print(f"Stock {cfg['tickers'][0]}, sessions {', '.join(cfg['sessions'])}"
+          + (f", account ${eq:,.2f}" if eq else ""))
+    print(f"Risk per trade:  {M['risk_per_trade_pct']:.1%} of account"
+          + (f" (${eq * M['risk_per_trade_pct']:,.2f} now)" if eq else "")
+          + f"; buys need reward >= {M['min_reward_risk']}x risk")
+    print(f"Managing trades: breakeven stop at +{M['breakeven_at_r']}R, sell {M['partial_fraction']:.0%} "
+          f"at +{M['partial_at_r']}R, then trail {M['trail_r']}R below the high")
+    pct = lambda k: f" ({M[k]:.0%})" if M.get(k) is not None else ""
+    print(f"Account guards:  no new buys after ${L['daily_loss_usd']:,.2f}{pct('daily_loss_pct')} daily loss or "
+          f"{M['max_drawdown_pct']:.0%} drawdown from peak; no buys if spread > {M['max_spread_pct']:.1%}")
+    print(f"Hard ceilings:   max order ${L['max_order_usd']:,.2f}{pct('max_order_pct')}, "
+          f"max position ${L['max_position_usd']:,.2f}{pct('max_position_pct')}, "
+          f"max total ${L['max_total_usd']:,.2f}{pct('max_total_pct')}, {L['max_trades_per_day']} trades/day")
+
+
+def _strategy_footer(cfg, free):
+    from . import usage
+    print(f"Active during: {', '.join(cfg['sessions'])}. Claude every {cfg['analyst']['every_minutes']} min "
+          "within those sessions. Ctrl+C to stop.")
+    print("Learning: " + ("continuous (evolution twice a day, max 10 rounds per day of new data; review after "
+                          "new trades; daily tuning; also on weekends)" if free else
+                          "outside trading hours (daily evolution and review, weekly tuning)"))
+    pool = usage.profit_pool(cfg)
+    print(f"Claude budget: ${usage.budget(cfg):.2f}/day "
+          + ("(subscription-equivalent; Pro-safe default)" if free else "(real API dollars, grows with profit)")
+          + f", ${usage.spent_today(cfg):.2f} used today. Under pressure: evolution pauses first, then "
+            "reviews, then live checks. Stops/exits never pause.")
+    print(f"Profit-funded tokens: live realized profit ${pool['profit']:.2f}, API spent ${pool['api_spent_total']:.2f}, "
+          f"available ${pool['available']:.2f} (up to ${pool['daily_cap']:.2f}/day)"
+          + ("; used when the subscription budget runs out" if free else ""))
+
+
 def _run(cfg, live, auto=False, learn=False):
     from . import analyst, backtest, evolve, learning, usage
     from .common import current_session, log
@@ -1321,31 +1363,18 @@ def _run(cfg, live, auto=False, learn=False):
     if live:
         print(f"\nLIVE TRADING with REAL MONEY in account {mask(broker.account)}")
     M = cfg["management"]
-    print(f"Stock {cfg['tickers'][0]}, sessions {', '.join(cfg['sessions'])}"
-          + (f", account ${eq:,.2f}" if eq else ""))
-    print(f"Risk per trade:  {M['risk_per_trade_pct']:.1%} of account"
-          + (f" (${eq * M['risk_per_trade_pct']:,.2f} now)" if eq else "")
-          + f"; buys need reward >= {M['min_reward_risk']}x risk")
-    print(f"Entries:         {M.get('placement_mode', 'reclaim')}"
-          + (" (buy only after a stop run below an obvious level fails; stop below that dip)"
-             if M.get("placement_mode", "reclaim") == "reclaim" else ""))
-    print(f"Managing trades: breakeven stop at +{M['breakeven_at_r']}R, sell {M['partial_fraction']:.0%} "
-          f"at +{M['partial_at_r']}R, then trail {M['trail_r']}R below the high")
-    pct = lambda k: f" ({M[k]:.0%})" if M.get(k) is not None else ""
-    print(f"Account guards:  no new buys after ${L['daily_loss_usd']:,.2f}{pct('daily_loss_pct')} daily loss or "
-          f"{M['max_drawdown_pct']:.0%} drawdown from peak; no buys if spread > {M['max_spread_pct']:.1%}")
-    print(f"Hard ceilings:   max order ${L['max_order_usd']:,.2f}{pct('max_order_pct')}, "
-          f"max position ${L['max_position_usd']:,.2f}{pct('max_position_pct')}, "
-          f"max total ${L['max_total_usd']:,.2f}{pct('max_total_pct')}, {L['max_trades_per_day']} trades/day")
+    if learn:
+        _playbook_banner(cfg, eq)
+    else:
+        _strategy_banner(cfg, eq, M, L)
     ok, msg = analyst.ready(cfg)
-    print(f"Planner: {msg}" if ok else f"Note: Claude can't update the plan. {msg}")
+    if not learn:
+        print(f"Planner: {msg}" if ok else f"Note: Claude can't update the plan. {msg}")
     ex, adv = Executor(cfg, broker, auto=auto), cfg["advanced"]
     lt = None
     if learn:
         from .learnmode import LearnTrader
         lt = LearnTrader(cfg, broker, explain=lambda t: analyst.explain_trade(cfg, t))
-        print("SETUPS (r101): gap-down day (1% dip or 9:35 -> 15:55) and sell-off reversal (15:50 -> 5 days);"
-              " all positions in the account are managed.")
     if auto and not learn:
         from .strategy import ACTIVE_FILE
         print(f"Day-trading mode: entries from the {'evolved' if ACTIVE_FILE.exists() else 'default'} "
@@ -1367,19 +1396,8 @@ def _run(cfg, live, auto=False, learn=False):
         stocks=[] if learn else cfg["tickers"], sessions=cfg["sessions"],
         planner=cfg["analyst"]["engine"], entries=entries_text(cfg, learn, auto))
     free = cfg["analyst"]["engine"] == "claude_code"
-    print(f"Active during: {', '.join(cfg['sessions'])}. Claude every {cfg['analyst']['every_minutes']} min "
-          "within those sessions. Ctrl+C to stop.")
-    print("Learning: " + ("continuous (evolution twice a day, max 10 rounds per day of new data; review after "
-                          "new trades; daily tuning; also on weekends)" if free else
-                          "outside trading hours (daily evolution and review, weekly tuning)"))
-    pool = usage.profit_pool(cfg)
-    print(f"Claude budget: ${usage.budget(cfg):.2f}/day "
-          + ("(subscription-equivalent; Pro-safe default)" if free else "(real API dollars, grows with profit)")
-          + f", ${usage.spent_today(cfg):.2f} used today. Under pressure: evolution pauses first, then "
-            "reviews, then live checks. Stops/exits never pause.")
-    print(f"Profit-funded tokens: live realized profit ${pool['profit']:.2f}, API spent ${pool['api_spent_total']:.2f}, "
-          f"available ${pool['available']:.2f} (up to ${pool['daily_cap']:.2f}/day)"
-          + ("; used when the subscription budget runs out" if free else ""))
+    if not learn:
+        _strategy_footer(cfg, free)
     next_analysis, last_session, last_pause_log = 0.0, "start", 0.0
     last_scan_day, last_fc_day, last_activity_day = None, None, None
     last_list_refresh = time.time()                  # `go` just built the universe

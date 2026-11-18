@@ -365,11 +365,11 @@ def trades() -> list:
     return out
 
 
-ROOM_WAIT_SECONDS = 20
+ROOM_WAIT_SECONDS = 20       # (r108) after selling to make room: wait for the cash before the next setup buy
 # (r114) crash breakers for setup buys (data/research/review/pf_guard.out: never hit in 2 years of both setups, so they
 # cost nothing on history; every guard tight enough to fire there only blocked profitable buys). Stops keep working.
 GUARD_DAY_PCT = 7.0          # no new setup buys for the rest of the day once the account is 7% under the day's start
-GUARD_PEAK_PCT = 15.0        # no new setup buys once 15% under the peak, until `python -m trader resume`        # (r108) after selling to make room: wait for the cash before the next setup buy
+GUARD_PEAK_PCT = 15.0        # no new setup buys once 15% under the peak, until `python -m trader resume`
 ROOM_NO_REBUY_MIN = 30        # a stock sold to make room is not bought back in the same signal
 
 

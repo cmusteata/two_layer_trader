@@ -2539,6 +2539,20 @@ def manual_tests(base):
           p_.get("qty") == 8 and abs(p_.get("entry", 0) - 45.0) < 1e-9 and not [x for x in sold if x[0] == "SO1"], str((p_, sold)))
 
 
+def banner_tests(base):
+    """(r115) Playbook startup header shows only current rules."""
+    import io, contextlib
+    from . import __main__ as MN, setups as SU
+    print(chr(10) + "Startup header (r115):")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        MN._playbook_banner({**base, "tickers": ["AAA", "BBB"]}, 5000.0)
+    out = buf.getvalue()
+    check("playbook header: setups, stops, breakers and shadow list; no momentum-era lines",
+          all(v in out for v in SU.LABEL.values()) and "Crash breakers" in out and "AAA, BBB" in out
+          and "Risk per trade" not in out and "r101" not in out and "Planner" not in out, out)
+
+
 def guard_tests(base):
     """(r114) Account crash breakers for setup buys, and the fill-cost record."""
     from .common import read_json, write_json
@@ -4225,6 +4239,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     gapdown_tests(base)
     manual_tests(base)
     guard_tests(base)
+    banner_tests(base)
     selloff_tests(base)
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")

@@ -1,5 +1,8 @@
 # Changelog
 
+## r115 (2026-11-17)
+Startup output cleanup (user): playbook mode no longer prints the paused momentum strategy's settings (risk per trade, R-based management, old 1%/4% account guards, hard ceilings, planner, Claude budget/token pool, "SETUPS (r101)"). The feed header now shows the account, the two live setups, the stops, the r114 crash breakers and the shadow list (research only, never bought). `restart` prints the shadow list on one line instead of per-stock checks, the live setups from `setups.LABEL`, and the trader's real process id (not the venv launcher's). Strategy mode keeps its old header. Tests: 435/435 (1 new).
+
 ## r114 (2026-11-17)
 From the outside review (user: items 1, 2, 3, 4, 7, 8, in order).
 1. Account crash breakers for setup buys (`LearnTrader._guard_ok`, `data/live/guard.json`, events `ACCOUNT_GUARD`, `buy_blocked`): no new setup buys for the rest of the day once the trading account (without manual positions) is 7% under the day's start; none once 15% under its peak, until `python -m trader resume` (the peak then restarts). Stops and exits keep working; the status shows when a guard is on. Why these levels (data/research/review/pf_guard.out, 2 years, both setups, $4,975 at 1/23): worst day -6.2%, worst drawdown -6.2%; every guard tight enough to fire on history only blocked profitable buys (-2% a day: -$1,141; 5% under the peak: stuck, -$3,845), so the breakers sit just outside the tested range - insurance against a crash the data does not contain, at no cost on history.
