@@ -24,7 +24,7 @@ import tempfile
 import threading
 import time
 
-COMMANDS = ("start", "restart", "watch", "why", "show", "macro", "mag7", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
+COMMANDS = ("stats", "start", "restart", "watch", "why", "show", "macro", "mag7", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
 
 
 def get_broker(cfg, live):
@@ -1377,6 +1377,7 @@ def _run(cfg, live, auto=False, learn=False):
         _strategy_footer(cfg, free)
     next_analysis, last_session, last_pause_log = 0.0, "start", 0.0
     last_scan_day, last_fc_day, last_activity_day = None, None, None
+    last_levels_day = None
     last_list_refresh = time.time()                  # `go` just built the universe
     try:
         while True:
@@ -1404,6 +1405,15 @@ def _run(cfg, live, auto=False, learn=False):
                         except Exception as e:
                             log("universe_refresh_error", error=repr(e)[:160])
                 threading.Thread(target=do_refresh, daemon=True).start()
+            if live and et_now.weekday() < 5 and et_now.hour >= 17 and last_levels_day != today_et:
+                last_levels_day = today_et              # (r117) level statistics: add the new days (research only)
+                def do_levels():
+                    try:
+                        from . import levels as _lv
+                        _lv.update_live(today=today_et)
+                    except Exception as e:
+                        log("levels_error", error=repr(e)[:160])
+                threading.Thread(target=do_levels, daemon=True).start()
             if (lt is None and auto and et_now.weekday() < 5 and et_now.hour >= 16 and last_activity_day != today_et):
                 last_activity_day = today_et
                 def do_shadow():
@@ -1745,6 +1755,10 @@ def main():
         if run_info.get("auto") and "--auto" not in argv:
             argv = argv + ["--auto"]
             sys.argv = [sys.argv[0]] + argv
+    if argv[0] == "stats":                              # (r117) level statistics (research only)
+        from . import levels
+        levels.cli(argv[1:])
+        return
     if argv[0] == "watch":
         cmd_watch()
         return

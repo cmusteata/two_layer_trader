@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.17-r116)
+# Two-Layer Trader: Handoff (version 2026.11.17-r117)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -101,7 +101,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-17; r116 built, r114 running live; r115-r116 need `python -m trader restart`)
+## Current state (2026-11-17; r117 built, r114 running live; r115-r117 need `python -m trader restart`)
 - Account $4,974.53 after the user's deposit on 11-16 (cash $4,070.80, sell-off positions $903.73). Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
 - 11-16, first live signals of both setups. Gap-down (SPY open -0.64%): MXL +1.27% (+$0.65), CLSK +0.48% (+$0.03), MRNA -1.83% (-$3.98) = -$3.30; CCOI and PENG skipped by the spread cap (7.0%, 3.5%); fills at or better than the limit; sold 15:55 as designed. Under r103 MRNA (gap -2.5%) would not qualify.
 - Sell-off (SPY -1.96% at 15:50): bought 1 share each BBWI 19.32, ADEA 14.79, DOCN 78.79, LITE 545.28, CIEN 257.65; -20% stops (15.46 / 11.83 / 63.03 / 436.22 / 206.12); sold near the close Mon 11-23.
@@ -125,6 +125,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 6. **Open user decisions:** cap on single shares far above the pick size (a $900 share = 18% of the account; user rule so far: never skip a ranked pick for its price); pattern-day-trader status of the account (user to confirm with Robinhood).
 
 ## Evidence log (past findings that shaped the rules)
+- Level statistics (r117, `python -m trader stats`, data/levels/): 253k touches 2023-12..2026-11, 150 stocks. No daily level (SMA 20/50/150/200, POC, HVN, LVN, swing S/R, prior day H/L) holds more often than a random price at the same distance (-2..+2 pt; ~38% held / 37% broke / 25% flip in 5 days); VWAP +1.7 pt vs a random intraday level (+3.9 on volatile). Overshoot on holds ~0.27 ATR median, ~0.75 ATR at the 90th percentile everywhere. Live updates daily; re-read monthly.
 - r62 (11-06/11-09): pullbacks tiny (median 0.33% vs 5.2% daily range); VWAP distance separated winners/losers; holding 60-120 min beat old exits. After-hours spreads 0.06-0.9% typical, some 2-12%.
 - r64 (11-10 overnight): 8 small losses about the spread (spreads 1-3x the 5-min move) -> spread vs ATR rule, separate extended-hours learning.
 - r66 (11-10 review): 33 trades -$11.12; 9 buys on one SPY bounce (-$7.17); stocks flat on the day; 15 re-entries -$4.81 -> leaders only, pacing, weak-market limit, stricter re-entries.

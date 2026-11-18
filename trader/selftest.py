@@ -2539,6 +2539,38 @@ def manual_tests(base):
           p_.get("qty") == 8 and abs(p_.get("entry", 0) - 45.0) < 1e-9 and not [x for x in sold if x[0] == "SO1"], str((p_, sold)))
 
 
+def levels_tests(base):
+    """(r117) Level statistics: outcome rules, no look-ahead, live update with a fake loader (no Yahoo)."""
+    from . import levels as LV
+    from .common import write_json
+    print(chr(10) + "Level statistics (r117):")
+    o1 = LV._outcome(1, 100.0, 2.0, [101, 102, 104], [99.6, 100.5, 101], [100.8, 101.5, 103])
+    o2 = LV._outcome(1, 100.0, 2.0, [100.5, 99.0, 98.5], [99, 98.5, 97], [99.2, 98.8, 97.5])
+    o3 = LV._outcome(1, 100.0, 2.0, [100.5, 99.9, 99.95], [99, 98.5, 98], [99.2, 99.0, 99.5])
+    check("outcome: held with a 0.2 ATR dip; broke on a close 0.4 ATR under; flip when the retest is rejected",
+          o1[0] == "held" and abs(o1[1] - 0.2) < 1e-9 and o2[0] == "broke" and o3[0] == "flip", str((o1, o2, o3)))
+    import datetime as _d
+    days = [(_d.date(2025, 1, 1) + _d.timedelta(days=k)).isoformat() for k in range(260)]
+    daily = [(d, 100.0, 101.0, 99.0, 100.0 + (k % 7) * 0.3, 1e6) for k, d in enumerate(days)]
+    t_all = LV.daily_touches("ZZZ", daily)
+    t_cut = LV.daily_touches("ZZZ", daily[:200])
+    same = [r for r in t_all if r["d"] <= daily[200 - LV.WINDOW - 1][0]]
+    check("daily touches use only past data: the same touches whether or not later days exist",
+          bool(t_all) and same == [r for r in t_cut], f"{len(t_all)} {len(same)} {len(t_cut)}")
+    LV.STOCKS.parent.mkdir(parents=True, exist_ok=True)
+    write_json(LV.STOCKS, {"stocks": ["ZZZ"]})
+    write_json(LV.CURSOR, {"ZZZ": {"daily": daily[200][0], "vwap": None}})
+    LV.TOUCHES.unlink(missing_ok=True)
+    n = LV.update_live(loader=lambda syms: {"ZZZ": (daily, [], [])}, today="2025-09-18")
+    rows = LV.load("live")
+    n2 = LV.update_live(loader=lambda syms: {"ZZZ": (daily, [], [])}, today="2025-09-19")
+    check("live update adds only days after the cursor, once (a second run adds nothing), and the report shows them",
+          n > 0 and len(rows) == n and all(r["d"] > daily[200][0] for r in rows) and n2 == 0
+          and "recorded live" in LV.report(), f"{n} {n2}")
+    for f in (LV.TOUCHES, LV.STOCKS, LV.CURSOR, LV.SNAPS):
+        f.unlink(missing_ok=True)
+
+
 def banner_tests(base):
     """(r115) Playbook startup header shows only current rules."""
     import io, contextlib
@@ -4240,6 +4272,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     manual_tests(base)
     guard_tests(base)
     banner_tests(base)
+    levels_tests(base)
     selloff_tests(base)
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")
