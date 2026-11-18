@@ -1,5 +1,8 @@
 # Changelog
 
+## r119 (2026-11-17)
+`close` (user): only sells; the strategies carry on as usual (no buy block for the rest of the day). The request is never saved: if the trader is not running, nothing happens (it says so), and a leftover `CLOSE_ALL` is deleted at startup. Tests: 439/439.
+
 ## r118 (2026-11-17)
 `python -m trader close` (user): sells every position at once. Asks you to type CLOSE (or `--yes`), writes `CLOSE_ALL`; the running trader sells everything it tracks plus anything else in the account at the bid (protective sell, any session), logs `CLOSE_ALL` / `close_all_done`, then makes no setup buys for the rest of that day. If the trader is not running, it sells on its next start (delete `CLOSE_ALL` to cancel). Tests: 439/439 (1 new).
 

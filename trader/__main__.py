@@ -302,8 +302,10 @@ def cmd_stop():
 
 
 def cmd_close(yes: bool = False):
-    """(r118) Ask the running trader to sell every position now (at the bid), then make no setup buys today."""
+    """(r118) Ask the running trader to sell every position now (at the bid); the setups carry on as usual."""
     from .common import CLOSE_FILE, ROOT, read_json, write_json
+    if not run_in_progress():
+        sys.exit("The trader is not running, so nothing was sold. Start it (python -m trader start) and run close again.")
     st_ = read_json(ROOT / "data" / "live" / "learn_state.json") or {}
     pos = st_.get("positions") or {}
     print("Positions the trader holds: " + (", ".join(f"{s} x{p.get('qty', '?')}" for s, p in sorted(pos.items())) or "none")
@@ -317,12 +319,8 @@ def cmd_close(yes: bool = False):
             print("Cancelled; nothing sold.")
             return
     write_json(CLOSE_FILE, {"requested": time.time()})
-    if not run_in_progress():
-        print("Saved, but the trader is NOT running: it sells everything as soon as it starts "
-              "(python -m trader start). To cancel, delete the file CLOSE_ALL.")
-        return
-    print("Sent. The trader sells every position within a few seconds (stops' rules: at the bid, also outside "
-          "regular hours) and makes no new setup buys for the rest of today. Follow it with:  python -m trader log")
+    print("Sent. The trader sells every position within a few seconds (at the bid, also outside regular hours); "
+          "the strategies carry on as usual. Follow it with:  python -m trader log")
 
 
 def cmd_log(n: int = 25):
@@ -1325,6 +1323,8 @@ def _run(cfg, live, auto=False, learn=False):
         cfg["tickers"] = []                             # (r115) setups pick their own stocks; no momentum list
     from .common import STOP_FILE
     STOP_FILE.unlink(missing_ok=True)                   # ignore a leftover stop request
+    from .common import CLOSE_FILE
+    CLOSE_FILE.unlink(missing_ok=True)                  # (r118) a close request is never carried over a restart
     _heartbeat(stage="connecting to the broker")
     log("startup", step="connecting to the broker")
     broker = _connect(cfg, live)

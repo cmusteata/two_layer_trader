@@ -2540,7 +2540,7 @@ def manual_tests(base):
 
 
 def close_tests(base):
-    """(r118) `python -m trader close`: every position sold at once, then no setup buys that day."""
+    """(r118) `python -m trader close`: every position sold at once; the setups carry on."""
     from . import learnmode as LM, learnshadow as LS
     from .brokers import Position as _Pos
     from .common import CLOSE_FILE, write_json
@@ -2567,12 +2567,13 @@ def close_tests(base):
     t_.tick("regular", [])                              # sells everything
     clock["t"] += 10
     t_.tick("regular", [])                              # nothing left: request done
+    emptied = not t_.state["positions"]
     b.spread_pct = lambda s_: 0.001
     t_._px = {"CCC": 10.0}
     bought = t_._buy_now("CCC", 10.0, "regular", "selloff", "test", None, 0.006)
-    check("close: both positions sold at once, the request clears, and no setup buys for the rest of the day",
-          sorted(x[0] for x in sold) == ["AAA", "BBB"] and all(x[1] == "sell" for x in sold) and not CLOSE_FILE.exists()
-          and not t_.state["positions"] and bought is False, str((sold, t_.state["positions"], CLOSE_FILE.exists(), bought)))
+    check("close: both positions sold at once, the request clears, and setup buys carry on as usual",
+          sorted(x[0] for x in sold[:2]) == ["AAA", "BBB"] and all(x[1] == "sell" for x in sold[:2]) and not CLOSE_FILE.exists()
+          and emptied and bought is not False, str((sold, t_.state["positions"], CLOSE_FILE.exists(), bought)))
     for f in (LM.STATE_FILE, LM.GUARD_FILE(), CLOSE_FILE):
         f.unlink(missing_ok=True)
 

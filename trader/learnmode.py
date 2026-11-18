@@ -902,10 +902,6 @@ class LearnTrader:
             log("buy_waiting", ticker=sym, why=f"{why}: spread {sp:.2%} over {cap:.2%}")
             return False
         if ekind in SU.BY_EKIND:
-            from .common import CLOSE_FILE
-            if CLOSE_FILE.exists() or (self.state.get("close_all") or {}).get("day") == self.et_now().date().isoformat():
-                log("buy_blocked", ticker=sym, why="you closed all positions today (python -m trader close)", setup=ekind)
-                return False
             if not self._guard_ok():
                 if self.clock() - getattr(self, "_guard_logged", 0) > 1800:
                     log("buy_blocked", ticker=sym, why="account guard (r114): see ACCOUNT_GUARD", setup=ekind)
@@ -1660,8 +1656,8 @@ class LearnTrader:
                 break
 
     def _close_all(self, session, positions) -> bool:
-        """(r118) `python -m trader close`: sell every position at the bid (protective), then no new setup buys
-        for the rest of that day. Returns True while closing."""
+        """(r118) `python -m trader close`: sell every position at the bid (protective); the setups then carry on
+        as usual. Returns True while closing."""
         from .common import CLOSE_FILE
         if not CLOSE_FILE.exists():
             return False
@@ -1673,10 +1669,7 @@ class LearnTrader:
         left = [s_ for s_ in self.state["positions"]] + [s_ for s_ in positions if s_ not in self.state["positions"]]
         if not left:
             CLOSE_FILE.unlink(missing_ok=True)
-            st_ = self.state.setdefault("close_all", {})
-            st_["day"] = self.et_now().date().isoformat()
-            self._save()
-            log("close_all_done", effect="every position sold; no new setup buys for the rest of today")
+            log("close_all_done", effect="every position sold; the setups carry on as usual")
             return False
         for sym in left:
             p_ = self.state["positions"].get(sym)
