@@ -1,5 +1,8 @@
 # Changelog
 
+## r116 (2026-11-17)
+Momentum research removed (user). While the tested setups trade: no 15-stock momentum list at startup (`start`/`restart` step 4 dropped, `run` keeps no stock list), no shadow trades (`_shadow_step`/`_shadow_scan`) and no day-type updates (`_market`). Why: 902 shadow trades (11-10..11-17) lost under every one of 20 exits (best -0.26%/trade, live rule -0.38%), getting worse by day; 15 evolution rounds, none adopted. The paused momentum mode keeps its code. Tests: 435/435.
+
 ## r115 (2026-11-17)
 Startup output cleanup (user): playbook mode no longer prints the paused momentum strategy's settings (risk per trade, R-based management, old 1%/4% account guards, hard ceilings, planner, Claude budget/token pool, "SETUPS (r101)"). The feed header now shows the account, the two live setups, the stops, the r114 crash breakers and the shadow list (research only, never bought). `restart` prints the shadow list on one line instead of per-stock checks, the live setups from `setups.LABEL`, and the trader's real process id (not the venv launcher's). Strategy mode keeps its old header. Tests: 435/435 (1 new).
 

@@ -503,7 +503,7 @@ def cmd_go(code: bool = True, restart: bool = True):
                  "  python -m trader stop      stop it")
     from . import analyst, scanner
     from .common import SYMBOL_FILE, load_config, read_json
-    say = lambda n, msg: print(f"[{n}/5] {msg}")
+    say = lambda n, msg: print(f"[{n}/4] {msg}")
     from .common import write_json  # noqa: F401
     from . import __version__
     print(f"Trader version {__version__}")
@@ -587,33 +587,9 @@ def cmd_go(code: bool = True, restart: bool = True):
         print("      !! autopilot trade, turn off trade approvals for the agentic account in the Robinhood app.")
     elif appr is False:
         print("      trade approvals: not required (orders execute directly)")
-    say(4, "Shadow list (research only, never bought)...")
-    t4 = time.time()
-    prev = scanner.active_symbols()
-    from . import activity
-    want = 15                                             # candidates for the learning-mode picker
-    chosen = []
-    cands = scanner.candidates({**cfg, "tickers": prev[:1]}, extra=prev)
-    _src = (read_json(_uni.UNIVERSE_FILE) or {}).get("source", "?")
-
-    try:
-        b.quotes(cands[:60])                                 # one request for all candidates' quotes
-        pre = dict(getattr(b, "quote_info", {}) or {})
-    except Exception:
-        pre = {}
-    for sym in cands:
-        ok_t, why_t = _tradable(b, sym, cfg, prefetched=pre, max_price=cash)
-        if ok_t:
-            chosen.append(sym)
-            if len(chosen) >= want:
-                break
-    if not chosen:
-        sys.exit("      No stock passed the live checks (the connection may be limited right now). "
-                 "Run  python -m trader start  again in a few minutes.")
-    scanner.save_symbols(chosen)
-    cfg["tickers"] = chosen
-    print(f"      {', '.join(chosen)}   ({_src}; {time.time() - t4:.0f} s)")
-    say(5, "Starting live autopilot in the background...")
+    # (r115, user) no momentum stock list any more: the setups find their own stocks at signal time
+    cfg["tickers"] = []
+    say(4, "Starting live autopilot in the background...")
     os.environ["TRADER_MODE"] = "live"
     cmd_start(True, code=code, auto=True, learn=True)
     from . import setups as _SU
@@ -1279,7 +1255,6 @@ def _playbook_banner(cfg, eq):
     print("Stops: gap-down -10% (sold at 15:55 anyway); sell-off and manual/transferred positions -20% of the average cost.")
     print(f"Crash breakers: no setup buys after -{LM.GUARD_DAY_PCT:.0f}% in a day, or {LM.GUARD_PEAK_PCT:.0f}% under the "
           "peak (until `python -m trader resume`). Stops and exits always run.")
-    print("Shadow list (recorded for research, never bought): " + ", ".join(cfg["tickers"]))
 
 
 def _strategy_banner(cfg, eq, M, L):
@@ -1322,6 +1297,8 @@ def _run(cfg, live, auto=False, learn=False):
     from .executor import Executor
     from .robinhood import mask
     lock = lock_run()                                   # noqa: F841 (held until exit)
+    if learn and (cfg.get("management") or {}).get("entry_mode", "gapdown") != "playbook":
+        cfg["tickers"] = []                             # (r115) setups pick their own stocks; no momentum list
     from .common import STOP_FILE
     STOP_FILE.unlink(missing_ok=True)                   # ignore a leftover stop request
     _heartbeat(stage="connecting to the broker")
@@ -1333,7 +1310,7 @@ def _run(cfg, live, auto=False, learn=False):
     _heartbeat(stage="loading prices")
     log("startup", step="connected; loading prices")
     try:
-        prices = broker.quotes(cfg["tickers"])
+        prices = broker.quotes(cfg["tickers"]) if cfg["tickers"] else {}
     except Exception as e:
         prices = {}
         log("price_check_error", error=str(e)[:160])
@@ -1869,7 +1846,8 @@ def main():
     sym = active_symbol()
     from .scanner import active_symbols
     syms = active_symbols() if a.auto else [sym]
-    print(f"[{', '.join(syms) if a.auto else sym}]")
+    if not (a.command == "run" and a.learn):
+        print(f"[{', '.join(syms) if a.auto else sym}]")
 
     from .common import SESSIONS, load_config
     cfg = load_config()

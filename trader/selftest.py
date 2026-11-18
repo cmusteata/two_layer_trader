@@ -2548,8 +2548,8 @@ def banner_tests(base):
     with contextlib.redirect_stdout(buf):
         MN._playbook_banner({**base, "tickers": ["AAA", "BBB"]}, 5000.0)
     out = buf.getvalue()
-    check("playbook header: setups, stops, breakers and shadow list; no momentum-era lines",
-          all(v in out for v in SU.LABEL.values()) and "Crash breakers" in out and "AAA, BBB" in out
+    check("playbook header: setups, stops and breakers; no momentum-era lines or shadow list",
+          all(v in out for v in SU.LABEL.values()) and "Crash breakers" in out and "AAA" not in out and "Shadow" not in out
           and "Risk per trade" not in out and "r101" not in out and "Planner" not in out, out)
 
 

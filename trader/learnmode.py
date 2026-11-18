@@ -1611,10 +1611,14 @@ class LearnTrader:
         for sym, p in list(self.state["positions"].items()):
             if p.get("filled") or not pb:
                 self._hold(sym, p, session)
-        if pb:
+        # (r115, user) the momentum research (day type, shadow trades) is off while the tested setups trade:
+        # 902 shadow trades lost under every exit tested and no evolved strategy was ever adopted
+        momentum = not pb or self._entry_mode() == "playbook"
+        if pb and momentum:
             self._market(candidates)                   # (r68) day type: up / neutral / down
-        self._shadow_step()                            # (r67) virtual trades keep learning ...
-        self._shadow_scan(candidates, session)         # ... even when the guards below block real buys
+        if momentum:
+            self._shadow_step()                        # (r67) virtual trades keep learning ...
+            self._shadow_scan(candidates, session)     # ... even when the guards below block real buys
         protected = self._day_guard()                  # day's total (realized + open), logged every 5 min
         if pb:
             if self._entry_mode() != "playbook":
