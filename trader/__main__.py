@@ -24,7 +24,7 @@ import tempfile
 import threading
 import time
 
-COMMANDS = ("stats", "start", "restart", "watch", "why", "show", "macro", "mag7", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
+COMMANDS = ("close", "stats", "start", "restart", "watch", "why", "show", "macro", "mag7", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
 
 
 def get_broker(cfg, live):
@@ -299,6 +299,30 @@ def cmd_stop():
             print("Trader stopped. Positions stay in your account; stops are no longer watched.")
             return
     print("Stop requested; it will exit within a few seconds. Check with `python -m trader log`.")
+
+
+def cmd_close(yes: bool = False):
+    """(r118) Ask the running trader to sell every position now (at the bid), then make no setup buys today."""
+    from .common import CLOSE_FILE, ROOT, read_json, write_json
+    st_ = read_json(ROOT / "data" / "live" / "learn_state.json") or {}
+    pos = st_.get("positions") or {}
+    print("Positions the trader holds: " + (", ".join(f"{s} x{p.get('qty', '?')}" for s, p in sorted(pos.items())) or "none")
+          + "\n(anything else in the account is sold too)")
+    if not yes:
+        try:
+            ans = input("Sell ALL positions now at the bid, real money? Type CLOSE to confirm: ")
+        except EOFError:
+            ans = ""
+        if ans.strip() != "CLOSE":
+            print("Cancelled; nothing sold.")
+            return
+    write_json(CLOSE_FILE, {"requested": time.time()})
+    if not run_in_progress():
+        print("Saved, but the trader is NOT running: it sells everything as soon as it starts "
+              "(python -m trader start). To cancel, delete the file CLOSE_ALL.")
+        return
+    print("Sent. The trader sells every position within a few seconds (stops' rules: at the bid, also outside "
+          "regular hours) and makes no new setup buys for the rest of today. Follow it with:  python -m trader log")
 
 
 def cmd_log(n: int = 25):
@@ -1755,6 +1779,9 @@ def main():
         if run_info.get("auto") and "--auto" not in argv:
             argv = argv + ["--auto"]
             sys.argv = [sys.argv[0]] + argv
+    if argv[0] == "close":
+        cmd_close("--yes" in argv)
+        return
     if argv[0] == "stats":                              # (r117) level statistics (research only)
         from . import levels
         levels.cli(argv[1:])

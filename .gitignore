@@ -33,3 +33,4 @@ state.json
 trader/robinhood_mcp.py
 
 .claude/settings.local.json
+CLOSE_ALL

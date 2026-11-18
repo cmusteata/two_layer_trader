@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.17-r117)
+# Two-Layer Trader: Handoff (version 2026.11.17-r118)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -101,7 +101,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-17; r117 built, r114 running live; r115-r117 need `python -m trader restart`)
+## Current state (2026-11-17; r118 built, r114 running live; r115-r118 need `python -m trader restart`)
 - Account $4,974.53 after the user's deposit on 11-16 (cash $4,070.80, sell-off positions $903.73). Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
 - 11-16, first live signals of both setups. Gap-down (SPY open -0.64%): MXL +1.27% (+$0.65), CLSK +0.48% (+$0.03), MRNA -1.83% (-$3.98) = -$3.30; CCOI and PENG skipped by the spread cap (7.0%, 3.5%); fills at or better than the limit; sold 15:55 as designed. Under r103 MRNA (gap -2.5%) would not qualify.
 - Sell-off (SPY -1.96% at 15:50): bought 1 share each BBWI 19.32, ADEA 14.79, DOCN 78.79, LITE 545.28, CIEN 257.65; -20% stops (15.46 / 11.83 / 63.03 / 436.22 / 206.12); sold near the close Mon 11-23.
@@ -112,6 +112,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 ## Risk controls
 - (r105) Setup buys: hard ceilings from `limits` (scaled at start from config `management.max_position_pct: 1.0` and `max_total_pct: 1.0` = up to buying power (user 2026-11-16: a higher-ranked pick must not be skipped for its size; defaults 25% / 50%). In practice only cash limits setup buys). A share above the max position is skipped for the next pick; a buy that would take open exposure (all account positions + unfilled buys) over max total is skipped (`buy_skipped_cap`). Effect now: with ~$916 of sell-off positions open until 11-23, a gap-down signal can use the remaining buying power (~$1,000).
 - (r114) Account crash breakers for setup buys (`_guard_ok`, `data/live/guard.json`): -7% vs the day's start -> no setup buys today; -15% under the peak -> none until `python -m trader resume`. Measured on the trading account (without manual positions). Never hit on 2 years of both setups (worst day/drawdown -6.2%), so no cost on history; tighter levels only blocked profitable buys (`pf_guard.out`).
+- (r118) `python -m trader close`: sell everything now (type CLOSE), then no setup buys that day.
 - (r114) Fill cost per closed setup trade (`fill` in learn_trades.jsonl, event `fill_cost`, status line per setup).
 - Not active: max trades per day/stock, risk-% sizing (paused strategy mode in `executor.py`/`risk.py`).
 - Rule changes need a paired t >= 2 vs the live rule (CLAUDE.md, 2026-11-16). Unproven but live: r103 gap <= -3% (+0.26%/day, t=1.1), r104 sell-off stop -20% (+0.26%/signal); re-test with more data.

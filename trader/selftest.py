@@ -2539,6 +2539,44 @@ def manual_tests(base):
           p_.get("qty") == 8 and abs(p_.get("entry", 0) - 45.0) < 1e-9 and not [x for x in sold if x[0] == "SO1"], str((p_, sold)))
 
 
+def close_tests(base):
+    """(r118) `python -m trader close`: every position sold at once, then no setup buys that day."""
+    from . import learnmode as LM, learnshadow as LS
+    from .brokers import Position as _Pos
+    from .common import CLOSE_FILE, write_json
+    print(chr(10) + "Close all (r118):")
+    ny = _ZoneInfo("America/New_York")
+    clock = {"t": dt.datetime(2026, 11, 18, 11, 0, tzinfo=ny).timestamp()}
+    for f in (LM.STATE_FILE, LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE, CLOSE_FILE):
+        f.unlink(missing_ok=True)
+    cfg = copy.deepcopy(base)
+    cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown", "setups": []}
+    cfg["limits"] = {**cfg["limits"], "max_position_usd": 1e9, "max_total_usd": 1e9}
+    b = PaperBroker(5000.0, Prices({"AAA": 20.0, "BBB": 40.0, "SPY": 600.0, "QQQ": 600.0}))
+    held = {"AAA": _Pos(3, 20.0), "BBB": _Pos(1, 40.0)}
+    b.positions = lambda: dict(held)
+    sold = []
+    b.place_order = lambda t_, side, qty, limit, session="regular": (sold.append((t_, side, qty)), held.pop(t_, None),
+                                                                     types.SimpleNamespace(ok=True, fill_price=limit, order_id="x", message=""))[-1]
+    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                        clock=lambda: clock["t"], et_now=lambda: dt.datetime.fromtimestamp(clock["t"], ny))
+    t_.overnight_reader = lambda: None
+    t_.tick("regular", [])                              # adopts both
+    write_json(CLOSE_FILE, {"requested": clock["t"]})
+    clock["t"] += 10
+    t_.tick("regular", [])                              # sells everything
+    clock["t"] += 10
+    t_.tick("regular", [])                              # nothing left: request done
+    b.spread_pct = lambda s_: 0.001
+    t_._px = {"CCC": 10.0}
+    bought = t_._buy_now("CCC", 10.0, "regular", "selloff", "test", None, 0.006)
+    check("close: both positions sold at once, the request clears, and no setup buys for the rest of the day",
+          sorted(x[0] for x in sold) == ["AAA", "BBB"] and all(x[1] == "sell" for x in sold) and not CLOSE_FILE.exists()
+          and not t_.state["positions"] and bought is False, str((sold, t_.state["positions"], CLOSE_FILE.exists(), bought)))
+    for f in (LM.STATE_FILE, LM.GUARD_FILE(), CLOSE_FILE):
+        f.unlink(missing_ok=True)
+
+
 def levels_tests(base):
     """(r117) Level statistics: outcome rules, no look-ahead, live update with a fake loader (no Yahoo)."""
     from . import levels as LV
@@ -4273,6 +4311,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     guard_tests(base)
     banner_tests(base)
     levels_tests(base)
+    close_tests(base)
     selloff_tests(base)
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")

@@ -79,6 +79,7 @@ def scale_limits(cfg: dict, equity: float | None, day_start_equity: float | None
     return L
 PAPER_FILE = ROOT / "data" / "paper" / "paper_account.json"
 PAUSE_FILE = ROOT / "PAUSED"
+CLOSE_FILE = ROOT / "CLOSE_ALL"          # (r118) `python -m trader close`: sell every position now
 STOP_FILE = ROOT / "STOP"                 # `python -m trader stop` asks a running trader to exit
 RUN_LOCK = ROOT / "run.lock"
 SYMBOL_FILE = ROOT / "symbol.json"

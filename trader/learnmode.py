@@ -902,6 +902,10 @@ class LearnTrader:
             log("buy_waiting", ticker=sym, why=f"{why}: spread {sp:.2%} over {cap:.2%}")
             return False
         if ekind in SU.BY_EKIND:
+            from .common import CLOSE_FILE
+            if CLOSE_FILE.exists() or (self.state.get("close_all") or {}).get("day") == self.et_now().date().isoformat():
+                log("buy_blocked", ticker=sym, why="you closed all positions today (python -m trader close)", setup=ekind)
+                return False
             if not self._guard_ok():
                 if self.clock() - getattr(self, "_guard_logged", 0) > 1800:
                     log("buy_blocked", ticker=sym, why="account guard (r114): see ACCOUNT_GUARD", setup=ekind)
@@ -1591,6 +1595,8 @@ class LearnTrader:
             picks.pop(s_)
         wanted = list(self.state["positions"]) + list(picks) + ["SPY", "QQQ"]
         self._px = self.broker.quotes(list(dict.fromkeys(wanted))) if wanted else {}   # ONE request per loop
+        if self._close_all(session, positions):
+            return                                    # (r118) closing everything: nothing else this loop
         if pb:
             self._rollover(session)
             self._reopen_track(session)
@@ -1652,6 +1658,34 @@ class LearnTrader:
                 self._maybe_enter(picks[sym], session)
             if len(self.state["positions"]) > n0:
                 break
+
+    def _close_all(self, session, positions) -> bool:
+        """(r118) `python -m trader close`: sell every position at the bid (protective), then no new setup buys
+        for the rest of that day. Returns True while closing."""
+        from .common import CLOSE_FILE
+        if not CLOSE_FILE.exists():
+            return False
+        req = read_json(CLOSE_FILE, {}) or {}
+        if not req.get("started"):
+            req["started"] = self.clock()
+            write_json(CLOSE_FILE, req)
+            log("CLOSE_ALL", by="you (python -m trader close)", positions=sorted(self.state["positions"]))
+        left = [s_ for s_ in self.state["positions"]] + [s_ for s_ in positions if s_ not in self.state["positions"]]
+        if not left:
+            CLOSE_FILE.unlink(missing_ok=True)
+            st_ = self.state.setdefault("close_all", {})
+            st_["day"] = self.et_now().date().isoformat()
+            self._save()
+            log("close_all_done", effect="every position sold; no new setup buys for the rest of today")
+            return False
+        for sym in left:
+            p_ = self.state["positions"].get(sym)
+            if p_ is None or p_.get("selling"):
+                continue
+            px = (self._px or {}).get(sym) or (self.broker.quotes([sym]) or {}).get(sym)
+            if px:
+                self._sell(sym, px, "closed by you (python -m trader close)", session or "regular", protective=True)
+        return True
 
     def _entry_mode(self) -> str:
         """(r99) 'gapdown' (default: tested setups, see setups.py) or 'playbook' (the r68-r98 momentum entries)."""
