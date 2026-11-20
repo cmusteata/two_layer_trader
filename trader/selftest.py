@@ -3054,6 +3054,24 @@ def selloff_tests(base):
           and set(SU.MAX_OPEN) == set(SU.SETUPS) and sum(SU.MAX_OPEN.values()) <= SU.SLOTS)
     check("15:55: gap-down picks V3, V4 sold; sell-off picks and the handed-over V1 kept",
           left == set(so_buys), str(left))
+    _eq0, _sv = t_._trading_equity, dict(t_.state)
+    t_.state.pop("slot_lock", None)
+    t_._trading_equity = lambda: 4600.0
+    w1, _ = t_._setup_want(10.0)                       # sell-off positions open: lock at $200
+    t_._trading_equity = lambda: 9200.0                # deposit: the account doubles
+    w2, why2 = t_._setup_want(10.0)
+    t_._trading_equity = lambda: 2300.0                # account falls: the pick shrinks
+    w3, _ = t_._setup_want(10.0)
+    _pos_sv = t_.state["positions"]
+    t_.state["positions"] = {}
+    t_._trading_equity = lambda: 9200.0
+    w4, _ = t_._setup_want(10.0)                       # no sell-off open: lock cleared, full size
+    t_.state["positions"] = _pos_sv
+    t_.state.pop("slot_lock", None)
+    t_._trading_equity = _eq0
+    check("(r122) while sell-off positions are open the pick size never grows (deposit ignored), can shrink; "
+          "cleared when none are open",
+          (w1, w2, w3, w4) == (20, 20, 10, 40) and "held at $200" in why2, str((w1, w2, w3, w4, why2)))
     at(18, 17, 0)
     t_.tick("afterhours", [])
     at(18, 22, 0)

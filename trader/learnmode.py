@@ -1007,8 +1007,24 @@ class LearnTrader:
         # (r112) shares bought by hand or transferred in are not trading capital: a transferred holding must not
         # make every pick bigger while the cash stays the same
         eq_ = self._trading_equity() or 0.0
-        want = SU.pick_qty(px, eq_, n_sl)
-        return want, f"setup size: 1/{n_sl} of the account (${eq_ / n_sl:,.0f}) per pick = {want} share(s)"
+        slot = eq_ / n_sl
+        # (r122, user 11-20) While sell-off positions are open (a multi-day sell-off), the pick size never grows:
+        # it is locked at the slot of the first pick of the episode (deposits or gains do not raise it; a falling
+        # account still lowers it). The lock is cleared once no sell-off position is open.
+        from . import selloff as _SO
+        so_open = any(p_.get("ekind") == _SO.EKIND for p_ in self.state["positions"].values())
+        lock = self.state.get("slot_lock")
+        note = ""
+        if not so_open:
+            self.state.pop("slot_lock", None)
+        elif lock:
+            if slot > lock:
+                note = f", held at ${lock:,.0f} during the sell-off"
+            slot = min(slot, lock)
+        else:
+            self.state["slot_lock"] = slot
+        want = SU.pick_qty(px, slot * n_sl, n_sl)
+        return want, f"setup size: 1/{n_sl} of the account (${slot:,.0f}{note}) per pick = {want} share(s)"
 
     def _make_room(self, shortfall: float, session, for_sym: str) -> bool:
         """(r108, user) A new setup pick would be cut or skipped for cash: sell sell-off positions that are on

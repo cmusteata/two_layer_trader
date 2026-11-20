@@ -1,5 +1,8 @@
 # Changelog
 
+## r122 (2026-11-20)
+(User) While sell-off positions are open, the pick size never grows: it is locked at the slot (1/23 of the account) of the first pick of that sell-off episode, so a deposit or a gain does not raise it; a falling account still lowers it. The lock (`state["slot_lock"]`) clears once no sell-off position is open. Applies to every setup pick in that time. Tests: 444/444 (1 new).
+
 ## r121 (2026-11-20)
 Sell-off positions are held to day 10 instead of 5 when SPY is still below its price at the entry on day 5 (the sell-off went on). 3 years, 68 signals: +3.58%/signal vs +2.87% (paired t=2.0, both halves better; `data/research/review/hold_streak.out`). SPY at the buy is stored on the position (`spy_entry`); positions bought before r121 use that day's SPY close (Yahoo). Unknown SPY -> sold on day 5 as before. Tests: 443/443 (2 new).
 
