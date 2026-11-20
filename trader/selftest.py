@@ -2955,6 +2955,28 @@ def selloff_tests(base):
           and SO.exit_reason(100, 90, e, dt.date(2026, 11, 24), 15 * 60 + 55) is None
           and SO.exit_reason(100, 90, e, dt.date(2026, 11, 25), 15 * 60 + 40) is None
           and SO.exit_reason(100, 103, e, dt.date(2026, 11, 25), 15 * 60 + 50).startswith("time"))
+    check("(r121) day 5 with SPY below its entry level: held on, sold on day 10; SPY at/above entry or unknown: sold day 5",
+          SO.exit_reason(100, 95, e, dt.date(2026, 11, 25), 15 * 60 + 50, 700, 710) is None
+          and SO.exit_reason(100, 95, e, dt.date(2026, 12, 2), 15 * 60 + 50, 700, 710) is None
+          and SO.exit_reason(100, 95, e, dt.date(2026, 12, 3), 15 * 60 + 50, 700, 710).startswith("time")
+          and SO.exit_reason(100, 95, e, dt.date(2026, 11, 25), 15 * 60 + 50, 711, 710).startswith("time")
+          and SO.exit_reason(100, 95, e, dt.date(2026, 11, 25), 15 * 60 + 50, None, 710).startswith("time")
+          and SO.exit_reason(100, 79, e, dt.date(2026, 11, 20), 10 * 60, 700, 710).startswith("stop"))
+
+    class _FT:
+        class broker:
+            @staticmethod
+            def quotes(s):
+                return {"SPY": 700.0}
+        spy_close_loader = staticmethod(lambda d: 710.0 if d == dt.date(2026, 11, 18) else None)
+
+        @staticmethod
+        def et_now():
+            return dt.datetime(2026, 11, 25, 15, 52, tzinfo=ny)
+    p_old = {"entry": 100, "at": e}
+    check("(r121) positions without spy_entry use SPY's close on the entry day (loader), stored on the position",
+          SU._SellOff.exit(_FT, p_old, 95, "regular") is None and p_old.get("spy_entry") == 710.0
+          and SU._SellOff.exit(_FT, {"entry": 100, "at": e, "spy_entry": 690.0}, 95, "regular").startswith("time"))
     check("enabled setups: both by default; management.setups selects; entry_mode playbook = none",
           SU.enabled({}) == ["gapdown", "selloff"] and SU.enabled({"management": {"setups": ["selloff", "x"]}}) == ["selloff"]
           and SU.enabled({"management": {"entry_mode": "playbook"}}) == [])

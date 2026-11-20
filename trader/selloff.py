@@ -28,6 +28,7 @@ MIN_PRICE = 5.0
 PREP_FROM = 8 * 60           # liquid list built once a day from 8:00
 BUY_FROM, BUY_UNTIL = 15 * 60 + 50, 15 * 60 + 58      # buy near the close (the backtest bought at the close)
 HOLD_DAYS = 5                # trading days
+EXT_DAYS = 10                # (r121) hold to day 10 if SPY is below its entry level on day 5
 SELL_FROM = 15 * 60 + 50     # sold near the close of the last day
 STOP_PCT = 20.0             # (r104, was 15) replay: none +2.68%, -20% +2.70% (worst day -11.6%), -15% +2.44%, -10% +2.00%
 SPREAD_CAP = 0.006
@@ -56,13 +57,40 @@ def days_held(entry_ts: float, today: dt.date) -> int:
     return n
 
 
-def exit_reason(entry: float, px: float, entry_ts: float, today: dt.date, now_hm: int) -> str | None:
+def extend(spy_now: float | None, spy_entry: float | None) -> bool:
+    """(r121) Hold to EXT_DAYS when SPY is still below its level at the entry on day HOLD_DAYS (sell-off went on).
+    data/research/review/hold_streak.out: 24 of 68 signals; day 10 vs day 5 +2.03%/signal (t=2.1, better 16/24,
+    halves +2.53/+1.54); whole setup +3.58% vs +2.87% (t=2.0, halves +0.82/+0.62)."""
+    return bool(spy_now and spy_entry and spy_now < spy_entry)
+
+
+def exit_reason(entry: float, px: float, entry_ts: float, today: dt.date, now_hm: int,
+                spy_now: float | None = None, spy_entry: float | None = None) -> str | None:
     if px <= entry * (1 - STOP_PCT / 100):
         return f"stop: {(px / entry - 1) * 100:+.2f}% (sell-off reversal, -{STOP_PCT:.0f}% limit)"
     n = days_held(entry_ts, today)
     if n >= HOLD_DAYS and now_hm >= SELL_FROM:
+        if n < EXT_DAYS and extend(spy_now, spy_entry):
+            return None
         return f"time: sell-off reversal held {n} trading days ({(px / entry - 1) * 100:+.2f}%)"
     return None
+
+
+def entry_date(entry_ts: float) -> dt.date:
+    return dt.datetime.fromtimestamp(entry_ts, NY).date()
+
+
+def yahoo_spy_close(day: dt.date) -> float | None:
+    """SPY's regular close on `day` (fallback spy_entry for positions bought before r121)."""
+    import yfinance as yf
+    from .universe import quiet
+    with quiet():
+        df = yf.download("SPY", start=day.isoformat(), end=(day + dt.timedelta(days=1)).isoformat(),
+                         interval="1d", progress=False, auto_adjust=False)
+    if df is None or not len(df):
+        return None
+    v = df["Close"].iloc[0]
+    return float(v.iloc[0] if hasattr(v, "iloc") else v)
 
 
 def yahoo_liquid(symbols: list) -> list[str]:
@@ -150,6 +178,7 @@ def run(t, session) -> None:
                 held.update({"ekind": EKIND, "policy": POLICY, "bought_at": held.get("at"), "at": t.clock(),
                              "kind": f"{held.get('kind')} -> handed over to sell-off (SPY {spy_day:+.2f}%: "
                                      f"{s} {chg[s]:+.2f}% today, hold {HOLD_DAYS} days)"})
+                held["spy_entry"] = q.get("SPY")
                 bought.append(s)
                 log("handover", ticker=s, to=EKIND, day_pct=round(chg[s], 2), entry=held.get("entry"),
                     effect=f"kept {HOLD_DAYS} trading days as a sell-off pick; not sold at 15:55")
@@ -157,6 +186,8 @@ def run(t, session) -> None:
         if t._buy_now(s, px[s], session, EKIND,
                       f"market sell-off day (SPY {spy_day:+.2f}%): {s} {chg[s]:+.2f}% today, hold {HOLD_DAYS} days",
                       None, SPREAD_CAP):
+            if s in t.state["positions"]:
+                t.state["positions"][s]["spy_entry"] = q.get("SPY")      # (r121) for the extended hold
             bought.append(s)
     if len(bought) >= N_PICKS or hm_c >= BUY_UNTIL - 1:
         st["done"] = True

@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.20-r120)
+# Two-Layer Trader: Handoff (version 2026.11.20-r121)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -40,7 +40,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 ### Sell-off reversal (r101, `trader/selloff.py`)
 - 8:00: liquid list (S&P 1500, 20-day avg $ volume >= $20M, price >= $5; `so_liquid_loader` injectable; event `selloff_list`; ~1,330 stocks).
 - 15:50-15:57: SPY <= -1% vs previous close -> buy the 5 biggest losers of the day (spread <= 0.6%; events `selloff_signal`, `selloff_no_signal`).
-- Exit: near the close (>= 15:50) 5 trading days later (exchange holidays skipped, r102), -20% stop (r104; -15% cost 0.26%/signal on the replay, pick filters tested 11-16 all worse); regular hours only. Policy `so_5d`.
+- Exit: near the close (>= 15:50) 5 trading days later; (r121) if SPY is then below its price at the entry (`spy_entry`, set at the buy; older positions: that day's Yahoo close), held to day 10 (`SO.EXT_DAYS`) (exchange holidays skipped, r102), -20% stop (r104; -15% cost 0.26%/signal on the replay, pick filters tested 11-16 all worse); regular hours only. Policy `so_5d`.
 - Evidence: 3 years daily, per signal: SPY <= -1% 69 days +2.68% (t=3.1), every year positive; first day of each sell-off only +2.75% (t=1.9). Survivorship bias strongest here; no crash in the sample.
 
 ### Market gap-down setup (r99, `trader/gapdown.py`)
@@ -101,7 +101,8 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-20; r120 built, r119 running live; r120 needs `python -m trader restart`)
+## Current state (2026-11-20; r121 built, r119 running live; r121 needs `python -m trader restart`)
+- 11-20 08:58 ET: positions -$138 (-4.4%) vs SPY -1.7% on the same money; SPY 4 down days in a row (715.87, premarket 710). Account $4,848. r121: the 11-16 group (sold Mon 11-23) now stays to day 10 if SPY is still under 739.95 then.
 - 11-19: 15 sell-off positions open (bought 11-16, 11-17, 11-19), about $3,160; account $4,888, 4.9% under the $5,149 peak; gap-down 3 closed -$3.30.
 - Account $4,974.53 after the user's deposit on 11-16 (cash $4,070.80, sell-off positions $903.73). Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
 - 11-16, first live signals of both setups. Gap-down (SPY open -0.64%): MXL +1.27% (+$0.65), CLSK +0.48% (+$0.03), MRNA -1.83% (-$3.98) = -$3.30; CCOI and PENG skipped by the spread cap (7.0%, 3.5%); fills at or better than the limit; sold 15:55 as designed. Under r103 MRNA (gap -2.5%) would not qualify.
@@ -127,6 +128,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 6. **Open user decisions:** cap on single shares far above the pick size (a $900 share = 18% of the account; user rule so far: never skip a ranked pick for its price); pattern-day-trader status of the account (user to confirm with Robinhood).
 
 ## Evidence log (past findings that shaped the rules)
+- (r121, 11-20, user: 4-day sell-off, is day 5 too early?) `hold_streak.out`: 68 signals; SPY below entry on day 5 (24): day 10 vs day 5 +2.03%/signal (t=2.1, 16/24, halves +2.53/+1.54); whole setup +3.58% vs +2.87% (t=2.0, halves +0.82/+0.62) -> live. SPY streak at the signal (>=3 or >=4 down days) is not a usable filter (n=11/4, t<2); unconditional day 10 +1.21 (t=1.7).
 - Scale-in entries re-tested on more days (11-19, `scale_in5.out`, `scale_so.out`): gap-down on 5-min bars, 27 signal days / 81 picks: 1/3 at -1/-2/-3% -0.25%/day vs live (t -1.6), 10/20/70% -0.33 (t -1.5), all at -3% -0.36; 75 days incl. non-signal gap-downs: -0.04..-0.08 (t -0.6). Reverses the 15-day 1-min result (+0.16..+0.28): noise; live 1% dip or 9:35 stays. Sell-off split into day 1 (3y daily, 69 days): 50% next close -0.59 (t -2.9), 50% limit -2/-3% next day -0.09/-0.12, all next close -1.18 (t -2.9): buying at 15:50 stays.
 - Volatility-scaled stop for the sell-off setup (11-19, user; 70 signal days, 350 picks, pick ATR median 5%, 90th pct 9.2%): k x 14-day ATR% vs live -20%: 1.5x -0.79%/signal (t -2.5), 2x -0.24, 3x -0.13, 4x -0.03, 5x +0.08 (t 1.4), 6x +0.06; 2-4x clamped to 10..30% +-0.02; no stop +0.02. Tight stops sell the rebound the setup buys; wide ones ~ no stop. Unproven; -20% stays.
 - Rejected (11-18, user ideas; scripts in session scratchpad, not in repo): (a) cent-grid averaging down/selling to break-even: 640 stocks, 2y hourly, year-1 pick -> year-2 test: grid result = stock move (corr 0.89), about half of holding; VR/trend/step size do not predict (corr ~0); step size cancels out. (b) Pyramid dip-buy (start 37% under 1y high, 14 levels 6.6% apart, tiers 1/2/3/4, exit avg x1.3): per-ladder 95% win, but a fixed-cash account 2010-2026 (1,506 stocks, point-in-time $-volume rank and SEC net income) loses to SPY in every variant (2-20 ladders, profit filter on/off, time stop none/365/180 days): CAGR +2..+9% vs SPY +14.4%, paired t -0.9..-3.4. Stuck ladders (FMC, ENPH, SEDG -75..-85%) trap the cash. Profit filter cuts wipeouts (large: 3/455 vs 11/221) but lowers the account result. (c) Overnight QQQ/IWM/SPY (close->open) 3y: +48/+41/+27% vs hold +82/+65/+72%, t 1.5-1.8: unproven; idea: idle cash only.

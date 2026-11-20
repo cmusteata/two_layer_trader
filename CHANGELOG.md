@@ -1,5 +1,8 @@
 # Changelog
 
+## r121 (2026-11-20)
+Sell-off positions are held to day 10 instead of 5 when SPY is still below its price at the entry on day 5 (the sell-off went on). 3 years, 68 signals: +3.58%/signal vs +2.87% (paired t=2.0, both halves better; `data/research/review/hold_streak.out`). SPY at the buy is stored on the position (`spy_entry`); positions bought before r121 use that day's SPY close (Yahoo). Unknown SPY -> sold on day 5 as before. Tests: 443/443 (2 new).
+
 ## r120 (2026-11-20)
 After each gap-down signal day the trader saves the day's Robinhood 1-minute bars (9:30-16:00, top 10 candidates) to `data/research/review/rh1m_gd.json` and the day to `rh_days.json` (`trader/m1collect.py`, after 17:00 ET, event `m1_saved`). Robinhood keeps 1-minute bars only about a month; the scale-in entry tests (user ideas, 11-19) need more signal days. Research only, no trading change. Tests: 441/441 (2 new).
 

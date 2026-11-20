@@ -36,7 +36,24 @@ class _SellOff:
         if (session or "regular") != "regular":
             return None                                # multi-day hold: exits only in regular hours
         now_ = t.et_now()
-        return SO.exit_reason(p["entry"], px, p.get("at") or 0, now_.date(), close_clock(now_))
+        hm = close_clock(now_)
+        spy_now = spy_entry = None
+        if hm >= SO.SELL_FROM and SO.days_held(p.get("at") or 0, now_.date()) >= SO.HOLD_DAYS:
+            # (r121) extended hold check: SPY now vs SPY at the entry (positions from before r121: that day's close)
+            spy_entry = p.get("spy_entry")
+            if not spy_entry:
+                loader = getattr(t, "spy_close_loader", None) or SO.yahoo_spy_close
+                try:
+                    spy_entry = loader(SO.entry_date(p.get("at") or 0))
+                except Exception:
+                    spy_entry = None
+                if spy_entry:
+                    p["spy_entry"] = spy_entry
+            try:
+                spy_now = (t.broker.quotes(["SPY"]) or {}).get("SPY")
+            except Exception:
+                spy_now = None
+        return SO.exit_reason(p["entry"], px, p.get("at") or 0, now_.date(), hm, spy_now, spy_entry)
 
 
 class _Manual:
@@ -73,7 +90,7 @@ DEFAULT = ["gapdown", "selloff"]
 SLOTS = 23
 MAX_OPEN = {"gapdown": 3, "selloff": 15}
 LABEL = {"gapdown": "gap-down day (3 most volatile gap-downs, 1% dip or 9:35 -> 15:55)",
-         "selloff": "sell-off reversal (5 biggest losers when SPY <= -1%, 15:50 -> 5 days)"}
+         "selloff": "sell-off reversal (5 biggest losers when SPY <= -1%, 15:50 -> 5 days, 10 if SPY is still below its entry level)"}
 BY_EKIND = {**{s.EKIND: s for s in SETUPS.values()}, _Manual.EKIND: _Manual}
 POLICY = {s.EKIND: s.POLICY for s in SETUPS.values()}
 
