@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.20-r121)
+# Two-Layer Trader: Handoff (version 2026.11.20-r122)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -101,7 +101,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-20; r121 built, r119 running live; r121 needs `python -m trader restart`)
+## Current state (2026-11-20; r121+r122 built, r119 running live; both need `python -m trader restart`)
 - 11-20 08:58 ET: positions -$138 (-4.4%) vs SPY -1.7% on the same money; SPY 4 down days in a row (715.87, premarket 710). Account $4,848. r121: the 11-16 group (sold Mon 11-23) now stays to day 10 if SPY is still under 739.95 then.
 - 11-19: 15 sell-off positions open (bought 11-16, 11-17, 11-19), about $3,160; account $4,888, 4.9% under the $5,149 peak; gap-down 3 closed -$3.30.
 - Account $4,974.53 after the user's deposit on 11-16 (cash $4,070.80, sell-off positions $903.73). Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
@@ -112,6 +112,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - 11-17: sell-off signal (SPY -1.34% at 15:50): bought NXT 3, CRM 1, ENPH 10, RH 2, RUN 29 (about $1,200); 10 sell-off positions open.
 
 ## Risk controls
+- (r122, user 11-20) Pick size locked during a sell-off episode: while any sell-off position is open, 1/23 of the account is capped at its value when the episode began (`state["slot_lock"]`); deposits/gains do not raise it, losses lower it; cleared when no sell-off position is open.
 - (r105) Setup buys: hard ceilings from `limits` (scaled at start from config `management.max_position_pct: 1.0` and `max_total_pct: 1.0` = up to buying power (user 2026-11-16: a higher-ranked pick must not be skipped for its size; defaults 25% / 50%). In practice only cash limits setup buys). A share above the max position is skipped for the next pick; a buy that would take open exposure (all account positions + unfilled buys) over max total is skipped (`buy_skipped_cap`). Effect now: with ~$916 of sell-off positions open until 11-23, a gap-down signal can use the remaining buying power (~$1,000).
 - (r114) Account crash breakers for setup buys (`_guard_ok`, `data/live/guard.json`): -7% vs the day's start -> no setup buys today; -15% under the peak -> none until `python -m trader resume`. Measured on the trading account (without manual positions). Never hit on 2 years of both setups (worst day/drawdown -6.2%), so no cost on history; tighter levels only blocked profitable buys (`pf_guard.out`).
 - (r118/r119) `python -m trader close`: sell everything now (type CLOSE; only while the trader runs); the setups carry on.
