@@ -1,5 +1,8 @@
 # Changelog
 
+## r120 (2026-11-20)
+After each gap-down signal day the trader saves the day's Robinhood 1-minute bars (9:30-16:00, top 10 candidates) to `data/research/review/rh1m_gd.json` and the day to `rh_days.json` (`trader/m1collect.py`, after 17:00 ET, event `m1_saved`). Robinhood keeps 1-minute bars only about a month; the scale-in entry tests (user ideas, 11-19) need more signal days. Research only, no trading change. Tests: 441/441 (2 new).
+
 ## r119 (2026-11-17)
 `close` (user): only sells; the strategies carry on as usual (no buy block for the rest of the day). The request is never saved: if the trader is not running, nothing happens (it says so), and a leftover `CLOSE_ALL` is deleted at startup. Tests: 439/439.
 

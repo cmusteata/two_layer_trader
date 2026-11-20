@@ -1438,6 +1438,13 @@ def _run(cfg, live, auto=False, learn=False):
                     except Exception as e:
                         log("levels_error", error=repr(e)[:160])
                 threading.Thread(target=do_levels, daemon=True).start()
+                def do_m1():
+                    try:
+                        from . import m1collect as _m1
+                        _m1.collect(broker, today=today_et)       # (r120) 1-minute bars of a gap-down signal day
+                    except Exception as e:
+                        log("m1_error", error=repr(e)[:160])
+                threading.Thread(target=do_m1, daemon=True).start()
             if (lt is None and auto and et_now.weekday() < 5 and et_now.hour >= 16 and last_activity_day != today_et):
                 last_activity_day = today_et
                 def do_shadow():

@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.17-r119)
+# Two-Layer Trader: Handoff (version 2026.11.20-r120)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -101,7 +101,8 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-17; r119 built, r118 running live; r119 needs `python -m trader restart`)
+## Current state (2026-11-20; r120 built, r119 running live; r120 needs `python -m trader restart`)
+- 11-19: 15 sell-off positions open (bought 11-16, 11-17, 11-19), about $3,160; account $4,888, 4.9% under the $5,149 peak; gap-down 3 closed -$3.30.
 - Account $4,974.53 after the user's deposit on 11-16 (cash $4,070.80, sell-off positions $903.73). Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
 - 11-16, first live signals of both setups. Gap-down (SPY open -0.64%): MXL +1.27% (+$0.65), CLSK +0.48% (+$0.03), MRNA -1.83% (-$3.98) = -$3.30; CCOI and PENG skipped by the spread cap (7.0%, 3.5%); fills at or better than the limit; sold 15:55 as designed. Under r103 MRNA (gap -2.5%) would not qualify.
 - Sell-off (SPY -1.96% at 15:50): bought 1 share each BBWI 19.32, ADEA 14.79, DOCN 78.79, LITE 545.28, CIEN 257.65; -20% stops (15.46 / 11.83 / 63.03 / 436.22 / 206.12); sold near the close Mon 11-23.
@@ -121,7 +122,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 1. **Watch both setups live** vs the r106 review (gap-down +1.7%/day, sell-off +3.0%/signal, honest t about 1.8). Since r114 read the real cost from `fill` / the status line: after ~30 setup trades compare `total_vs_backtest_pct` with the costs the replays assumed (gap-down 0.16% round trip, sell-off 0.2%) and decide the spread cap from it (`spread_cap.out`). Re-run `data/research/review/*.py` monthly after `fetch_bars.py --update` and `fetch_5m.py --update`; stop a setup whose rolling 6-month result turns negative.
 2. **Re-test the rules tuned on the same 3 years** on new signal days only (no new days yet): r103 gap <= -3% (unstable by year: -0.38/+0.35/+0.64%), r110 entry 1% dip or 9:35 (+0.19%/day on 27 days, t=1.1); candidate (11-19, user): scale in 1/3 at -1/-2/-3%, rest 9:35 (+0.16%/day vs live, t=1.6, 10/15 days on 1-min bars; after a -1% fill the price falls a median 1.43% more by 9:35); 10/20/70% at -1/-2/-3%, rest 9:35: +0.24%/day, t=1.7, 11/15; all at -3% or 9:35 +0.28%, t=1.7 - unproven, r109 handover (12 picks), r104 stop (insurance). Re-test each at 20 new signal days; revert any that is negative there.
 3. **Survivorship test for the sell-off setup:** add stocks removed from the S&P 1500 in the last 3 years (Wikipedia change tables) to the replay; today only current members are tested.
-4. **1-minute entry data:** after every gap-down signal day fetch the 1-minute bars of the top 10 candidates (9:30-11:00) within 4 weeks (Robinhood drops them), add to `rh1m_gd.json` (`rh_collect_1m.py`), re-run `first_1m_deep.py` / `drop_or_time.py`.
+4. **1-minute entry data:** since r120 the trader saves the 9:30-16:00 1-minute bars of the top 10 candidates after every gap-down signal day (`m1collect.py`, after 17:00 ET, event `m1_saved`) into `rh1m_gd.json` / `rh_days.json`. Set now: 26 days (6 signal). At 20 new signal days re-run `first_1m_deep.py` and the scale-in candidates (untimed 10/20/70 and 1/3 at -1/-2/-3%: t 2.5/2.8 on the 26 days, but -0.33 on 27 signal days of 5-min bars; user's timed 9:31/9:33/9:35 version +0.11, t 1.1).
 5. **Next research:** short gap-ups (needs a short-capable account + stop); premarket volume / float filters on Robinhood 5-min bars.
 6. **Open user decisions:** cap on single shares far above the pick size (a $900 share = 18% of the account; user rule so far: never skip a ranked pick for its price); pattern-day-trader status of the account (user to confirm with Robinhood).
 

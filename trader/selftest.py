@@ -2578,6 +2578,25 @@ def close_tests(base):
         f.unlink(missing_ok=True)
 
 
+def m1_tests(base):
+    """(r120) 1-minute bars of a gap-down signal day are saved for research (fake loader, temp folder)."""
+    import tempfile
+    from . import m1collect as M1
+    print(chr(10) + "1-minute research bars (r120):")
+    tmp = Path(tempfile.mkdtemp())
+    bars = {"AAA": [("2026-11-20T14:29:00Z", (9, 9, 9, 9, 100)), ("2026-11-20T14:30:00Z", (10, 10.2, 9.8, 10.1, 500)),
+                    ("2026-11-20T14:31:00Z", (10.1, 10.1, 9.9, 10.0, 0)), ("2026-11-20T20:55:00Z", (10.5, 10.6, 10.4, 10.5, 300)),
+                    ("2026-11-20T21:05:00Z", (10.5, 10.5, 10.5, 10.5, 50))]}
+    st = {"gd": {"cycle": "2026-11-20", "order": ["AAA", "BBB"], "spy_gap": -0.8, "gaps": {"AAA": -4.1}, "ranges": {"AAA": 9.0}}}
+    r = M1.collect(today="2026-11-20", loader=lambda s_: bars, state=st, folder=tmp)
+    saved = json.loads((tmp / "rh1m_gd.json").read_text()); days = json.loads((tmp / "rh_days.json").read_text())
+    check("signal day: only 9:30-16:00 bars with trades are kept (premarket, gap-fill, after-hours dropped), the day is listed",
+          r["saved"] and [x[0] for x in saved["AAA"]] == ["2026-11-20T14:30:00Z", "2026-11-20T20:55:00Z"]
+          and days["2026-11-20"]["stocks"][0] == {"s": "AAA", "gap": -4.1, "rng": 9.0}, str((r, saved, days)))
+    r2 = M1.collect(today="2026-11-21", loader=lambda s_: bars, state=st, folder=tmp)
+    check("no signal that day: nothing fetched or written", not r2["saved"] and "2026-11-21" not in json.loads((tmp / "rh_days.json").read_text()), str(r2))
+
+
 def levels_tests(base):
     """(r117) Level statistics: outcome rules, no look-ahead, live update with a fake loader (no Yahoo)."""
     from . import levels as LV
@@ -4313,6 +4332,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     banner_tests(base)
     levels_tests(base)
     close_tests(base)
+    m1_tests(base)
     selloff_tests(base)
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")
