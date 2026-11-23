@@ -1,5 +1,8 @@
 # Changelog
 
+## r124 (2026-11-23)
+Self-test fix: "your real records were not touched" also excuses the running trader's own files (data/live, data/paper, data/levels) when its heartbeat is stale but it still holds `run.lock` (e.g. stuck in a Robinhood login retry). On 11-23 the stuck r122 trader made the r123 restart fail that check. Its 17:00 ET levels update (data/levels) is excused too. Restart lesson: a trader stuck in the 5-minute login wait does not see `stop`; end it with `taskkill /PID <pid> /F` (only with no open orders), then `start`. Tests: 450/450.
+
 ## r123 (2026-11-23)
 (User) Shadow hold: sell-off positions sold by hand with `python -m trader close` are followed as if they had been kept, under the live sell-off exit (-20% stop; day-5 close, or day 10 when SPY is still below its entry level), on daily Yahoo bars (closes stand in for the 15:50 price). `close` copies open sell-off positions to `data/live/shadow_hold.json`; the sold prices come from the journal. New command `python -m trader shadowhold`: per batch (entry date) shadow P&L vs what the sale got; finished exits are stored. Seeded with the 20 positions the user sold on 11-23 (sold +$107.10; at the 11-23 close holding was about $100 worse). Research only, no trading change. Tests: 455 (6 new; the "real records not touched" check fails while the live trader writes its log).
 

@@ -4369,6 +4369,33 @@ def shadowhold_tests(base):
     check("shadow report: per batch shadow vs sold P&L", "Batch 2026-11-16 (3 stocks" in txt and "holding" in txt, txt[:200])
 
 
+def _run_lock_held(path) -> bool:
+    """True if a trader `run` holds its lock file (alive, even with a stale heartbeat)."""
+    import os as _os
+    if not path.exists():
+        return False
+    try:
+        f = open(path, "a+")
+    except OSError:
+        return False
+    try:
+        if _os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(f, fcntl.LOCK_UN)
+        return False
+    except OSError:
+        return True
+    finally:
+        f.close()
+
+
 def run_all(price: float, symbol: str, real_home=None) -> int:
     import math
     from .common import ROOT
@@ -4432,6 +4459,10 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
                 if __import__("time").time() - float(hb["ts"]) < 300 else []
         except (OSError, ValueError, KeyError):
             live_dirs = []
+        if not live_dirs and _run_lock_held(real_home / "run.lock"):     # (r123) running but stuck (e.g. in a login retry)
+            live_dirs = [real_home / "data" / m for m in ("live", "paper")]
+        if live_dirs:                                                     # its 17:00 ET levels update (levels.py)
+            live_dirs.append(real_home / "data" / "levels")
         touched = [p for p in touched if not any(d in p.parents for d in live_dirs)]
         label = ("your real records were not touched"
                  + (" (running trader's own files excluded)" if live_dirs else ""))
