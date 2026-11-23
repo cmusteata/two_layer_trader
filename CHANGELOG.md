@@ -1,5 +1,8 @@
 # Changelog
 
+## r123 (2026-11-23)
+(User) Shadow hold: sell-off positions sold by hand with `python -m trader close` are followed as if they had been kept, under the live sell-off exit (-20% stop; day-5 close, or day 10 when SPY is still below its entry level), on daily Yahoo bars (closes stand in for the 15:50 price). `close` copies open sell-off positions to `data/live/shadow_hold.json`; the sold prices come from the journal. New command `python -m trader shadowhold`: per batch (entry date) shadow P&L vs what the sale got; finished exits are stored. Seeded with the 20 positions the user sold on 11-23 (sold +$107.10; at the 11-23 close holding was about $100 worse). Research only, no trading change. Tests: 455 (6 new; the "real records not touched" check fails while the live trader writes its log).
+
 ## r122 (2026-11-20)
 (User) While sell-off positions are open, the pick size never grows: it is locked at the slot (1/23 of the account) of the first pick of that sell-off episode, so a deposit or a gain does not raise it; a falling account still lowers it. The lock (`state["slot_lock"]`) clears once no sell-off position is open. Applies to every setup pick in that time. Tests: 444/444 (1 new).
 

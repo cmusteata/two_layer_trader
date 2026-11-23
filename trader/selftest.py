@@ -4330,6 +4330,45 @@ def file_lock_tests():
     target.unlink(missing_ok=True)
 
 
+def shadowhold_tests(base):
+    """(r123) Sold sell-off positions followed as if kept: live exit rule on daily bars, sold price from the journal."""
+    import datetime as _d
+    from . import shadowhold as SH, selloff as SO_
+    print("\n[shadow hold of sold sell-off positions]")
+    import tempfile
+    f = Path(tempfile.mkdtemp()) / "shadow_hold.json"
+    ts = _d.datetime(2026, 11, 16, 15, 50, tzinfo=SO_.NY).timestamp()
+    sp = {"A": {"ekind": SO_.EKIND, "entry": 10.0, "qty": 3, "at": ts, "spy_entry": 100.0},
+          "B": {"ekind": SO_.EKIND, "entry": 20.0, "qty": 1, "at": ts, "spy_entry": 100.0},
+          "C": {"ekind": SO_.EKIND, "entry": 50.0, "qty": 2, "at": ts, "spy_entry": 100.0},
+          "X": {"ekind": "gapdown", "entry": 5.0, "qty": 1, "at": ts}}
+    n = SH.record_close(sp, _d.date(2026, 11, 23), path=f)
+    n2 = SH.record_close(sp, _d.date(2026, 11, 23), path=f)
+    check("close: sell-off positions copied to the shadow hold once (other setups not)", (n, n2) == (3, 0), str((n, n2)))
+    days = [_d.date(2026, 11, d) for d in (17, 18, 19, 20, 23, 24, 25, 27, 30)] + [_d.date(2026, 12, 1), _d.date(2026, 12, 2)]
+    def loader(syms, start):
+        spy = {d: (100, 98, 99.0) for d in days}               # SPY still below 100 on day 5 -> hold to day 10
+        a = {d: (10, 9.5, 10 + i * 0.1) for i, d in enumerate(days)}
+        b = {d: (20, 19, 20.0) for d in days}
+        b[days[2]] = (19, 15.0, 16.0)                          # day 3 low under -20% (16.0): stopped at 16.0
+        return {"SPY": spy, "A": a, "B": b, "C": {d: (50, 49, 51.0) for d in days[:7]}}
+    rows = [{"event": "TRADE closed", "ticker": t, "ts": "2026-11-23T14:22:00+00:00", "exit": x, "why": "closed by you (python -m trader close)"}
+            for t, x in (("A", 11.0), ("B", 19.0), ("C", 52.0))]
+    d = SH.update(path=f, loader=loader, journal_rows=rows)
+    P = {p["sym"]: p for p in d["positions"]}
+    check("shadow: SPY below entry on day 5 -> held to day 10 (12-01, Thanksgiving skipped), sold at that close",
+          P["A"].get("exit_date") == "2026-12-01" and abs(P["A"]["exit_px"] - 10.9) < 1e-6, str(P["A"]))
+    check("shadow: -20% stop on day 3", P["B"].get("exit_date") == "2026-11-19" and P["B"]["exit_px"] == 16.0, str(P["B"]))
+    check("shadow: still open after 7 days of bars, marked at the last close; sold prices from the journal",
+          not P["C"].get("exit_date") and P["C"]["mark"] == 51.0 and P["A"]["sold_px"] == 11.0, str(P["C"]))
+    spy_up = lambda syms, start: {**loader(syms, start), "SPY": {d: (100, 99, 101.0) for d in days}}
+    p5 = dict(P["C"]); p5.pop("mark", None)
+    ex = SH.replay(p5, {dd: (50, 49, 51.0) for dd in days}, spy_up(None, None)["SPY"])
+    check("shadow: SPY back above entry on day 5 -> sold at the day-5 close (11-23)", ex[0] == _d.date(2026, 11, 23), str(ex))
+    txt = "\n".join(SH.report(d))
+    check("shadow report: per batch shadow vs sold P&L", "Batch 2026-11-16 (3 stocks" in txt and "holding" in txt, txt[:200])
+
+
 def run_all(price: float, symbol: str, real_home=None) -> int:
     import math
     from .common import ROOT
@@ -4374,6 +4413,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     close_tests(base)
     m1_tests(base)
     selloff_tests(base)
+    shadowhold_tests(base)
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")
     usage_tests(base)
