@@ -4397,6 +4397,41 @@ def shadowhold_tests(base):
     check("shadow report: 'now' column with the after-hours price for open positions (closes still decide exits)",
           "(11-23 18:30 ET)" in txt2 and "+10.00" in txt2, txt2[:600])
     check("shadow status: open position on day 7 of 10 (SPY below entry on day 5)", " 7/10  12-01 |" in txt2, txt2[:600])
+    import random as _rnd
+    _rnd.seed(3)
+    _days = [_d.date(2026, 8, 3) + _d.timedelta(days=k) for k in range(120)]
+    _days = [x for x in _days if x.weekday() < 5]
+    _spy, _bb, _px_s, _px_b = {}, {}, 100.0, 50.0
+    for x in _days:
+        r_ = _rnd.gauss(0, 0.01)
+        _px_s *= 1 + r_; _px_b *= 1 + 2 * r_
+        _spy[x] = (1, 1, _px_s); _bb[x] = (1, 1, _px_b)
+    _be = SO_.betas_from_daily({"SPY": _spy, "BB": _bb, "NEW": dict(list(_bb.items())[-10:])}, ["BB", "NEW"], _days[-1] + _d.timedelta(days=1))
+    check("(r128) beta from Robinhood daily bars: a stock moving 2x SPY has beta ~2; under 40 days of history none",
+          abs(_be.get("BB", 0) - 2.0) < 0.05 and "NEW" not in _be, str(_be))
+    from . import robinhood as _R
+    class _FakeRH:
+        schemas = {"get_equity_historicals": {}}
+        calls = []
+        def _rh(self, name, args):
+            self.calls.append(args)
+            if args["interval"] == "day":            # today's day bar not published yet (interpolated placeholder)
+                return {"data": {"results": [{"symbol": "AA", "bars": [
+                    {"begins_at": "2026-11-20T00:00:00Z", "open_price": "10", "low_price": "9", "close_price": "9.5"},
+                    {"begins_at": "2026-11-23T00:00:00Z", "open_price": "9.5", "low_price": "9.5", "close_price": "9.5",
+                     "interpolated": True}]}]}}
+            return {"data": {"results": [{"symbol": "AA", "bars": [
+                {"begins_at": "2026-11-23T14:30:00Z", "open_price": "9.6", "low_price": "9.4", "close_price": "9.8"},
+                {"begins_at": "2026-11-23T20:55:00Z", "open_price": "10.1", "low_price": "10.0", "close_price": "10.2"}]}]}}
+    _fr = _FakeRH()
+    _bars = _R.RobinhoodBroker.daily_bars(_fr, ["AA"], _d.date(2026, 11, 16))
+    _d23 = _bars.get("AA", {}).get(_d.date(2026, 11, 23))
+    _today = _d.datetime.now(SO_.NY).date()
+    check("(r128) Robinhood daily bars: interpolated placeholder skipped; a missing recent day rebuilt from "
+          "regular-hours 5-minute bars (open, low, last close); split-adjusted, regular bounds",
+          _bars["AA"][_d.date(2026, 11, 20)] == (10.0, 9.0, 9.5)
+          and (_d23 == (9.6, 9.4, 10.2) or (_today - _d.date(2026, 11, 23)).days > 7)
+          and _fr.calls[0]["bounds"] == "regular" and _fr.calls[0]["adjustment_type"] == "split", str((_bars, _fr.calls[-1:])))
     p5_ = {"sym": "Z", "entry": 10.0, "entry_date": "2026-11-16", "spy_entry": 739.95}
     check("shadow status on day 5 before the close: sells today if SPY >= entry level, else day 10",
           SH._status(p5_, _d.date(2026, 11, 23), closed=False) == ("5/5", "today*")

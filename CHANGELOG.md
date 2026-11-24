@@ -1,5 +1,8 @@
 # Changelog
 
+## r128 (2026-11-23)
+(User: why Yahoo instead of Robinhood?) Robinhood first, Yahoo only as fallback: `shadowhold` reads split-adjusted regular-hours daily bars (`RobinhoodBroker.daily_bars`, new) and the latest trade incl. pre/after hours from the raw quote, over a read-only session like `mag7`; the `selloff_beta` record (r126) takes its betas from Robinhood daily bars over the trader's own connection (`source` field). Robinhood publishes the day bar late (11-23 evening an interpolated placeholder): missing recent days are rebuilt from regular-hours 5-minute bars (only the missing days, 5 symbols per call, under the 1 MB answer limit). The liquidity list stays on Yahoo (1,500 stocks in one download). Tests: 457/457 (2 new).
+
 ## r127 (2026-11-23)
 (User) `shadowhold` table made compact (78 columns): one header line per batch with its SPY level, per stock entry / sold / kept price, day ("4/5", "5/10") and sell date, Sold$ / Kept$ / Now$ / Diff; batch subtotal and total. Fix: Yahoo daily bars lagged (11-23 evening: today and SNDK's 11-20 missing, so marks fell back to 11-20); missing days of the last 5 are rebuilt from regular-hours 5-minute bars. Tests: 455/455.
 

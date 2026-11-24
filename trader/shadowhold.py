@@ -158,6 +158,31 @@ def _yahoo_live(syms: list) -> dict:
     return out
 
 
+def _rh_sources():
+    """(r128) Robinhood first (official split-adjusted daily closes, live quotes incl. extended hours), read-only
+    session like `mag7`. Returns (bars_loader, live_loader) or None when Robinhood is not reachable."""
+    from .common import load_config
+    from .robinhood import RobinhoodBroker
+    b = RobinhoodBroker(load_config())
+
+    def live(syms):
+        """Latest trade incl. pre/after hours from the raw quote (no stale filter: reference only)."""
+        from .robinhood import PRICE_TIME_PAIRS, _num, _parse_time, _walk_ctx
+        out = {}
+        syms = list(syms)
+        for k in range(0, len(syms), 20):
+            data = b.raw_quote(syms[k:k + 20])
+            for d_, sym, path in _walk_ctx(data):
+                if sym not in syms or "close" in path.lower():
+                    continue
+                for key, tkey in PRICE_TIME_PAIRS:
+                    v, ts = _num(d_, [key]), _parse_time(d_.get(tkey)) if d_.get(tkey) else None
+                    if v and ts and (sym not in out or ts > out[sym][2]):
+                        out[sym] = (float(v), dt.datetime.fromtimestamp(ts, SO.NY).strftime("%m-%d %H:%M"), ts)
+        return {s_: v[:2] for s_, v in out.items()}
+    return b.daily_bars, live
+
+
 def _nth_day(d0: dt.date, n: int) -> dt.date:
     d, k = d0, 0
     while k < n:
@@ -238,7 +263,19 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
 
 def cli(argv=None, live_loader=None):
     print("Shadow hold: sell-off positions sold by hand, followed as if kept (research only)")
-    d = update()
+    src, bars_loader = "Robinhood", None
+    try:
+        bars_loader, live_loader_rh = _rh_sources()
+        live_loader = live_loader or live_loader_rh
+    except (SystemExit, Exception) as e:
+        src = f"Yahoo (Robinhood not reachable: {str(e)[:60]})"
+    try:
+        d = update(loader=bars_loader)
+    except Exception as e:
+        if bars_loader is None:
+            raise
+        src = f"Yahoo (Robinhood bars failed: {str(e)[:60]})"
+        d = update()
     syms = sorted({p["sym"] for p in d["positions"] if not p.get("exit_date")})
     live = {}
     if syms:
@@ -248,3 +285,4 @@ def cli(argv=None, live_loader=None):
             print(f"(latest prices unavailable: {str(e)[:80]})")
     for ln in report(d, live):
         print(ln)
+    print(f"Prices: {src}.")

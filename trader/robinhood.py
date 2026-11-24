@@ -746,6 +746,69 @@ class RobinhoodBroker(Broker):
             bars[sym] = [b + (session_key(ts),) for ts, b in rows]
         return bars
 
+    def daily_bars(self, symbols: list, start) -> dict:
+        """(r128) Completed regular-hours daily bars, split-adjusted: {sym: {date: (open, low, close)}}.
+        Today's bar appears once the day has closed. Up to 75 symbols per call."""
+        import datetime as _dt
+        name = "get_equity_historicals"
+        if name not in self.schemas:
+            return {}
+        end = (_dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(days=1)).date().isoformat()
+        out = {}
+        for k in range(0, len(symbols), 50):
+            chunk = list(symbols[k:k + 50])
+            data = self._rh(name, {"symbols": chunk, "start_time": start.isoformat(), "end_time": end,
+                                   "interval": "day", "bounds": "regular", "adjustment_type": "split"})
+            for d, sym, path in _walk_ctx(data):
+                ts = _get(d, ["begins_at", "timestamp", "time", "start_time"])
+                o, l, c = _num(d, ["open_price", "open"]), _num(d, ["low_price", "low"]), _num(d, ["close_price", "close"])
+                if not (sym and ts and o and l and c) or d.get("interpolated") is True:
+                    continue
+                try:
+                    day = _dt.date.fromisoformat(str(ts)[:10])
+                except ValueError:
+                    continue
+                out.setdefault(sym, {})[day] = (o, l, c)
+        # The day bar can lag (11-23 evening: missing for some stocks): rebuild the last trading days that are
+        # missing from regular-hours 5-minute bars.
+        from zoneinfo import ZoneInfo
+        from .common import trading_day
+        ny = ZoneInfo("America/New_York")
+        now = _dt.datetime.now(ny)
+        recent, d = [], now.date()
+        while len(recent) < 5:
+            if trading_day(d) and (d < now.date() or now.hour * 60 + now.minute >= 16 * 60 + 5):
+                recent.append(d)
+            d -= _dt.timedelta(days=1)
+        recent = [x for x in recent if x >= start]
+        need = [s_ for s_ in symbols if any(x not in out.get(s_, {}) for x in recent)]
+        missing = [x for x in recent if any(x not in out.get(s_, {}) for s_ in need)]
+        if missing and need:
+            # only the missing days, 5 symbols per call: answers stay well under Robinhood's 1 MB limit
+            t0 = _dt.datetime.combine(min(missing), _dt.time(0), ny).astimezone(_dt.timezone.utc)
+            t1 = _dt.datetime.now(_dt.timezone.utc)
+            for k in range(0, len(need), 5):
+                try:
+                    data = self._rh(name, {"symbols": need[k:k + 5],
+                                           "start_time": t0.isoformat(timespec="seconds").replace("+00:00", "Z"),
+                                           "end_time": t1.isoformat(timespec="seconds").replace("+00:00", "Z"),
+                                           "interval": "5minute", "bounds": "regular", "adjustment_type": "split"})
+                except Exception:
+                    continue
+                agg = {}
+                for d_, sym, path in _walk_ctx(data):
+                    ts = _get(d_, ["begins_at", "timestamp", "time", "start_time"])
+                    o, l, c = _num(d_, ["open_price", "open"]), _num(d_, ["low_price", "low"]), _num(d_, ["close_price", "close"])
+                    if not (sym and ts and o and l and c) or d_.get("interpolated") is True:
+                        continue
+                    t = _dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00")).astimezone(ny)
+                    agg.setdefault((sym, t.date()), []).append((t, o, l, c))
+                for (sym, day), rows in agg.items():
+                    if day in recent and day not in out.get(sym, {}):
+                        rows.sort()
+                        out.setdefault(sym, {})[day] = (rows[0][1], min(r[2] for r in rows), rows[-1][3])
+        return out
+
     def approvals_required(self) -> bool | None:
         """True if Robinhood requires your manual approval before agent orders execute."""
         try:

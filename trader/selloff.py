@@ -152,6 +152,33 @@ def yahoo_betas(symbols: list) -> dict:
     return out
 
 
+def betas_from_daily(bars: dict, symbols: list, today: dt.date) -> dict:
+    """(r128) {sym: beta} from {sym: {date: (o, l, c)}}: 60 completed daily returns vs SPY (>= 40 needed)."""
+    import numpy as np
+
+    def rets(m):
+        ds = sorted(d for d in m if d < today)
+        return {b: m[b][2] / m[a][2] - 1 for a, b in zip(ds, ds[1:]) if m[a][2]}
+    spy = rets(bars.get("SPY") or {})
+    days = sorted(spy)[-60:]
+    out = {}
+    for s_ in symbols:
+        r = rets(bars.get(s_) or {})
+        j = [d for d in days if d in r]
+        if len(j) < 40:
+            continue
+        x, y = np.array([spy[d] for d in j]), np.array([r[d] for d in j])
+        out[s_] = float(np.cov(x, y)[0, 1] / np.var(x, ddof=1))
+    return out
+
+
+def rh_betas(broker, symbols: list) -> dict:
+    """(r128) Betas from Robinhood daily bars over the trader's own connection (about 5 months, 1 call per 50)."""
+    today = dt.datetime.now(NY).date()
+    bars = broker.daily_bars(sorted(set(symbols) | {"SPY"}), today - dt.timedelta(days=150))
+    return betas_from_daily(bars, symbols, today)
+
+
 def beta_record(t, order: list, chg: dict, spy_day: float, bought: list, px: dict) -> None:
     """(r126, user 11-23) After the buys: beta and own-news part (day % - beta x SPY %) of the top 20 losers,
     stored on the bought positions and logged (`selloff_beta`) with the 5 highest-beta of the 20 (the unproven
@@ -159,8 +186,19 @@ def beta_record(t, order: list, chg: dict, spy_day: float, bought: list, px: dic
     from .common import log
     try:
         top = list(order[:20])
-        loader = getattr(t, "so_beta_loader", None) or yahoo_betas
-        b = loader(sorted(set(top) | set(bought))) or {}
+        syms = sorted(set(top) | set(bought))
+        loader = getattr(t, "so_beta_loader", None)
+        b, src = {}, "test"
+        if loader:
+            b = loader(syms) or {}
+        else:
+            if hasattr(t.broker, "daily_bars"):              # Robinhood first, Yahoo if that fails
+                try:
+                    b, src = rh_betas(t.broker, syms), "Robinhood"
+                except Exception:
+                    b = {}
+            if len(b) < len(syms) // 2:
+                b, src = {**yahoo_betas(syms), **b}, "Yahoo"
         rows = []
         for s_ in top:
             if s_ in b and chg.get(s_) is not None:
@@ -175,7 +213,7 @@ def beta_record(t, order: list, chg: dict, spy_day: float, bought: list, px: dic
         log("selloff_beta", spy_day=round(spy_day, 2), bought=list(bought), high_beta_alt=alt,
             alt_px={s_: px.get(s_) for s_ in alt},
             top20=[{"s": r[0], "day": r[1], "beta": r[2], "own": r[3]} for r in rows],
-            note="research record (beta_pick.out); the live picks are unchanged")
+            source=src, note="research record (beta_pick.out); the live picks are unchanged")
     except Exception as e:
         log("selloff_beta_error", error=repr(e)[:160])
 
