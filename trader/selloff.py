@@ -119,6 +119,67 @@ def yahoo_liquid(symbols: list) -> list[str]:
     return out
 
 
+def yahoo_betas(symbols: list) -> dict:
+    """(r126) {sym: beta}: 60 completed daily returns vs SPY (>= 40 needed). Research record only."""
+    import yfinance as yf
+    import numpy as np
+    from .universe import quiet
+    today = dt.datetime.now(NY).date()
+    syms = sorted(set(symbols) | {"SPY"})
+    with quiet():
+        df = yf.download(syms, period="5mo", interval="1d", progress=False, group_by="ticker",
+                         auto_adjust=False, threads=True)
+    cl = {}
+    for s_ in syms:
+        try:
+            d = df[s_]["Close"].dropna()
+            cl[s_] = d[[x.date() < today for x in d.index]]
+        except Exception:
+            continue
+    if "SPY" not in cl:
+        return {}
+    spy = cl["SPY"].pct_change().dropna()[-60:]
+    out = {}
+    for s_ in symbols:
+        if s_ not in cl:
+            continue
+        r = cl[s_].pct_change().dropna()
+        j = spy.index.intersection(r.index)
+        if len(j) < 40:
+            continue
+        x, y = spy.loc[j].values, r.loc[j].values
+        out[s_] = float(np.cov(x, y)[0, 1] / np.var(x, ddof=1))
+    return out
+
+
+def beta_record(t, order: list, chg: dict, spy_day: float, bought: list, px: dict) -> None:
+    """(r126, user 11-23) After the buys: beta and own-news part (day % - beta x SPY %) of the top 20 losers,
+    stored on the bought positions and logged (`selloff_beta`) with the 5 highest-beta of the 20 (the unproven
+    alternative, beta_pick.out). Never affects trading; any error only skips the record."""
+    from .common import log
+    try:
+        top = list(order[:20])
+        loader = getattr(t, "so_beta_loader", None) or yahoo_betas
+        b = loader(sorted(set(top) | set(bought))) or {}
+        rows = []
+        for s_ in top:
+            if s_ in b and chg.get(s_) is not None:
+                own = chg[s_] - b[s_] * spy_day
+                rows.append((s_, round(chg[s_], 2), round(b[s_], 2), round(own, 2)))
+        alt = [r[0] for r in sorted(rows, key=lambda r: -r[2])[:N_PICKS]]
+        for s_ in bought:
+            p_ = t.state["positions"].get(s_)
+            if p_ is not None and s_ in b:
+                p_["beta"] = round(b[s_], 2)
+                p_["own_pct"] = round(chg[s_] - b[s_] * spy_day, 2) if chg.get(s_) is not None else None
+        log("selloff_beta", spy_day=round(spy_day, 2), bought=list(bought), high_beta_alt=alt,
+            alt_px={s_: px.get(s_) for s_ in alt},
+            top20=[{"s": r[0], "day": r[1], "beta": r[2], "own": r[3]} for r in rows],
+            note="research record (beta_pick.out); the live picks are unchanged")
+    except Exception as e:
+        log("selloff_beta_error", error=repr(e)[:160])
+
+
 def run(t, session) -> None:
     """Entry step, called every loop by LearnTrader (t)."""
     from .common import log
@@ -191,4 +252,7 @@ def run(t, session) -> None:
             bought.append(s)
     if len(bought) >= N_PICKS or hm_c >= BUY_UNTIL - 1:
         st["done"] = True
+        if bought and not st.get("beta_logged"):
+            st["beta_logged"] = True
+            beta_record(t, order, chg, spy_day, bought, px)
     t._save()

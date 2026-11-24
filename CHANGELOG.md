@@ -1,5 +1,8 @@
 # Changelog
 
+## r126 (2026-11-23)
+(User) Research record, no trading change: after the sell-off buys (15:50) the trader logs `selloff_beta`: for the day's top 20 losers the % move, 60-day beta vs SPY and own-news part (move - beta x SPY move), plus the 5 highest-beta of the 20 (the unproven alternative from `beta_pick.out`) and their prices; the bought positions get `beta` / `own_pct`. Yahoo daily bars, after the orders, any error only skips the record (`selloff_beta_error`). `shadowhold` is now a table (per stock: entry, sold at, kept, now, status such as "day 4 of 5, sells 11-24" or "day 5: sells today if SPY >= x, else day 10"; subtotal per batch; total; Kept-Sold column), and exits are taken only on completed days (before 16:15 ET today's bar only marks the price). Tests: 455/455 (5 new).
+
 ## r125 (2026-11-23)
 (User) `shadowhold` also shows a "now" value per open position, batch and total: the latest price incl. premarket/after hours (Yahoo 5-minute bars, about 15 min late) with its time. Reference only; the shadow exit rule still uses regular-hours closes. Tests: 451/451 (1 new).
 

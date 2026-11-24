@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.23-r125)
+# Two-Layer Trader: Handoff (version 2026.11.23-r126)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -101,7 +101,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-23; r123 running live since 17:21 ET; r124 self-test fix and r125 `shadowhold` "now" column need no restart)
+## Current state (2026-11-23; r123 running live since 17:21 ET; r126 built: `selloff_beta` record needs a restart before a 15:50 signal)
 - 11-23: SPY +4.5% (721, news rally). At 9:21 ET the user sold all 20 sell-off positions with `close` (premarket/open): +$107.10, 8 of 20 won; account $5,094 all cash; r122 slot lock released. The 4 batches (11-16/17/19/20) are followed in `shadowhold` as if kept (at the close holding was ~$100 worse). From 16:33 ET the r122 trader could not log in to Robinhood (OAuth "state mismatch", retried every ~5 min) and did not respond to `stop`; it was ended with taskkill and r123 started at 17:21, connected on the first try.
 - 11-20 08:58 ET: positions -$138 (-4.4%) vs SPY -1.7% on the same money; SPY 4 down days in a row (715.87, premarket 710). Account $4,848. r121: the 11-16 group (sold Mon 11-23) now stays to day 10 if SPY is still under 739.95 then.
 - 11-19: 15 sell-off positions open (bought 11-16, 11-17, 11-19), about $3,160; account $4,888, 4.9% under the $5,149 peak; gap-down 3 closed -$3.30.
@@ -128,7 +128,8 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 4. **1-minute entry data:** since r120 the trader saves the 9:30-16:00 1-minute bars of the top 10 candidates after every gap-down signal day (`m1collect.py`, after 17:00 ET, event `m1_saved`) into `rh1m_gd.json` / `rh_days.json`. Set now: 26 days (6 signal). At 20 new signal days re-run `first_1m_deep.py` and the scale-in candidates (untimed 10/20/70 and 1/3 at -1/-2/-3%: t 2.5/2.8 on the 26 days, but -0.33 on 27 signal days of 5-min bars; user's timed 9:31/9:33/9:35 version +0.11, t 1.1).
 5. **Next research:** short gap-ups (needs a short-capable account + stop); premarket volume / float filters on Robinhood 5-min bars.
 6. **Shadow hold of the 11-23 manual sale** (`python -m trader shadowhold`): run after 12-2 (last day-10 exit) and log in the evidence log what each batch would have made if kept vs the sale.
-7. **Open user decisions:** option D (23 slots, 35 when SPY >= 5% under its 1-year high, + half-sale on SPY +3% days; t < 2, needs the user's exception); cap on single shares far above the pick size (a $900 share = 18% of the account; user rule so far: never skip a ranked pick for its price); pattern-day-trader status of the account (user to confirm with Robinhood).
+7. **High-beta sell-off picks** (`beta_pick.out`, pooled +0.57%/signal, t 1.4): since r126 every signal logs `selloff_beta` (top 20 losers: beta, own-news part, the 5 highest-beta alternative and prices). Re-test on the new signals together with the history after every ~5 signals; adopt at t >= 2 with both halves agreeing.
+8. **Open user decisions:** option D (23 slots, 35 when SPY >= 5% under its 1-year high, + half-sale on SPY +3% days; t < 2, needs the user's exception); cap on single shares far above the pick size (a $900 share = 18% of the account; user rule so far: never skip a ranked pick for its price); pattern-day-trader status of the account (user to confirm with Robinhood).
 
 ## Evidence log (past findings that shaped the rules)
 - (11-23) Gains vs risk, sell-off account sim chained 2020-26 (`risk_gain.out`): A now (23 slots) +9.7%/yr, vol 19.0%, Sharpe 0.51, max dd -41.2%, worst month -20.9%; B 23 + half-sale +12.3%, 17.3%, 0.71, -30.5%, -10.1%; C 23->30 at -5% + half-sale +11.5%, 14.3%, 0.81, -25.4%, -7.8%; D 23->35 at -5% + half-sale +11.0%, 12.9%, 0.85, -22.9%, -6.7%. All variants spent 446 days under a previous high in 2020-23 (the 2022 bear).

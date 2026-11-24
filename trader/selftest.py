@@ -3011,6 +3011,9 @@ def selloff_tests(base):
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t_.gd_ranges_loader = lambda syms: stocks
     t_.so_liquid_loader = lambda syms: liquid
+    beta_asked = []
+    t_.so_beta_loader = lambda syms: (beta_asked.append(list(syms)) or
+                                      {"L1": 1.0, "L2": 2.5, "L3": 2.0, "L4": 0.5, "L5": 1.5, "L6": 3.0, "V1": 1.2})
     t_.overnight_reader = lambda: None
     explained = []
     t_.explain = explained.append                    # (r105) no Claude explanation for setup trades
@@ -3039,6 +3042,14 @@ def selloff_tests(base):
           and pos["V1"]["ekind"] == "selloff" and pos["V1"]["policy"] == "so_5d" and pos["V3"]["ekind"] == "gapdown"
           and "L3" not in pos, str((gd_buys, early, so_buys)))
     so_buys = so_buys + ["V1"]                   # (r109) V1 was handed over: one of the 5 sell-off positions now
+    import json as _js
+    from .common import JOURNAL as _J
+    _ev = [_js.loads(x) for x in _J.read_text().splitlines() if '"selloff_beta"' in x]
+    check("(r126) after the sell-off buys: beta and own-news part logged once for the top losers and stored on "
+          "the positions; the 5 highest-beta alternative logged; picks unchanged",
+          len(_ev) == 1 and len(beta_asked) == 1 and _ev[0]["high_beta_alt"][:3] == ["L6", "L2", "L3"]
+          and pos["L2"]["beta"] == 2.5 and pos["L2"]["own_pct"] == round(-20.0 - 2.5 * _ev[0]["spy_day"], 2)
+          and so_buys == ["L2", "L5", "L1", "L4", "V1"], str((_ev[:1], beta_asked)))
     at(18, 15, 56)
     t_.tick("regular", [])
     left = set(t_.state["positions"])
@@ -4354,7 +4365,20 @@ def shadowhold_tests(base):
         return {"SPY": spy, "A": a, "B": b, "C": {d: (50, 49, 51.0) for d in days[:7]}}
     rows = [{"event": "TRADE closed", "ticker": t, "ts": "2026-11-23T14:22:00+00:00", "exit": x, "why": "closed by you (python -m trader close)"}
             for t, x in (("A", 11.0), ("B", 19.0), ("C", 52.0))]
-    d = SH.update(path=f, loader=loader, journal_rows=rows)
+    import copy as _cp
+    _f2 = f.with_name("sh2.json"); _f2.write_text(f.read_text())
+    def loader_d5(syms, start):                     # data up to day 5 (11-23); SPY back above 100 that day
+        b_ = {k_: {dd: v for dd, v in m_.items() if dd <= _d.date(2026, 11, 23)} for k_, m_ in loader(syms, start).items()}
+        b_["SPY"][_d.date(2026, 11, 23)] = (100, 99, 101.0)
+        return b_
+    _e = SH.update(path=_f2, loader=loader_d5, journal_rows=rows, now=_d.datetime(2026, 11, 23, 11, 0, tzinfo=SO_.NY))
+    _P = {p["sym"]: dict(p) for p in _e["positions"]}
+    _e2 = SH.update(path=_f2, loader=loader_d5, journal_rows=rows, now=_d.datetime(2026, 11, 23, 16, 30, tzinfo=SO_.NY))
+    _P2 = {p["sym"]: p for p in _e2["positions"]}
+    check("shadow: during day 5 the unfinished bar only marks the price; the day-5 exit is taken after the close",
+          not _P["A"].get("exit_date") and _P["A"]["mark"] == 10.4 and _P["B"].get("exit_date") == "2026-11-19"
+          and _P2["A"].get("exit_date") == "2026-11-23", str((_P["A"], _P2["A"])))
+    d = SH.update(path=f, loader=loader, journal_rows=rows, now=_d.datetime(2026, 12, 3, 17, 0, tzinfo=SO_.NY))
     P = {p["sym"]: p for p in d["positions"]}
     check("shadow: SPY below entry on day 5 -> held to day 10 (12-01, Thanksgiving skipped), sold at that close",
           P["A"].get("exit_date") == "2026-12-01" and abs(P["A"]["exit_px"] - 10.9) < 1e-6, str(P["A"]))
@@ -4365,11 +4389,19 @@ def shadowhold_tests(base):
     p5 = dict(P["C"]); p5.pop("mark", None)
     ex = SH.replay(p5, {dd: (50, 49, 51.0) for dd in days}, spy_up(None, None)["SPY"])
     check("shadow: SPY back above entry on day 5 -> sold at the day-5 close (11-23)", ex[0] == _d.date(2026, 11, 23), str(ex))
-    txt = "\n".join(SH.report(d))
-    check("shadow report: per batch shadow vs sold P&L", "Batch 2026-11-16 (3 stocks" in txt and "holding" in txt, txt[:200])
-    txt2 = "\n".join(SH.report(d, {"C": (55.0, "11-23 18:30")}))
+    txt = "\n".join(SH.report(d, today=_d.date(2026, 11, 25)))
+    check("shadow report: a table with a status per stock, a subtotal per batch and a total",
+          "Kept: status" in txt and "batch" in txt and "ALL" in txt and "STOP 11-19" in txt
+          and "SOLD 12-01 (day 10)" in txt, txt[:600])
+    txt2 = "\n".join(SH.report(d, {"C": (55.0, "11-23 18:30")}, today=_d.date(2026, 11, 25)))
     check("shadow report: 'now' column with the after-hours price for open positions (closes still decide exits)",
-          "now 55.00 (11-23 18:30) $+10.00" in txt2 and "open, close 51.00" in txt2, txt2[:300])
+          "   55.00" in txt2 and "latest 11-23 18:30 ET" in txt2 and "+10.00" in txt2, txt2[:600])
+    check("shadow status: open position on day 7 of 10 (SPY below entry on day 5)", "day 7 of 10, sells 12-01" in txt2, txt2[:600])
+    p5_ = {"sym": "Z", "entry": 10.0, "entry_date": "2026-11-16", "spy_entry": 739.95}
+    check("shadow status on day 5 before the close: sells today if SPY >= entry level, else day 10",
+          SH._status(p5_, _d.date(2026, 11, 23), closed=False) == "day 5: sells today if SPY >= 739.95, else day 10"
+          and SH._status(p5_, _d.date(2026, 11, 23)) == "day 5 of 10, sells 12-01",
+          SH._status(p5_, _d.date(2026, 11, 23), closed=False))
 
 
 def _run_lock_held(path) -> bool:
@@ -4405,6 +4437,8 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     if real_home is not None and ROOT.resolve() == real_home.resolve():
         print("Refusing to run: tests would write into your real records.")
         return 1
+    from . import selloff as _so_mod
+    _so_mod.yahoo_betas = lambda syms: {}              # (r126) never Yahoo in self-tests
     base = load_config()
     T, L = symbol, base["limits"]
     one_share = price * 1.002

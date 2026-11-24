@@ -88,7 +88,7 @@ def _sold_prices(journal_rows) -> dict:
     return out
 
 
-def update(path=None, loader=None, journal_rows=None) -> dict:
+def update(path=None, loader=None, journal_rows=None, now=None) -> dict:
     path = path or FILE
     d = load(path)
     if journal_rows is None:
@@ -105,8 +105,15 @@ def update(path=None, loader=None, journal_rows=None) -> dict:
     if todo:
         start = min(dt.date.fromisoformat(p["entry_date"]) for p in todo)
         bars = (loader or _yahoo_bars)(sorted({p["sym"] for p in todo} | {"SPY"}), start)
+        now = now or dt.datetime.now(SO.NY)
+        # exits only on completed days: today's bar counts once the close is in (16:15 ET); before that it is a mark
+        done_until = now.date() if now.hour * 60 + now.minute >= 16 * 60 + 15 else now.date() - dt.timedelta(days=1)
         for p in todo:
-            ex, px, why = replay(p, bars.get(p["sym"], {}), bars.get("SPY", {}))
+            pb = bars.get(p["sym"], {})
+            ex, px, why = replay(p, {k: v for k, v in pb.items() if k <= done_until},
+                                 {k: v for k, v in bars.get("SPY", {}).items() if k <= done_until})
+            if not ex and pb:
+                px = pb[max(pb)][2]                       # latest price, incl. today's unfinished day
             if ex:
                 p.update(exit_date=ex.isoformat(), exit_px=round(px, 4), exit_why=why)
                 p.pop("mark", None)
@@ -134,45 +141,82 @@ def _yahoo_live(syms: list) -> dict:
     return out
 
 
-def report(d: dict, live: dict | None = None) -> list[str]:
-    """live: {sym: (price, when)} incl. extended hours -> an extra reference column ('now'); the rule uses closes."""
-    lines, batches = [], {}
+def _nth_day(d0: dt.date, n: int) -> dt.date:
+    d, k = d0, 0
+    while k < n:
+        d += dt.timedelta(days=1)
+        if trading_day(d):
+            k += 1
+    return d
+
+
+def _status(p: dict, today: dt.date, closed: bool = True) -> str:
+    """'day 3 of 5, sells 11-25' / 'day 6 of 10, sells 12-01' / 'SOLD 11-30 day 5' / 'STOP 11-24'."""
+    if p.get("exit_date"):
+        w = p.get("exit_why", "")
+        return ("STOP " if w.startswith("stop") else "SOLD ") + p["exit_date"][5:] +             ("" if w.startswith("stop") else f" ({w.split(' close')[0]})")
+    d0 = dt.date.fromisoformat(p["entry_date"])
+    k, d = 0, d0
+    while d < today:
+        d += dt.timedelta(days=1)
+        if trading_day(d):
+            k += 1
+    if k == SO.HOLD_DAYS and not closed:
+        return f"day {k}: sells today if SPY >= {p.get('spy_entry') or 0:.2f}, else day {SO.EXT_DAYS}"
+    last = SO.EXT_DAYS if k >= SO.HOLD_DAYS else SO.HOLD_DAYS
+    return f"day {k} of {last}, sells {_nth_day(d0, last).strftime('%m-%d')}"
+
+
+def report(d: dict, live: dict | None = None, today: dt.date | None = None, closed: bool | None = None) -> list[str]:
+    """Table per position, subtotal per batch (entry date), total. 'Kept' = last regular-hours close (what the exit
+    rule uses) or the shadow exit; 'Now' = latest price incl. pre/after hours (reference only)."""
     live = live or {}
+    if today is None:
+        now_ = dt.datetime.now(SO.NY)
+        today = now_.date()
+        if closed is None:
+            closed = now_.hour * 60 + now_.minute >= 16 * 60 + 15
+    closed = True if closed is None else closed
+    if not d["positions"]:
+        return ["No positions in the shadow hold (filled when `python -m trader close` sells sell-off positions)."]
+    batches = {}
     for p in d["positions"]:
         batches.setdefault(p["entry_date"], []).append(p)
-    tot_s = tot_a = tot_n = 0.0
+    hdr = (f"{'Batch':6} {'Stock':6} {'Qty':>4} {'Entry':>8} {'Sold at':>8} {'Kept':>8} {'Now':>8}  "
+           f"{'Kept: status':42} {'Sold P&L':>9} {'Kept P&L':>9} {'Now P&L':>9} {'Kept-Sold':>10}")
+    rule = "-" * len(hdr)
+    out = [hdr, rule]
+    T = [0.0, 0.0, 0.0]
 
-    def now_px(p):
-        if p.get("exit_date"):
-            return p["exit_px"]
-        return (live.get(p["sym"]) or (p.get("mark"),))[0] or p.get("mark") or p["entry"]
+    def row(b, s_, q, e, sp, kp, np_, st, a, k, n):
+        f = lambda v: f"{v:8.2f}" if v else f"{'-':>8}"
+        return (f"{b:6} {s_:6} {q:>4} {f(e)} {f(sp)} {f(kp)} {f(np_)}  {st:42} "
+                f"{a:+9.2f} {k:+9.2f} {n:+9.2f} {k - a:+10.2f}")
     for ed in sorted(batches):
-        ps = batches[ed]
-        shadow = sum((p.get("exit_px") or p.get("mark") or p["entry"]) * p["qty"] - p["entry"] * p["qty"] for p in ps)
-        actual = sum(((p.get("sold_px") or p["entry"]) - p["entry"]) * p["qty"] for p in ps)
-        nowv = sum((now_px(p) - p["entry"]) * p["qty"] for p in ps)
+        B = [0.0, 0.0, 0.0]
+        ps = sorted(batches[ed], key=lambda x: x["sym"])
+        for p in ps:
+            e, q = p["entry"], p["qty"]
+            sp = p.get("sold_px") or e
+            kp = p.get("exit_px") or p.get("mark") or e
+            npx = kp if p.get("exit_date") else ((live.get(p["sym"]) or (None,))[0] or kp)
+            a, k, n = (sp - e) * q, (kp - e) * q, (npx - e) * q
+            for X in (B, T):
+                X[0] += a; X[1] += k; X[2] += n
+            out.append(row(ed[5:], p["sym"], q, e, p.get("sold_px"), kp, npx, _status(p, today, closed), a, k, n))
         done = all(p.get("exit_date") for p in ps)
-        tot_s += shadow
-        tot_a += actual
-        tot_n += nowv
-        lines.append(f"Batch {ed} ({len(ps)} stocks, sold {ps[0]['sold_date']}): "
-                     f"{'FINISHED' if done else 'open'}  shadow ${shadow:+,.2f} vs sold ${actual:+,.2f}  "
-                     f"-> holding {'was' if done else 'is'} ${shadow - actual:+,.2f}"
-                     + (f"   (now ${nowv:+,.2f} -> ${nowv - actual:+,.2f})" if live and not done else ""))
-        for p in sorted(ps, key=lambda x: x["sym"]):
-            px = p.get("exit_px") or p.get("mark")
-            st = f"{p['exit_why']} {p['exit_date']} @ {p['exit_px']:.2f}" if p.get("exit_date") else                 (f"open, close {px:.2f}" if px else "open, no price yet")
-            lv = live.get(p["sym"]) if not p.get("exit_date") else None
-            lines.append(f"    {p['sym']:6s} {p['qty']:>3} @ {p['entry']:.2f}  sold {p.get('sold_px') or 0:.2f}  "
-                         f"shadow: {st}  ${((px or p['entry']) - p['entry']) * p['qty']:+.2f}"
-                         + (f"   now {lv[0]:.2f} ({lv[1]}) ${(lv[0] - p['entry']) * p['qty']:+.2f}" if lv else ""))
-    if batches:
-        lines.append(f"All batches: shadow ${tot_s:+,.2f} vs sold ${tot_a:+,.2f} -> holding ${tot_s - tot_a:+,.2f}"
-                     + (f"   (now ${tot_n:+,.2f} -> ${tot_n - tot_a:+,.2f})" if live else ""))
-        if live:
-            lines.append("'shadow' = last regular-hours close (what the exit rule uses); 'now' = latest price incl. "
-                         "pre/after hours (Yahoo, about 15 min late), reference only.")
-    return lines or ["No positions in the shadow hold (filled when `python -m trader close` sells sell-off positions)."]
+        out.append(f"{'':6} {'batch':6} {'':>4} {'':>8} {'':>8} {'':>8} {'':>8}  "
+                   f"{('FINISHED' if done else 'open'):42} {B[0]:+9.2f} {B[1]:+9.2f} {B[2]:+9.2f} {B[1] - B[0]:+10.2f}")
+        out.append(rule)
+    out.append(f"{'ALL':6} {'':6} {'':>4} {'':>8} {'':>8} {'':>8} {'':>8}  {'':42} "
+               f"{T[0]:+9.2f} {T[1]:+9.2f} {T[2]:+9.2f} {T[1] - T[0]:+10.2f}")
+    when = max((v[1] for v in live.values()), default=None)
+    out.append("")
+    out.append("Kept = last regular-hours close (what the exit rule uses), or the shadow exit price once sold.")
+    out.append("Now  = latest price incl. pre/after hours" + (f" (Yahoo, latest {when} ET, ~15 min late)" if when else "")
+               + "; reference only.")
+    out.append("Kept-Sold > 0: keeping would have been better than selling; < 0: selling was better.")
+    return out
 
 
 def cli(argv=None, live_loader=None):
