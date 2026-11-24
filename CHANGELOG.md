@@ -1,5 +1,8 @@
 # Changelog
 
+## r130 (2026-11-24)
+(User) `shadowhold` uses Yahoo only (closes and the current price, 5-minute bars incl. pre/after hours). It no longer opens its own Robinhood session, so it can never refresh or prompt the login the live trader shares (risk of a stuck login like 11-23). The `selloff_beta` record keeps Robinhood daily bars (inside the trader's own session). Tests: 456/456.
+
 ## r129 (2026-11-23)
 (User) `shadowhold` default view: one line per batch (SPY level, stocks, day, sell date, Sold $ / Kept $ / Now $ / Diff) and a total; `shadowhold --verbose`: per batch a status sentence (e.g. "day 4 of 5: sells at the close on Tue 11-24 if SPY closes >= 732.44, otherwise holds to day 10 (Wed 12-02)") and a readable row per stock. Data (user): closes are static, they come from Yahoo daily bars (5-minute fill when the daily bar lags); Robinhood gives only the current price of each stock (latest trade incl. pre/after hours) when `shadowhold` runs. The `selloff_beta` record keeps Robinhood daily bars (r128). Tests: 456/456.
 

@@ -158,26 +158,6 @@ def _yahoo_live(syms: list) -> dict:
     return out
 
 
-def _rh_live(syms: list) -> dict:
-    """(r129) Current price of each stock from Robinhood: the latest trade incl. pre/after hours, from the raw quote
-    (read-only session like `mag7`; no stale filter, reference only). Closes come from Yahoo (static prices)."""
-    from .common import load_config
-    from .robinhood import PRICE_TIME_PAIRS, RobinhoodBroker, _num, _parse_time, _walk_ctx
-    b = RobinhoodBroker(load_config())
-    out = {}
-    syms = list(syms)
-    for k in range(0, len(syms), 20):
-        data = b.raw_quote(syms[k:k + 20])
-        for d_, sym, path in _walk_ctx(data):
-            if sym not in syms or "close" in path.lower():
-                continue
-            for key, tkey in PRICE_TIME_PAIRS:
-                v, ts = _num(d_, [key]), _parse_time(d_.get(tkey)) if d_.get(tkey) else None
-                if v and ts and (sym not in out or ts > out[sym][2]):
-                    out[sym] = (float(v), dt.datetime.fromtimestamp(ts, SO.NY).strftime("%m-%d %H:%M"), ts)
-    return {s_: v[:2] for s_, v in out.items()}
-
-
 def _nth_day(d0: dt.date, n: int) -> dt.date:
     d, k = d0, 0
     while k < n:
@@ -313,6 +293,8 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
 
 
 def cli(argv=None, live_loader=None):
+    """(r130, user) Yahoo only: closes and current prices. No Robinhood session here, so the live trader's
+    shared login is never refreshed or prompted by this command."""
     argv = argv or []
     verbose = any(a in ("--verbose", "-v") for a in argv)
     print("Shadow hold: sell-off positions sold by hand, followed as if kept (research only)")
@@ -321,12 +303,8 @@ def cli(argv=None, live_loader=None):
     live = {}
     if syms:
         try:
-            live = (live_loader or _rh_live)(syms)        # current prices: Robinhood
-        except (SystemExit, Exception) as e:
-            print(f"(Robinhood not reachable: {str(e)[:60]}; current prices from Yahoo, ~15 min late)")
-            try:
-                live = _yahoo_live(syms)
-            except Exception:
-                live = {}
+            live = (live_loader or _yahoo_live)(syms)     # current price: Yahoo 5-min bars incl. pre/after hours
+        except Exception:
+            live = {}
     for ln in report(d, live, verbose=verbose):
         print(ln)
