@@ -116,33 +116,74 @@ def update(path=None, loader=None, journal_rows=None) -> dict:
     return d
 
 
-def report(d: dict) -> list[str]:
+def _yahoo_live(syms: list) -> dict:
+    """{sym: (price, time ET 'HH:MM')}: last 5-minute price incl. premarket/after hours (reference only)."""
+    import yfinance as yf
+    from .universe import quiet
+    out = {}
+    with quiet():
+        df = yf.download(syms, period="2d", interval="5m", prepost=True, progress=False, auto_adjust=False,
+                         group_by="ticker")
+    for s_ in syms:
+        try:
+            c = (df[s_] if len(syms) > 1 else df)["Close"].dropna()
+            if len(c):
+                out[s_] = (float(c.iloc[-1]), c.index[-1].tz_convert(SO.NY).strftime("%m-%d %H:%M"))
+        except Exception:
+            pass
+    return out
+
+
+def report(d: dict, live: dict | None = None) -> list[str]:
+    """live: {sym: (price, when)} incl. extended hours -> an extra reference column ('now'); the rule uses closes."""
     lines, batches = [], {}
+    live = live or {}
     for p in d["positions"]:
         batches.setdefault(p["entry_date"], []).append(p)
-    tot_s = tot_a = 0.0
+    tot_s = tot_a = tot_n = 0.0
+
+    def now_px(p):
+        if p.get("exit_date"):
+            return p["exit_px"]
+        return (live.get(p["sym"]) or (p.get("mark"),))[0] or p.get("mark") or p["entry"]
     for ed in sorted(batches):
         ps = batches[ed]
         shadow = sum((p.get("exit_px") or p.get("mark") or p["entry"]) * p["qty"] - p["entry"] * p["qty"] for p in ps)
         actual = sum(((p.get("sold_px") or p["entry"]) - p["entry"]) * p["qty"] for p in ps)
+        nowv = sum((now_px(p) - p["entry"]) * p["qty"] for p in ps)
         done = all(p.get("exit_date") for p in ps)
         tot_s += shadow
         tot_a += actual
+        tot_n += nowv
         lines.append(f"Batch {ed} ({len(ps)} stocks, sold {ps[0]['sold_date']}): "
                      f"{'FINISHED' if done else 'open'}  shadow ${shadow:+,.2f} vs sold ${actual:+,.2f}  "
-                     f"-> holding {'was' if done else 'is'} ${shadow - actual:+,.2f}")
+                     f"-> holding {'was' if done else 'is'} ${shadow - actual:+,.2f}"
+                     + (f"   (now ${nowv:+,.2f} -> ${nowv - actual:+,.2f})" if live and not done else ""))
         for p in sorted(ps, key=lambda x: x["sym"]):
             px = p.get("exit_px") or p.get("mark")
-            st = f"{p['exit_why']} {p['exit_date']} @ {p['exit_px']:.2f}" if p.get("exit_date") else \
-                (f"open, last {px:.2f}" if px else "open, no price yet")
+            st = f"{p['exit_why']} {p['exit_date']} @ {p['exit_px']:.2f}" if p.get("exit_date") else                 (f"open, close {px:.2f}" if px else "open, no price yet")
+            lv = live.get(p["sym"]) if not p.get("exit_date") else None
             lines.append(f"    {p['sym']:6s} {p['qty']:>3} @ {p['entry']:.2f}  sold {p.get('sold_px') or 0:.2f}  "
-                         f"shadow: {st}  ${((px or p['entry']) - p['entry']) * p['qty']:+.2f}")
+                         f"shadow: {st}  ${((px or p['entry']) - p['entry']) * p['qty']:+.2f}"
+                         + (f"   now {lv[0]:.2f} ({lv[1]}) ${(lv[0] - p['entry']) * p['qty']:+.2f}" if lv else ""))
     if batches:
-        lines.append(f"All batches: shadow ${tot_s:+,.2f} vs sold ${tot_a:+,.2f} -> holding ${tot_s - tot_a:+,.2f}")
+        lines.append(f"All batches: shadow ${tot_s:+,.2f} vs sold ${tot_a:+,.2f} -> holding ${tot_s - tot_a:+,.2f}"
+                     + (f"   (now ${tot_n:+,.2f} -> ${tot_n - tot_a:+,.2f})" if live else ""))
+        if live:
+            lines.append("'shadow' = last regular-hours close (what the exit rule uses); 'now' = latest price incl. "
+                         "pre/after hours (Yahoo, about 15 min late), reference only.")
     return lines or ["No positions in the shadow hold (filled when `python -m trader close` sells sell-off positions)."]
 
 
-def cli(argv=None):
-    print("Shadow hold: sell-off positions sold by hand, followed as if kept (daily closes; research only)")
-    for ln in report(update()):
+def cli(argv=None, live_loader=None):
+    print("Shadow hold: sell-off positions sold by hand, followed as if kept (research only)")
+    d = update()
+    syms = sorted({p["sym"] for p in d["positions"] if not p.get("exit_date")})
+    live = {}
+    if syms:
+        try:
+            live = (live_loader or _yahoo_live)(syms)
+        except Exception as e:
+            print(f"(latest prices unavailable: {str(e)[:80]})")
+    for ln in report(d, live):
         print(ln)

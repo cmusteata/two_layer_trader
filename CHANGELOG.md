@@ -1,5 +1,8 @@
 # Changelog
 
+## r125 (2026-11-23)
+(User) `shadowhold` also shows a "now" value per open position, batch and total: the latest price incl. premarket/after hours (Yahoo 5-minute bars, about 15 min late) with its time. Reference only; the shadow exit rule still uses regular-hours closes. Tests: 451/451 (1 new).
+
 ## r124 (2026-11-23)
 Self-test fix: "your real records were not touched" also excuses the running trader's own files (data/live, data/paper, data/levels) when its heartbeat is stale but it still holds `run.lock` (e.g. stuck in a Robinhood login retry). On 11-23 the stuck r122 trader made the r123 restart fail that check. Its 17:00 ET levels update (data/levels) is excused too. Restart lesson: a trader stuck in the 5-minute login wait does not see `stop`; end it with `taskkill /PID <pid> /F` (only with no open orders), then `start`. Tests: 450/450.
 

@@ -4367,6 +4367,9 @@ def shadowhold_tests(base):
     check("shadow: SPY back above entry on day 5 -> sold at the day-5 close (11-23)", ex[0] == _d.date(2026, 11, 23), str(ex))
     txt = "\n".join(SH.report(d))
     check("shadow report: per batch shadow vs sold P&L", "Batch 2026-11-16 (3 stocks" in txt and "holding" in txt, txt[:200])
+    txt2 = "\n".join(SH.report(d, {"C": (55.0, "11-23 18:30")}))
+    check("shadow report: 'now' column with the after-hours price for open positions (closes still decide exits)",
+          "now 55.00 (11-23 18:30) $+10.00" in txt2 and "open, close 51.00" in txt2, txt2[:300])
 
 
 def _run_lock_held(path) -> bool:
