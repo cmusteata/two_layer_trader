@@ -4391,16 +4391,16 @@ def shadowhold_tests(base):
     check("shadow: SPY back above entry on day 5 -> sold at the day-5 close (11-23)", ex[0] == _d.date(2026, 11, 23), str(ex))
     txt = "\n".join(SH.report(d, today=_d.date(2026, 11, 25)))
     check("shadow report: a table with a status per stock, a subtotal per batch and a total",
-          "Kept: status" in txt and "batch" in txt and "ALL" in txt and "STOP 11-19" in txt
-          and "SOLD 12-01 (day 10)" in txt, txt[:600])
+          "Sells" in txt and "batch" in txt and "ALL" in txt and "STOP  11-19" in txt
+          and "SOLD  12-01" in txt, txt[:600])
     txt2 = "\n".join(SH.report(d, {"C": (55.0, "11-23 18:30")}, today=_d.date(2026, 11, 25)))
     check("shadow report: 'now' column with the after-hours price for open positions (closes still decide exits)",
-          "   55.00" in txt2 and "latest 11-23 18:30 ET" in txt2 and "+10.00" in txt2, txt2[:600])
-    check("shadow status: open position on day 7 of 10 (SPY below entry on day 5)", "day 7 of 10, sells 12-01" in txt2, txt2[:600])
+          "(11-23 18:30 ET)" in txt2 and "+10.00" in txt2, txt2[:600])
+    check("shadow status: open position on day 7 of 10 (SPY below entry on day 5)", " 7/10  12-01 |" in txt2, txt2[:600])
     p5_ = {"sym": "Z", "entry": 10.0, "entry_date": "2026-11-16", "spy_entry": 739.95}
     check("shadow status on day 5 before the close: sells today if SPY >= entry level, else day 10",
-          SH._status(p5_, _d.date(2026, 11, 23), closed=False) == "day 5: sells today if SPY >= 739.95, else day 10"
-          and SH._status(p5_, _d.date(2026, 11, 23)) == "day 5 of 10, sells 12-01",
+          SH._status(p5_, _d.date(2026, 11, 23), closed=False) == ("5/5", "today*")
+          and SH._status(p5_, _d.date(2026, 11, 23)) == ("5/10", "12-01"),
           SH._status(p5_, _d.date(2026, 11, 23), closed=False))
 
 

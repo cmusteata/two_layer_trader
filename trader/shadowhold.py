@@ -67,7 +67,8 @@ def _yahoo_bars(syms: list, start: dt.date) -> dict:
     from .universe import quiet
     out = {}
     with quiet():
-        df = yf.download(syms, start=start.isoformat(), interval="1d", progress=False, auto_adjust=False,
+        df = yf.download(syms, start=start.isoformat(), end=(dt.datetime.now(SO.NY).date() + dt.timedelta(days=1)).isoformat(),
+                         interval="1d", progress=False, auto_adjust=False,
                          group_by="ticker")
     for s in syms:
         try:
@@ -76,6 +77,22 @@ def _yahoo_bars(syms: list, start: dt.date) -> dict:
                       for i, r in g.dropna(subset=["Close"]).iterrows()}
         except Exception:
             out[s] = {}
+    # Yahoo's daily bars can lag a day or more (11-23: today and SNDK's 11-20 missing in the evening):
+    # rebuild the last 5 days from regular-hours 5-minute bars where a daily bar is missing.
+    try:
+        with quiet():
+            m5 = yf.download(syms, period="5d", interval="5m", prepost=False, progress=False, auto_adjust=False,
+                             group_by="ticker")
+        for s in syms:
+            g = (m5[s] if len(syms) > 1 else m5).dropna(subset=["Close"])
+            if not len(g):
+                continue
+            g = g.tz_convert(SO.NY)
+            for day, x in g.groupby(g.index.date):
+                if day >= start and day not in out.get(s, {}):
+                    out.setdefault(s, {})[day] = (float(x["Open"].iloc[0]), float(x["Low"].min()), float(x["Close"].iloc[-1]))
+    except Exception:
+        pass
     return out
 
 
@@ -150,11 +167,10 @@ def _nth_day(d0: dt.date, n: int) -> dt.date:
     return d
 
 
-def _status(p: dict, today: dt.date, closed: bool = True) -> str:
-    """'day 3 of 5, sells 11-25' / 'day 6 of 10, sells 12-01' / 'SOLD 11-30 day 5' / 'STOP 11-24'."""
+def _status(p: dict, today: dt.date, closed: bool = True) -> tuple:
+    """(day, sells): ('4/5', '11-24') / ('5/10', '12-01') / ('5/5', 'today*') / ('SOLD', '11-30') / ('STOP', '11-24')."""
     if p.get("exit_date"):
-        w = p.get("exit_why", "")
-        return ("STOP " if w.startswith("stop") else "SOLD ") + p["exit_date"][5:] +             ("" if w.startswith("stop") else f" ({w.split(' close')[0]})")
+        return ("STOP" if p.get("exit_why", "").startswith("stop") else "SOLD"), p["exit_date"][5:]
     d0 = dt.date.fromisoformat(p["entry_date"])
     k, d = 0, d0
     while d < today:
@@ -162,14 +178,14 @@ def _status(p: dict, today: dt.date, closed: bool = True) -> str:
         if trading_day(d):
             k += 1
     if k == SO.HOLD_DAYS and not closed:
-        return f"day {k}: sells today if SPY >= {p.get('spy_entry') or 0:.2f}, else day {SO.EXT_DAYS}"
+        return f"{k}/{SO.HOLD_DAYS}", "today*"
     last = SO.EXT_DAYS if k >= SO.HOLD_DAYS else SO.HOLD_DAYS
-    return f"day {k} of {last}, sells {_nth_day(d0, last).strftime('%m-%d')}"
+    return f"{k}/{last}", _nth_day(d0, last).strftime("%m-%d")
 
 
 def report(d: dict, live: dict | None = None, today: dt.date | None = None, closed: bool | None = None) -> list[str]:
-    """Table per position, subtotal per batch (entry date), total. 'Kept' = last regular-hours close (what the exit
-    rule uses) or the shadow exit; 'Now' = latest price incl. pre/after hours (reference only)."""
+    """Compact table: per batch (entry date) a header, one row per stock, a subtotal; then the total.
+    Kept = last regular-hours close (exit rule) or the shadow exit; Now = incl. pre/after hours (reference)."""
     live = live or {}
     if today is None:
         now_ = dt.datetime.now(SO.NY)
@@ -182,19 +198,14 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
     batches = {}
     for p in d["positions"]:
         batches.setdefault(p["entry_date"], []).append(p)
-    hdr = (f"{'Batch':6} {'Stock':6} {'Qty':>4} {'Entry':>8} {'Sold at':>8} {'Kept':>8} {'Now':>8}  "
-           f"{'Kept: status':42} {'Sold P&L':>9} {'Kept P&L':>9} {'Now P&L':>9} {'Kept-Sold':>10}")
-    rule = "-" * len(hdr)
-    out = [hdr, rule]
+    hdr = f"{'Stock':5} {'Qty':>3} {'Entry':>7} {'Sold':>7} {'Kept':>7} {'Day':>4} {'Sells':>6} |{'Sold$':>7} {'Kept$':>7} {'Now$':>7} {'Diff':>7}"
+    out = [hdr]
     T = [0.0, 0.0, 0.0]
-
-    def row(b, s_, q, e, sp, kp, np_, st, a, k, n):
-        f = lambda v: f"{v:8.2f}" if v else f"{'-':>8}"
-        return (f"{b:6} {s_:6} {q:>4} {f(e)} {f(sp)} {f(kp)} {f(np_)}  {st:42} "
-                f"{a:+9.2f} {k:+9.2f} {n:+9.2f} {k - a:+10.2f}")
+    star = False
     for ed in sorted(batches):
-        B = [0.0, 0.0, 0.0]
         ps = sorted(batches[ed], key=lambda x: x["sym"])
+        B = [0.0, 0.0, 0.0]
+        rows = []
         for p in ps:
             e, q = p["entry"], p["qty"]
             sp = p.get("sold_px") or e
@@ -203,19 +214,25 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
             a, k, n = (sp - e) * q, (kp - e) * q, (npx - e) * q
             for X in (B, T):
                 X[0] += a; X[1] += k; X[2] += n
-            out.append(row(ed[5:], p["sym"], q, e, p.get("sold_px"), kp, npx, _status(p, today, closed), a, k, n))
+            day, sells = _status(p, today, closed)
+            star = star or sells.endswith("*")
+            rows.append(f"{p['sym']:5} {q:>3} {e:7.2f} {sp:7.2f} {kp:7.2f} {day:>4} {sells:>6} |"
+                        f"{a:+7.2f} {k:+7.2f} {n:+7.2f} {k - a:+7.2f}")
         done = all(p.get("exit_date") for p in ps)
-        out.append(f"{'':6} {'batch':6} {'':>4} {'':>8} {'':>8} {'':>8} {'':>8}  "
-                   f"{('FINISHED' if done else 'open'):42} {B[0]:+9.2f} {B[1]:+9.2f} {B[2]:+9.2f} {B[1] - B[0]:+10.2f}")
-        out.append(rule)
-    out.append(f"{'ALL':6} {'':6} {'':>4} {'':>8} {'':>8} {'':>8} {'':>8}  {'':42} "
-               f"{T[0]:+9.2f} {T[1]:+9.2f} {T[2]:+9.2f} {T[1] - T[0]:+10.2f}")
+        spy_e = ps[0].get("spy_entry")
+        out.append(f"-- {ed[5:]} " + (f"SPY {spy_e:.2f} " if spy_e else "") + ("FINISHED " if done else "")
+                   + "-" * 40)
+        out += rows
+        out.append(f"{'':5} {'':>3} {'':>7} {'':>7} {'':>7} {'':>4} {'batch':>6} |"
+                   f"{B[0]:+7.2f} {B[1]:+7.2f} {B[2]:+7.2f} {B[1] - B[0]:+7.2f}")
+    out.append("=" * len(hdr))
+    out.append(f"{'ALL':5} {'':>3} {'':>7} {'':>7} {'':>7} {'':>4} {'':>6} |"
+               f"{T[0]:+7.2f} {T[1]:+7.2f} {T[2]:+7.2f} {T[1] - T[0]:+7.2f}")
     when = max((v[1] for v in live.values()), default=None)
-    out.append("")
-    out.append("Kept = last regular-hours close (what the exit rule uses), or the shadow exit price once sold.")
-    out.append("Now  = latest price incl. pre/after hours" + (f" (Yahoo, latest {when} ET, ~15 min late)" if when else "")
-               + "; reference only.")
-    out.append("Kept-Sold > 0: keeping would have been better than selling; < 0: selling was better.")
+    out.append("Kept = regular-hours close (exit rule) or shadow exit; Now$ incl. pre/after hours"
+               + (f" ({when} ET)" if when else "") + "; Diff = Kept$ - Sold$ (< 0: selling was better).")
+    if star:
+        out.append("* sells today if SPY closes >= the batch's SPY level, else on day 10.")
     return out
 
 

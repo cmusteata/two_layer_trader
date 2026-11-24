@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.23-r126)
+# Two-Layer Trader: Handoff (version 2026.11.23-r127)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 

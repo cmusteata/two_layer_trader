@@ -1,5 +1,8 @@
 # Changelog
 
+## r127 (2026-11-23)
+(User) `shadowhold` table made compact (78 columns): one header line per batch with its SPY level, per stock entry / sold / kept price, day ("4/5", "5/10") and sell date, Sold$ / Kept$ / Now$ / Diff; batch subtotal and total. Fix: Yahoo daily bars lagged (11-23 evening: today and SNDK's 11-20 missing, so marks fell back to 11-20); missing days of the last 5 are rebuilt from regular-hours 5-minute bars. Tests: 455/455.
+
 ## r126 (2026-11-23)
 (User) Research record, no trading change: after the sell-off buys (15:50) the trader logs `selloff_beta`: for the day's top 20 losers the % move, 60-day beta vs SPY and own-news part (move - beta x SPY move), plus the 5 highest-beta of the 20 (the unproven alternative from `beta_pick.out`) and their prices; the bought positions get `beta` / `own_pct`. Yahoo daily bars, after the orders, any error only skips the record (`selloff_beta_error`). `shadowhold` is now a table (per stock: entry, sold at, kept, now, status such as "day 4 of 5, sells 11-24" or "day 5: sells today if SPY >= x, else day 10"; subtotal per batch; total; Kept-Sold column), and exits are taken only on completed days (before 16:15 ET today's bar only marks the price). Tests: 455/455 (5 new).
 
