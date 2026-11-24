@@ -1,5 +1,8 @@
 # Changelog
 
+## r131 (2026-11-24)
+(User) `shadowhold --verbose`: a Beta column and a beta mark next to high-beta stocks (beta >= 1.5 vs SPY, 60 daily returns before the purchase date; the research cut, unproven). Stored once per position in shadow_hold.json (Yahoo bars; positions copied by `close` keep the trader's own beta when it has one). Tests: 457/457.
+
 ## r130 (2026-11-24)
 (User) `shadowhold` uses Yahoo only (closes and the current price, 5-minute bars incl. pre/after hours). It no longer opens its own Robinhood session, so it can never refresh or prompt the login the live trader shares (risk of a stuck login like 11-23). The `selloff_beta` record keeps Robinhood daily bars (inside the trader's own session). Tests: 456/456.
 

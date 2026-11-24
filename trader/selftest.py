@@ -4389,6 +4389,31 @@ def shadowhold_tests(base):
     p5 = dict(P["C"]); p5.pop("mark", None)
     ex = SH.replay(p5, {dd: (50, 49, 51.0) for dd in days}, spy_up(None, None)["SPY"])
     check("shadow: SPY back above entry on day 5 -> sold at the day-5 close (11-23)", ex[0] == _d.date(2026, 11, 23), str(ex))
+    def _bl(syms, start):                           # before purchase: A moves 2x SPY, C 0.5x SPY
+        out_ = {"SPY": {}, "A": {}, "C": {}}
+        x, lv, a_, c_ = _d.date(2026, 8, 3), 100.0, 10.0, 50.0
+        i = 0
+        while x < _d.date(2026, 11, 16):
+            if x.weekday() < 5:
+                r = 0.01 if i % 2 else -0.008
+                lv, a_, c_ = lv * (1 + r), a_ * (1 + 2 * r), c_ * (1 + 0.5 * r)
+                out_["SPY"][x], out_["A"][x], out_["C"][x] = (lv, lv, lv), (a_, a_, a_), (c_, c_, c_)
+                i += 1
+            x += _d.timedelta(days=1)
+        return out_
+    _g = [dict(p_) for p_ in d["positions"]]
+    for p_ in _g:
+        p_.pop("beta", None)
+    SH._add_betas(_g, _bl)
+    _B = {p_["sym"]: p_.get("beta") for p_ in _g}
+    _dv = {"positions": [dict(p_, beta=_B[p_["sym"]]) for p_ in d["positions"]]}
+    _v = "\n".join(SH.report(_dv, {}, today=_d.date(2026, 11, 25), verbose=True)).splitlines()
+    _ra = [x for x in _v if x.strip().startswith("A ")]
+    _rc = [x for x in _v if x.strip().startswith("C ")]
+    check("shadowhold (r131): beta at purchase stored once; high-beta stocks marked in --verbose",
+          _B["A"] is not None and abs(_B["A"] - 2) < 0.05 and _B["C"] is not None and _B["C"] < 1.5
+          and _B["B"] is None and _ra and _ra[0].split()[1] == SH.BMARK and "2.00" in _ra[0]
+          and _rc and _rc[0].split()[1] != SH.BMARK, str((_B, _ra, _rc)))
     txt = "\n".join(SH.report(d, {"C": (55.0, "11-23 18:30")}, today=_d.date(2026, 11, 25)))
     _lines = [x for x in txt.splitlines() if x.startswith("11-16")]
     check("shadow report (default): one line per batch (SPY level, stocks, day 7/10, sell date, Sold/Kept/Now/Diff) "

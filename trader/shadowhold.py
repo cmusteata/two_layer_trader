@@ -13,6 +13,9 @@ from . import selloff as SO
 from .common import ROOT, read_json, trading_day, write_json
 
 FILE = ROOT / "data" / "live" / "shadow_hold.json"
+import sys as _sys
+BMARK = "β" if (getattr(_sys.stdout, "encoding", "") or "").lower().startswith("utf") else "b"
+HIGH_BETA = 1.5          # (r131) marked in --verbose; beta >= 1.5 was the research cut (unproven edge, HANDOFF)
 
 
 def load(path=None) -> dict:
@@ -33,7 +36,8 @@ def record_close(state_positions: dict, today: dt.date, path=None, spy_close=Non
             continue
         spy_e = p.get("spy_entry") or (spy_close(SO.entry_date(p["at"])) if spy_close else None)
         d["positions"].append({"sym": s, "qty": p.get("qty"), "entry": p["entry"], "entry_date": ed,
-                               "spy_entry": spy_e, "sold_date": today.isoformat(), "sold_px": None})
+                               "spy_entry": spy_e, "sold_date": today.isoformat(), "sold_px": None,
+                               **({"beta": p["beta"]} if p.get("beta") is not None else {})})
         n += 1
     write_json(path, d)
     return n
@@ -105,7 +109,22 @@ def _sold_prices(journal_rows) -> dict:
     return out
 
 
-def update(path=None, loader=None, journal_rows=None, now=None) -> dict:
+def _add_betas(positions: list, loader) -> None:
+    """(r131) Beta vs SPY at purchase (60 daily returns before the entry date), stored once per position."""
+    need = [p for p in positions if "beta" not in p]
+    if not need:
+        return
+    try:
+        start = min(dt.date.fromisoformat(p["entry_date"]) for p in need) - dt.timedelta(days=130)
+        bars = loader(sorted({p["sym"] for p in need} | {"SPY"}), start)
+        for p in need:
+            b = SO.betas_from_daily(bars, [p["sym"]], dt.date.fromisoformat(p["entry_date"])).get(p["sym"])
+            p["beta"] = round(b, 2) if b is not None else None
+    except Exception:
+        pass                                              # retried next run
+
+
+def update(path=None, loader=None, journal_rows=None, now=None, beta_loader=None) -> dict:
     path = path or FILE
     d = load(path)
     if journal_rows is None:
@@ -118,6 +137,7 @@ def update(path=None, loader=None, journal_rows=None, now=None) -> dict:
     for p in d["positions"]:
         if p.get("sold_px") is None:
             p["sold_px"] = sold.get((p["sym"], p["sold_date"]))
+    _add_betas(d["positions"], beta_loader or loader or _yahoo_bars)
     todo = [p for p in d["positions"] if not p.get("exit_date")]
     if todo:
         start = min(dt.date.fromisoformat(p["entry_date"]) for p in todo)
@@ -260,7 +280,7 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
         out.append(f"Batch bought {_dow(ed)}: {len(ps)} stocks, SPY at purchase "
                    + (f"{spy_e:.2f}" if spy_e else "unknown") + f", sold by you {_dow(ps[0]['sold_date'])}")
         out.append(f"  Status: {_batch_text(ps, today, closed)}")
-        h = (f"  {'Stock':<6} {'Shares':>6}  {'Bought at':>10} {'Sold at':>10} {'Kept':>10} {'Now':>10}   "
+        h = (f"  {'Stock':<7} {'Beta':>5} {'Shares':>6}  {'Bought at':>10} {'Sold at':>10} {'Kept':>10} {'Now':>10}   "
              f"{'Sold P&L':>9} {'Kept P&L':>9} {'Now P&L':>9} {'Kept - Sold':>11}  Kept position")
         out += [h, "  " + "-" * (len(h) - 2)]
         for p, a, k, n, kp, npx in rows:
@@ -268,9 +288,11 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
             if p.get("exit_date"):
                 st = ("stopped out " if p.get("exit_why", "").startswith("stop") else "sold ") + _dow(p["exit_date"])
             sold_at = p.get("sold_px") or p["entry"]
-            out.append(f"  {p['sym']:<6} {p['qty']:>6}  {p['entry']:>10.2f} {sold_at:>10.2f} "
+            bt = p.get("beta")
+            nm = p["sym"] + (" " + BMARK if bt is not None and bt >= HIGH_BETA else "")
+            out.append(f"  {nm:<7} {(f'{bt:.2f}' if bt is not None else '-'):>5} {p['qty']:>6}  {p['entry']:>10.2f} {sold_at:>10.2f} "
                        f"{kp:>10.2f} {npx:>10.2f}   {a:>+9.2f} {k:>+9.2f} {n:>+9.2f} {k - a:>+11.2f}  {st}")
-        out.append(f"  {'Batch total':<60}   {B[0]:>+9.2f} {B[1]:>+9.2f} {B[2]:>+9.2f} {B[1] - B[0]:>+11.2f}")
+        out.append(f"  {'Batch total':<67}   {B[0]:>+9.2f} {B[1]:>+9.2f} {B[2]:>+9.2f} {B[1] - B[0]:>+11.2f}")
     if not verbose:
         out.append("-" * len(hdr))
         n_all = sum(len(v) for v in batches.values())
@@ -278,7 +300,7 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
                    f"{T[0]:+9.2f} {T[1]:+9.2f} {T[2]:+9.2f} {T[1] - T[0]:+9.2f}")
     else:
         out.append("")
-        out.append(f"  {'ALL BATCHES':<60}   {T[0]:>+9.2f} {T[1]:>+9.2f} {T[2]:>+9.2f} {T[1] - T[0]:>+11.2f}")
+        out.append(f"  {'ALL BATCHES':<67}   {T[0]:>+9.2f} {T[1]:>+9.2f} {T[2]:>+9.2f} {T[1] - T[0]:>+11.2f}")
     when = max((v[1] for v in live.values()), default=None)
     out.append("")
     out.append("Sold = what your sale got. Kept = if held: last regular-hours close (what the exit rule uses), "
@@ -287,7 +309,10 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
                + ". Diff (Kept - Sold) < 0: selling was better.")
     if star:
         out.append("* sells at today's close if SPY closes >= the batch's SPY level, else on day 10.")
-    if not verbose:
+    if verbose:
+        out.append(f"{BMARK} = high beta (>= {HIGH_BETA} vs SPY, 60 days before purchase). Research: high-beta picks "
+                   "did a bit better, not proven (t 1.5).")
+    else:
         out.append("Per stock: python -m trader shadowhold --verbose")
     return out
 
