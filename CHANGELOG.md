@@ -1,5 +1,8 @@
 # Changelog
 
+## r129 (2026-11-23)
+(User) `shadowhold` default view: one line per batch (SPY level, stocks, day, sell date, Sold $ / Kept $ / Now $ / Diff) and a total; `shadowhold --verbose`: per batch a status sentence (e.g. "day 4 of 5: sells at the close on Tue 11-24 if SPY closes >= 732.44, otherwise holds to day 10 (Wed 12-02)") and a readable row per stock. Data (user): closes are static, they come from Yahoo daily bars (5-minute fill when the daily bar lags); Robinhood gives only the current price of each stock (latest trade incl. pre/after hours) when `shadowhold` runs. The `selloff_beta` record keeps Robinhood daily bars (r128). Tests: 456/456.
+
 ## r128 (2026-11-23)
 (User: why Yahoo instead of Robinhood?) Robinhood first, Yahoo only as fallback: `shadowhold` reads split-adjusted regular-hours daily bars (`RobinhoodBroker.daily_bars`, new) and the latest trade incl. pre/after hours from the raw quote, over a read-only session like `mag7`; the `selloff_beta` record (r126) takes its betas from Robinhood daily bars over the trader's own connection (`source` field). Robinhood publishes the day bar late (11-23 evening an interpolated placeholder): missing recent days are rebuilt from regular-hours 5-minute bars (only the missing days, 5 symbols per call, under the 1 MB answer limit). The liquidity list stays on Yahoo (1,500 stocks in one download). Tests: 457/457 (2 new).
 

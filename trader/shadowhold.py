@@ -158,29 +158,24 @@ def _yahoo_live(syms: list) -> dict:
     return out
 
 
-def _rh_sources():
-    """(r128) Robinhood first (official split-adjusted daily closes, live quotes incl. extended hours), read-only
-    session like `mag7`. Returns (bars_loader, live_loader) or None when Robinhood is not reachable."""
+def _rh_live(syms: list) -> dict:
+    """(r129) Current price of each stock from Robinhood: the latest trade incl. pre/after hours, from the raw quote
+    (read-only session like `mag7`; no stale filter, reference only). Closes come from Yahoo (static prices)."""
     from .common import load_config
-    from .robinhood import RobinhoodBroker
+    from .robinhood import PRICE_TIME_PAIRS, RobinhoodBroker, _num, _parse_time, _walk_ctx
     b = RobinhoodBroker(load_config())
-
-    def live(syms):
-        """Latest trade incl. pre/after hours from the raw quote (no stale filter: reference only)."""
-        from .robinhood import PRICE_TIME_PAIRS, _num, _parse_time, _walk_ctx
-        out = {}
-        syms = list(syms)
-        for k in range(0, len(syms), 20):
-            data = b.raw_quote(syms[k:k + 20])
-            for d_, sym, path in _walk_ctx(data):
-                if sym not in syms or "close" in path.lower():
-                    continue
-                for key, tkey in PRICE_TIME_PAIRS:
-                    v, ts = _num(d_, [key]), _parse_time(d_.get(tkey)) if d_.get(tkey) else None
-                    if v and ts and (sym not in out or ts > out[sym][2]):
-                        out[sym] = (float(v), dt.datetime.fromtimestamp(ts, SO.NY).strftime("%m-%d %H:%M"), ts)
-        return {s_: v[:2] for s_, v in out.items()}
-    return b.daily_bars, live
+    out = {}
+    syms = list(syms)
+    for k in range(0, len(syms), 20):
+        data = b.raw_quote(syms[k:k + 20])
+        for d_, sym, path in _walk_ctx(data):
+            if sym not in syms or "close" in path.lower():
+                continue
+            for key, tkey in PRICE_TIME_PAIRS:
+                v, ts = _num(d_, [key]), _parse_time(d_.get(tkey)) if d_.get(tkey) else None
+                if v and ts and (sym not in out or ts > out[sym][2]):
+                    out[sym] = (float(v), dt.datetime.fromtimestamp(ts, SO.NY).strftime("%m-%d %H:%M"), ts)
+    return {s_: v[:2] for s_, v in out.items()}
 
 
 def _nth_day(d0: dt.date, n: int) -> dt.date:
@@ -208,9 +203,44 @@ def _status(p: dict, today: dt.date, closed: bool = True) -> tuple:
     return f"{k}/{last}", _nth_day(d0, last).strftime("%m-%d")
 
 
-def report(d: dict, live: dict | None = None, today: dt.date | None = None, closed: bool | None = None) -> list[str]:
-    """Compact table: per batch (entry date) a header, one row per stock, a subtotal; then the total.
-    Kept = last regular-hours close (exit rule) or the shadow exit; Now = incl. pre/after hours (reference)."""
+def _dow(d) -> str:
+    d = dt.date.fromisoformat(d) if isinstance(d, str) else d
+    return d.strftime("%a %m-%d")
+
+
+def _batch_text(ps: list, today: dt.date, closed: bool) -> str:
+    """Readable status of a batch (positions bought the same day)."""
+    open_ = [p for p in ps if not p.get("exit_date")]
+    if not open_:
+        return f"finished: last position sold {_dow(max(p['exit_date'] for p in ps))}"
+    p = open_[0]
+    d0 = dt.date.fromisoformat(p["entry_date"])
+    day, _ = _status(p, today, closed)
+    k = int(day.split("/")[0])
+    lvl = f"{p['spy_entry']:.2f}" if p.get("spy_entry") else "its level at purchase"
+    d5, d10 = _nth_day(d0, SO.HOLD_DAYS), _nth_day(d0, SO.EXT_DAYS)
+    if k < SO.HOLD_DAYS:
+        return (f"day {k} of {SO.HOLD_DAYS}: sells at the close on {_dow(d5)} if SPY closes >= {lvl}, "
+                f"otherwise holds to day {SO.EXT_DAYS} ({_dow(d10)})")
+    if k == SO.HOLD_DAYS and not closed:
+        return (f"day {k}: sells at today's close if SPY closes >= {lvl}, "
+                f"otherwise holds to day {SO.EXT_DAYS} ({_dow(d10)})")
+    return f"day {k} of {SO.EXT_DAYS}: SPY was below {lvl} on day {SO.HOLD_DAYS}, sells at the close on {_dow(d10)}"
+
+
+def _pnl(p: dict, live: dict) -> tuple:
+    """(sold $, kept $, now $, kept price, now price)."""
+    e, q = p["entry"], p["qty"]
+    sp = p.get("sold_px") or e
+    kp = p.get("exit_px") or p.get("mark") or e
+    npx = kp if p.get("exit_date") else ((live.get(p["sym"]) or (None,))[0] or kp)
+    return (sp - e) * q, (kp - e) * q, (npx - e) * q, kp, npx
+
+
+def report(d: dict, live: dict | None = None, today: dt.date | None = None, closed: bool | None = None,
+           verbose: bool = False) -> list[str]:
+    """Default: one line per batch (entry date) and the total. verbose: per batch a status sentence and a
+    readable table per stock. Kept = last regular-hours close (exit rule) or the shadow exit; Now = current price."""
     live = live or {}
     if today is None:
         now_ = dt.datetime.now(SO.NY)
@@ -223,66 +253,80 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
     batches = {}
     for p in d["positions"]:
         batches.setdefault(p["entry_date"], []).append(p)
-    hdr = f"{'Stock':5} {'Qty':>3} {'Entry':>7} {'Sold':>7} {'Kept':>7} {'Day':>4} {'Sells':>6} |{'Sold$':>7} {'Kept$':>7} {'Now$':>7} {'Diff':>7}"
-    out = [hdr]
-    T = [0.0, 0.0, 0.0]
-    star = False
+    out, T, star = [], [0.0, 0.0, 0.0], False
+    hdr = (f"{'Batch':6} {'SPY lvl':>8} {'Stocks':>6} {'Day':>5} {'Sells':>7} |"
+           f"{'Sold $':>9} {'Kept $':>9} {'Now $':>9} {'Diff':>9}")
+    if not verbose:
+        out += [hdr, "-" * len(hdr)]
     for ed in sorted(batches):
         ps = sorted(batches[ed], key=lambda x: x["sym"])
         B = [0.0, 0.0, 0.0]
         rows = []
         for p in ps:
-            e, q = p["entry"], p["qty"]
-            sp = p.get("sold_px") or e
-            kp = p.get("exit_px") or p.get("mark") or e
-            npx = kp if p.get("exit_date") else ((live.get(p["sym"]) or (None,))[0] or kp)
-            a, k, n = (sp - e) * q, (kp - e) * q, (npx - e) * q
+            a, k, n, kp, npx = _pnl(p, live)
             for X in (B, T):
                 X[0] += a; X[1] += k; X[2] += n
-            day, sells = _status(p, today, closed)
-            star = star or sells.endswith("*")
-            rows.append(f"{p['sym']:5} {q:>3} {e:7.2f} {sp:7.2f} {kp:7.2f} {day:>4} {sells:>6} |"
-                        f"{a:+7.2f} {k:+7.2f} {n:+7.2f} {k - a:+7.2f}")
-        done = all(p.get("exit_date") for p in ps)
+            rows.append((p, a, k, n, kp, npx))
         spy_e = ps[0].get("spy_entry")
-        out.append(f"-- {ed[5:]} " + (f"SPY {spy_e:.2f} " if spy_e else "") + ("FINISHED " if done else "")
-                   + "-" * 40)
-        out += rows
-        out.append(f"{'':5} {'':>3} {'':>7} {'':>7} {'':>7} {'':>4} {'batch':>6} |"
-                   f"{B[0]:+7.2f} {B[1]:+7.2f} {B[2]:+7.2f} {B[1] - B[0]:+7.2f}")
-    out.append("=" * len(hdr))
-    out.append(f"{'ALL':5} {'':>3} {'':>7} {'':>7} {'':>7} {'':>4} {'':>6} |"
-               f"{T[0]:+7.2f} {T[1]:+7.2f} {T[2]:+7.2f} {T[1] - T[0]:+7.2f}")
+        open_ = [p for p in ps if not p.get("exit_date")]
+        if not verbose:
+            day, sells = _status(open_[0], today, closed) if open_ else ("done", max(p["exit_date"] for p in ps)[5:])
+            star = star or sells.endswith("*")
+            lvl = f"{spy_e:.2f}" if spy_e else "-"
+            out.append(f"{ed[5:]:6} {lvl:>8} {len(ps):>6} {day:>5} {sells:>7} |"
+                       f"{B[0]:+9.2f} {B[1]:+9.2f} {B[2]:+9.2f} {B[1] - B[0]:+9.2f}")
+            continue
+        out.append("")
+        out.append(f"Batch bought {_dow(ed)}: {len(ps)} stocks, SPY at purchase "
+                   + (f"{spy_e:.2f}" if spy_e else "unknown") + f", sold by you {_dow(ps[0]['sold_date'])}")
+        out.append(f"  Status: {_batch_text(ps, today, closed)}")
+        h = (f"  {'Stock':<6} {'Shares':>6}  {'Bought at':>10} {'Sold at':>10} {'Kept':>10} {'Now':>10}   "
+             f"{'Sold P&L':>9} {'Kept P&L':>9} {'Now P&L':>9} {'Kept - Sold':>11}  Kept position")
+        out += [h, "  " + "-" * (len(h) - 2)]
+        for p, a, k, n, kp, npx in rows:
+            st = "open"
+            if p.get("exit_date"):
+                st = ("stopped out " if p.get("exit_why", "").startswith("stop") else "sold ") + _dow(p["exit_date"])
+            sold_at = p.get("sold_px") or p["entry"]
+            out.append(f"  {p['sym']:<6} {p['qty']:>6}  {p['entry']:>10.2f} {sold_at:>10.2f} "
+                       f"{kp:>10.2f} {npx:>10.2f}   {a:>+9.2f} {k:>+9.2f} {n:>+9.2f} {k - a:>+11.2f}  {st}")
+        out.append(f"  {'Batch total':<60}   {B[0]:>+9.2f} {B[1]:>+9.2f} {B[2]:>+9.2f} {B[1] - B[0]:>+11.2f}")
+    if not verbose:
+        out.append("-" * len(hdr))
+        n_all = sum(len(v) for v in batches.values())
+        out.append(f"{'ALL':6} {'':>8} {n_all:>6} {'':>5} {'':>7} |"
+                   f"{T[0]:+9.2f} {T[1]:+9.2f} {T[2]:+9.2f} {T[1] - T[0]:+9.2f}")
+    else:
+        out.append("")
+        out.append(f"  {'ALL BATCHES':<60}   {T[0]:>+9.2f} {T[1]:>+9.2f} {T[2]:>+9.2f} {T[1] - T[0]:>+11.2f}")
     when = max((v[1] for v in live.values()), default=None)
-    out.append("Kept = regular-hours close (exit rule) or shadow exit; Now$ incl. pre/after hours"
-               + (f" ({when} ET)" if when else "") + "; Diff = Kept$ - Sold$ (< 0: selling was better).")
+    out.append("")
+    out.append("Sold = what your sale got. Kept = if held: last regular-hours close (what the exit rule uses), "
+               "or the shadow exit once sold.")
+    out.append("Now = current price" + (f" (latest {when} ET, incl. pre/after hours)" if when else "")
+               + ". Diff (Kept - Sold) < 0: selling was better.")
     if star:
-        out.append("* sells today if SPY closes >= the batch's SPY level, else on day 10.")
+        out.append("* sells at today's close if SPY closes >= the batch's SPY level, else on day 10.")
+    if not verbose:
+        out.append("Per stock: python -m trader shadowhold --verbose")
     return out
 
 
 def cli(argv=None, live_loader=None):
+    argv = argv or []
+    verbose = any(a in ("--verbose", "-v") for a in argv)
     print("Shadow hold: sell-off positions sold by hand, followed as if kept (research only)")
-    src, bars_loader = "Robinhood", None
-    try:
-        bars_loader, live_loader_rh = _rh_sources()
-        live_loader = live_loader or live_loader_rh
-    except (SystemExit, Exception) as e:
-        src = f"Yahoo (Robinhood not reachable: {str(e)[:60]})"
-    try:
-        d = update(loader=bars_loader)
-    except Exception as e:
-        if bars_loader is None:
-            raise
-        src = f"Yahoo (Robinhood bars failed: {str(e)[:60]})"
-        d = update()
+    d = update()                                          # closes: Yahoo (static prices)
     syms = sorted({p["sym"] for p in d["positions"] if not p.get("exit_date")})
     live = {}
     if syms:
         try:
-            live = (live_loader or _yahoo_live)(syms)
-        except Exception as e:
-            print(f"(latest prices unavailable: {str(e)[:80]})")
-    for ln in report(d, live):
+            live = (live_loader or _rh_live)(syms)        # current prices: Robinhood
+        except (SystemExit, Exception) as e:
+            print(f"(Robinhood not reachable: {str(e)[:60]}; current prices from Yahoo, ~15 min late)")
+            try:
+                live = _yahoo_live(syms)
+            except Exception:
+                live = {}
+    for ln in report(d, live, verbose=verbose):
         print(ln)
-    print(f"Prices: {src}.")

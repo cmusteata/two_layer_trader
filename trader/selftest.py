@@ -4389,14 +4389,18 @@ def shadowhold_tests(base):
     p5 = dict(P["C"]); p5.pop("mark", None)
     ex = SH.replay(p5, {dd: (50, 49, 51.0) for dd in days}, spy_up(None, None)["SPY"])
     check("shadow: SPY back above entry on day 5 -> sold at the day-5 close (11-23)", ex[0] == _d.date(2026, 11, 23), str(ex))
-    txt = "\n".join(SH.report(d, today=_d.date(2026, 11, 25)))
-    check("shadow report: a table with a status per stock, a subtotal per batch and a total",
-          "Sells" in txt and "batch" in txt and "ALL" in txt and "STOP  11-19" in txt
-          and "SOLD  12-01" in txt, txt[:600])
-    txt2 = "\n".join(SH.report(d, {"C": (55.0, "11-23 18:30")}, today=_d.date(2026, 11, 25)))
-    check("shadow report: 'now' column with the after-hours price for open positions (closes still decide exits)",
-          "(11-23 18:30 ET)" in txt2 and "+10.00" in txt2, txt2[:600])
-    check("shadow status: open position on day 7 of 10 (SPY below entry on day 5)", " 7/10  12-01 |" in txt2, txt2[:600])
+    txt = "\n".join(SH.report(d, {"C": (55.0, "11-23 18:30")}, today=_d.date(2026, 11, 25)))
+    _lines = [x for x in txt.splitlines() if x.startswith("11-16")]
+    check("shadow report (default): one line per batch (SPY level, stocks, day 7/10, sell date, Sold/Kept/Now/Diff) "
+          "and a total; Now uses the current price",
+          len(_lines) == 1 and "100.00" in _lines[0] and " 7/10   12-01 |" in _lines[0] and "ALL" in txt
+          and "(latest 11-23 18:30 ET" in txt and "--verbose" in txt, txt[:700])
+    txt2 = "\n".join(SH.report(d, {"C": (55.0, "11-23 18:30")}, today=_d.date(2026, 11, 25), verbose=True))
+    check("shadow report (--verbose): per batch a status sentence and a row per stock (stopped out / sold / open)",
+          "Batch bought Mon 11-16: 3 stocks, SPY at purchase 100.00" in txt2
+          and "day 7 of 10: SPY was below 100.00 on day 5, sells at the close on Tue 12-01" in txt2
+          and "stopped out Thu 11-19" in txt2 and "sold Tue 12-01" in txt2 and "+10.00" in txt2
+          and "ALL BATCHES" in txt2, txt2[:900])
     import random as _rnd
     _rnd.seed(3)
     _days = [_d.date(2026, 8, 3) + _d.timedelta(days=k) for k in range(120)]
