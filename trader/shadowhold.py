@@ -118,6 +118,33 @@ def _yahoo_bars(syms: list, start: dt.date) -> dict:
     return out
 
 
+def rule_closed(lines) -> list:
+    """(r136, user) Setup positions the trader closed by its own rule (learn_trades.jsonl rows with ekind gapdown /
+    selloff, not 'closed by you'), as finished shadow positions (Kept = Sold), so every batch is listed."""
+    import json
+    out = []
+    for x in lines:
+        try:
+            r = json.loads(x)
+        except ValueError:
+            continue
+        if r.get("status") != "closed" or r.get("ekind") not in (SO.EKIND, GD_KIND) or r.get("exit") is None:
+            continue
+        if "closed by you" in str(r.get("why", "")):
+            continue
+        try:
+            ts = float(str(r.get("id", "")).rsplit("-", 1)[1])
+            ed = SO.entry_date(ts).isoformat()
+            cd = dt.datetime.fromisoformat(str(r["closed"])).astimezone(SO.NY).date().isoformat()
+        except (IndexError, ValueError, KeyError, TypeError):
+            continue
+        out.append({"sym": r["ticker"], "qty": r.get("qty"), "entry": r["entry"], "entry_date": ed,
+                    "spy_entry": None, "sold_date": cd, "sold_px": r["exit"], "exit_date": cd, "exit_px": r["exit"],
+                    "exit_why": str(r.get("why", "")), "by": "trader",
+                    **({"kind": GD_KIND} if r.get("ekind") == GD_KIND else {})})
+    return out
+
+
 def _journal_closes(lines) -> list:
     """(r135) Journal rows of manual closes. Was a match on '"closed by you"' (with quotes), which missed the
     real text 'closed by you (python -m trader close)', so new sale prices stayed empty."""
@@ -287,15 +314,16 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
         return ["No positions in the shadow hold (filled when `python -m trader close` sells sell-off or gap-down positions)."]
     batches = {}
     for p in d["positions"]:
-        batches.setdefault((p["entry_date"], p.get("kind", "selloff")), []).append(p)
+        batches.setdefault((p["entry_date"], p.get("kind", "selloff"), p.get("by", "you")), []).append(p)
     out, T, star = [], [0.0, 0.0, 0.0], False
-    hdr = (f"{'Batch':8} {'SPY lvl':>8} {'Stocks':>6} {'Day':>5} {'Sells':>7} |"
+    hdr = (f"{'Batch':8} {'By':4} {'SPY lvl':>8} {'Stocks':>6} {'Day':>5} {'Sells':>7} |"
            f"{'Sold $':>9} {'Kept $':>9} {'Now $':>9} {'Diff':>9}")
     if not verbose:
         out += [hdr, "-" * len(hdr)]
-    for ed, kind in sorted(batches):
-        ps = sorted(batches[(ed, kind)], key=lambda x: x["sym"])
+    for ed, kind, by in sorted(batches):
+        ps = sorted(batches[(ed, kind, by)], key=lambda x: x["sym"])
         gd = kind == GD_KIND
+        rule = by == "trader"
         B = [0.0, 0.0, 0.0]
         rows = []
         for p in ps:
@@ -309,12 +337,14 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
             day, sells = _status(open_[0], today, closed) if open_ else ("done", max(p["exit_date"] for p in ps)[5:])
             star = star or sells.endswith("*")
             lvl = f"{spy_e:.2f}" if spy_e else "-"
-            out.append(f"{ed[5:] + (' GD' if gd else ' SO'):8} {lvl:>8} {len(ps):>6} {day:>5} {sells:>7} |"
+            out.append(f"{ed[5:] + (' GD' if gd else ' SO'):8} {('rule' if rule else 'you'):4} {lvl:>8} {len(ps):>6} {day:>5} {sells:>7} |"
                        f"{B[0]:+9.2f} {B[1]:+9.2f} {B[2]:+9.2f} {B[1] - B[0]:+9.2f}")
             continue
         out.append("")
         out.append(f"{'Gap-down' if gd else 'Sell-off'} batch bought {_dow(ed)}: {len(ps)} stocks, SPY at purchase "
-                   + (f"{spy_e:.2f}" if spy_e else "unknown") + f", sold by you {_dow(ps[0]['sold_date'])}")
+                   + (f"{spy_e:.2f}" if spy_e else "unknown")
+                   + (f", sold by the trader's rule {_dow(max(p['sold_date'] for p in ps))} (Kept = Sold)" if rule
+                      else f", sold by you {_dow(ps[0]['sold_date'])}"))
         out.append(f"  Status: {_batch_text(ps, today, closed)}")
         h = (f"  {'Stock':<7} {'Beta':>5} {'Shares':>6}  {'Bought at':>10} {'Sold at':>10} {'Kept':>10} {'Now':>10}   "
              f"{'Sold P&L':>9} {'Kept P&L':>9} {'Now P&L':>9} {'Kept - Sold':>11}  Kept position")
@@ -332,7 +362,7 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
     if not verbose:
         out.append("-" * len(hdr))
         n_all = sum(len(v) for v in batches.values())
-        out.append(f"{'ALL':8} {'':>8} {n_all:>6} {'':>5} {'':>7} |"
+        out.append(f"{'ALL':8} {'':4} {'':>8} {n_all:>6} {'':>5} {'':>7} |"
                    f"{T[0]:+9.2f} {T[1]:+9.2f} {T[2]:+9.2f} {T[1] - T[0]:+9.2f}")
     else:
         out.append("")
@@ -348,6 +378,7 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
                    "gap-down (GD) sells at 15:55.")
     if not verbose:
         out.append("SO = sell-off batch (5 days, 10 if SPY is still below its level), GD = gap-down (sold 15:55 the same day).")
+        out.append("By: you = sold by you, followed as if kept; rule = sold by the trader's own rule (Kept = Sold).")
     if verbose:
         out.append(f"{BMARK} = high beta (>= {HIGH_BETA} vs SPY, 60 days before purchase). Research: high-beta picks "
                    "did a bit better, not proven (t 1.5).")
@@ -361,8 +392,15 @@ def cli(argv=None, live_loader=None):
     shared login is never refreshed or prompted by this command."""
     argv = argv or []
     verbose = any(a in ("--verbose", "-v") for a in argv)
-    print("Shadow hold: sell-off positions sold by hand, followed as if kept (research only)")
+    print("Shadow hold: every closed setup batch; the ones you sold are followed as if kept (research only)")
     d = update()                                          # closes: Yahoo (static prices)
+    try:
+        from .common import ROOT as R
+        tf = R / "data" / "live" / "learn_trades.jsonl"
+        if tf.exists():
+            d = {"positions": d["positions"] + rule_closed(tf.read_text(errors="replace").splitlines())}
+    except Exception as e:
+        print(f"(trader-closed batches not shown: {e})")
     syms = sorted({p["sym"] for p in d["positions"] if not p.get("exit_date")})
     live = {}
     if syms:

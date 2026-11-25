@@ -1,5 +1,8 @@
 # Changelog
 
+## r136 (2026-11-25)
+(User) `shadowhold` lists every closed setup batch: besides the ones you sold (followed as if kept), the batches the trader closed by its own rule, read from learn_trades.jsonl (By = rule, Kept = Sold). New column By (you / rule). Tests: 461/461.
+
 ## r135 (2026-11-25)
 `shadowhold` reads sale prices of manual closes again: the journal filter looked for '"closed by you"' with quotes, but the record says 'closed by you (python -m trader close)', so new sales showed Sold $0. Today's 3 gap-down positions (CLSK, COHR, MARA, sold 10:04 ET before r134 existed) were added to the shadow hold by hand. Tests: 460/460.
 

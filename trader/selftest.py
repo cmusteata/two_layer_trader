@@ -4401,6 +4401,20 @@ def shadowhold_tests(base):
            '"why": "closed by you (python -m trader close)"}', '{"event": "ORDER sent", "ticker": "Q"}', 'not json closed by you']
     check("shadow (r135): sale prices read from the real journal text 'closed by you (python -m trader close)'",
           SH._sold_prices(SH._journal_closes(_jl)) == {("Q", "2026-11-25"): 4.89})
+    _lt = ['{"status": "closed", "ticker": "R1", "id": "R1-1795530697", "ekind": "gapdown", "entry": 5.32, "qty": 42, '
+           '"exit": 5.41, "why": "time: gap-down day trade sold 5 min before the close", "closed": "2026-11-24T21:00+00:00"}',
+           '{"status": "closed", "ticker": "R2", "id": "R2-1795617016", "ekind": "gapdown", "entry": 180.0, "qty": 1, '
+           '"exit": 179.0, "why": "closed by you (python -m trader close)", "closed": "2026-11-25T15:04+00:00"}',
+           '{"status": "closed", "ticker": "R3", "id": "R3-1795530697", "ekind": "momentum", "entry": 1, "qty": 1, '
+           '"exit": 2, "why": "x", "closed": "2026-11-24T21:00+00:00"}']
+    _rc_ = SH.rule_closed(_lt)
+    _rt = "\n".join(SH.report({"positions": _rc_}, {}, today=_d.date(2026, 11, 25)))
+    _rl = [x for x in _rt.splitlines() if x.startswith("11-24 GD")]
+    check("shadow (r136): batches the trader closed by its rule are listed too (By 'rule', Kept = Sold); "
+          "your closes and other setups are not taken from this file",
+          len(_rc_) == 1 and _rc_[0]["entry_date"] == "2026-11-24" and _rc_[0]["exit_date"] == "2026-11-24"
+          and len(_rl) == 1 and " rule " in _rl[0] and "+3.78" in _rl[0] and _rl[0].rstrip().endswith("+0.00"),
+          str((_rc_, _rt[:500])))
     # (r134) gap-down sold by hand: followed to 15:55 that day, -10% emergency stop
     _fg = Path(tempfile.mkdtemp()) / "sh_gd.json"
     _tg = _d.datetime(2026, 11, 25, 9, 35, tzinfo=SO_.NY).timestamp()
