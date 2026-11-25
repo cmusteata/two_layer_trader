@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.25-r137)
+# Two-Layer Trader: Handoff (version 2026.11.25-r138)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -102,7 +102,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-23; r123 running live since 17:21 ET; r126-r137 built: the `selloff_beta` record needs a restart before a 15:50 signal)
+## Current state (2026-11-23; r123 running live since 17:21 ET; r126-r138 built: the `selloff_beta` record needs a restart before a 15:50 signal)
 - 11-23: SPY +4.5% (721, news rally). At 9:21 ET the user sold all 20 sell-off positions with `close` (premarket/open): +$107.10, 8 of 20 won; account $5,094 all cash; r122 slot lock released. The 4 batches (11-16/17/19/20) are followed in `shadowhold` as if kept (at the close holding was ~$100 worse). From 16:33 ET the r122 trader could not log in to Robinhood (OAuth "state mismatch", retried every ~5 min) and did not respond to `stop`; it was ended with taskkill and r123 started at 17:21, connected on the first try.
 - 11-20 08:58 ET: positions -$138 (-4.4%) vs SPY -1.7% on the same money; SPY 4 down days in a row (715.87, premarket 710). Account $4,848. r121: the 11-16 group (sold Mon 11-23) now stays to day 10 if SPY is still under 739.95 then.
 - 11-19: 15 sell-off positions open (bought 11-16, 11-17, 11-19), about $3,160; account $4,888, 4.9% under the $5,149 peak; gap-down 3 closed -$3.30.

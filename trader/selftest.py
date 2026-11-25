@@ -4518,6 +4518,15 @@ def shadowhold_tests(base):
         p_.pop("beta", None)
     SH._add_betas(_g, _bl)
     _B = {p_["sym"]: p_.get("beta") for p_ in _g}
+    _rf = f.parent / "rb.json"
+    _calls = []
+    _rr = [{"sym": "A", "entry_date": "2026-11-16", "kind": "gapdown"}]
+    SH.rule_betas(_rr, _rf, lambda sy, st_: _calls.append(1) or _bl(sy, st_))
+    _rr2 = [{"sym": "A", "entry_date": "2026-11-16", "kind": "gapdown"}]
+    SH.rule_betas(_rr2, _rf, lambda sy, st_: _calls.append(1) or _bl(sy, st_))
+    check("shadowhold (r138): trader-closed (rule) rows get their beta at purchase, fetched once and cached",
+          _rr[0].get("beta") is not None and abs(_rr[0]["beta"] - 2) < 0.05 and _rr2[0].get("beta") == _rr[0]["beta"]
+          and len(_calls) == 1, str((_rr, _rr2, _calls)))
     _dv = {"positions": [dict(p_, beta=_B[p_["sym"]]) for p_ in d["positions"]]}
     _v = "\n".join(SH.report(_dv, {}, today=_d.date(2026, 11, 25), verbose=True)).splitlines()
     _ra = [x for x in _v if x.strip().startswith("A ")]

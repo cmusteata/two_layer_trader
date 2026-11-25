@@ -183,6 +183,26 @@ def _add_betas(positions: list, loader) -> None:
         pass                                              # retried next run
 
 
+def rule_betas(rows: list, path=None, loader=None) -> list:
+    """(r138) Beta at purchase for the trader-closed rows (rebuilt from learn_trades each run): computed once
+    and cached in shadow_hold.json under "rule_betas" {"SYM|entry_date": beta}."""
+    path = path or FILE
+    d = load(path)
+    cache = d.setdefault("rule_betas", {})
+    for p in rows:
+        k = f"{p['sym']}|{p['entry_date']}"
+        if k in cache:
+            p["beta"] = cache[k]
+    need = [p for p in rows if "beta" not in p]
+    if need:
+        _add_betas(need, loader or _yahoo_bars)
+        new = {f"{p['sym']}|{p['entry_date']}": p["beta"] for p in need if "beta" in p}
+        if new:
+            cache.update(new)
+            write_json(path, d)
+    return rows
+
+
 def update(path=None, loader=None, journal_rows=None, now=None, beta_loader=None) -> dict:
     path = path or FILE
     d = load(path)
@@ -398,7 +418,7 @@ def cli(argv=None, live_loader=None):
         from .common import ROOT as R
         tf = R / "data" / "live" / "learn_trades.jsonl"
         if tf.exists():
-            d = {"positions": d["positions"] + rule_closed(tf.read_text(errors="replace").splitlines())}
+            d = {"positions": d["positions"] + rule_betas(rule_closed(tf.read_text(errors="replace").splitlines()))}
     except Exception as e:
         print(f"(trader-closed batches not shown: {e})")
     syms = sorted({p["sym"] for p in d["positions"] if not p.get("exit_date")})
