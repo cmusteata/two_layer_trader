@@ -1,5 +1,8 @@
 # Changelog
 
+## r134 (2026-11-25)
+(User) `shadowhold` also follows gap-down positions sold by hand with `close`: as if kept to the rule's 15:55 sale that day (the day's close stands in; -10% emergency stop on the day's low, which may precede the entry). Batches are per entry date and setup (`11-25 GD`, `11-16 SO`). The r109 handover (a gap-down pick among the 5 biggest losers at 15:50 becomes a sell-off position) is not replayed. Tests: 459/459.
+
 ## r133 (2026-11-25)
 The r132 60-second re-price of unfilled regular sells follows the close clock: 12:54-13:00 ET on an early close (11-27), not 15:54-16:00. Tests: 458/458.
 

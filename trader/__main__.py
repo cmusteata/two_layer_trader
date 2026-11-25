@@ -323,7 +323,7 @@ def cmd_close(yes: bool = False):
         from . import shadowhold
         n_ = shadowhold.record_close(pos, _dt.datetime.now(shadowhold.SO.NY).date())
         if n_:
-            print(f"{n_} sell-off position(s) go to the shadow hold (python -m trader shadowhold).")
+            print(f"{n_} sell-off/gap-down position(s) go to the shadow hold (python -m trader shadowhold).")
     except Exception as e:
         print(f"(shadow hold not recorded: {e})")
     write_json(CLOSE_FILE, {"requested": time.time()})

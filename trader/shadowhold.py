@@ -13,6 +13,8 @@ from . import selloff as SO
 from .common import ROOT, read_json, trading_day, write_json
 
 FILE = ROOT / "data" / "live" / "shadow_hold.json"
+GD_KIND = "gapdown"        # (r134) gap-down positions sold by hand: followed to the 15:55 sale that day (-10% emergency stop)
+GD_EMERG_PCT = 10.0        # = gapdown.EMERG_PCT
 import sys as _sys
 BMARK = "β" if (getattr(_sys.stdout, "encoding", "") or "").lower().startswith("utf") else "b"
 HIGH_BETA = 1.5          # (r131) marked in --verbose; beta >= 1.5 was the research cut (unproven edge, HANDOFF)
@@ -29,7 +31,7 @@ def record_close(state_positions: dict, today: dt.date, path=None, spy_close=Non
     have = {(p["sym"], p["entry_date"]) for p in d["positions"]}
     n = 0
     for s, p in (state_positions or {}).items():
-        if p.get("ekind") != SO.EKIND or not p.get("entry") or not p.get("at"):
+        if p.get("ekind") not in (SO.EKIND, GD_KIND) or not p.get("entry") or not p.get("at"):
             continue
         ed = SO.entry_date(p["at"]).isoformat()
         if (s, ed) in have:
@@ -37,14 +39,30 @@ def record_close(state_positions: dict, today: dt.date, path=None, spy_close=Non
         spy_e = p.get("spy_entry") or (spy_close(SO.entry_date(p["at"])) if spy_close else None)
         d["positions"].append({"sym": s, "qty": p.get("qty"), "entry": p["entry"], "entry_date": ed,
                                "spy_entry": spy_e, "sold_date": today.isoformat(), "sold_px": None,
-                               **({"beta": p["beta"]} if p.get("beta") is not None else {})})
+                               **({"beta": p["beta"]} if p.get("beta") is not None else {}),
+                               **({"kind": GD_KIND} if p.get("ekind") == GD_KIND else {})})
         n += 1
     write_json(path, d)
     return n
 
 
+def replay_gd(p: dict, bars: dict) -> tuple:
+    """(r134) Gap-down rule: sold at 15:55 on the entry day (the day's close stands in), -10% emergency stop
+    (the day's low; it may come before the entry, so a stop can be counted that the live trade would not hit)."""
+    d0 = dt.date.fromisoformat(p["entry_date"])
+    if d0 not in bars:
+        return None, None, None
+    o, lo, c = bars[d0]
+    e = p["entry"]
+    if lo is not None and lo <= e * (1 - GD_EMERG_PCT / 100):
+        return d0, e * (1 - GD_EMERG_PCT / 100), f"stop -{GD_EMERG_PCT:.0f}% (emergency)"
+    return d0, c, "15:55 sale (day close)"
+
+
 def replay(p: dict, bars: dict, spy: dict) -> tuple:
     """bars/spy: {date: (open, low, close)} for days after entry. -> (exit_date, exit_px, why) or (None, last_close, None)."""
+    if p.get("kind") == GD_KIND:
+        return replay_gd(p, bars)
     e, k, last = p["entry"], 0, None
     d0 = dt.date.fromisoformat(p["entry_date"])
     for day in sorted(x for x in bars if x > d0):
@@ -192,6 +210,8 @@ def _status(p: dict, today: dt.date, closed: bool = True) -> tuple:
     if p.get("exit_date"):
         return ("STOP" if p.get("exit_why", "").startswith("stop") else "SOLD"), p["exit_date"][5:]
     d0 = dt.date.fromisoformat(p["entry_date"])
+    if p.get("kind") == GD_KIND:
+        return "1/1", ("today*" if d0 == today else d0.strftime("%m-%d"))
     k, d = 0, d0
     while d < today:
         d += dt.timedelta(days=1)
@@ -215,6 +235,9 @@ def _batch_text(ps: list, today: dt.date, closed: bool) -> str:
         return f"finished: last position sold {_dow(max(p['exit_date'] for p in ps))}"
     p = open_[0]
     d0 = dt.date.fromisoformat(p["entry_date"])
+    if p.get("kind") == GD_KIND:
+        return (f"gap-down day trade: sells at 15:55 on {_dow(d0)} (the day's close is used), "
+                f"emergency stop -{GD_EMERG_PCT:.0f}%")
     day, _ = _status(p, today, closed)
     k = int(day.split("/")[0])
     lvl = f"{p['spy_entry']:.2f}" if p.get("spy_entry") else "its level at purchase"
@@ -249,17 +272,18 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
             closed = now_.hour * 60 + now_.minute >= 16 * 60 + 15
     closed = True if closed is None else closed
     if not d["positions"]:
-        return ["No positions in the shadow hold (filled when `python -m trader close` sells sell-off positions)."]
+        return ["No positions in the shadow hold (filled when `python -m trader close` sells sell-off or gap-down positions)."]
     batches = {}
     for p in d["positions"]:
-        batches.setdefault(p["entry_date"], []).append(p)
+        batches.setdefault((p["entry_date"], p.get("kind", "selloff")), []).append(p)
     out, T, star = [], [0.0, 0.0, 0.0], False
-    hdr = (f"{'Batch':6} {'SPY lvl':>8} {'Stocks':>6} {'Day':>5} {'Sells':>7} |"
+    hdr = (f"{'Batch':8} {'SPY lvl':>8} {'Stocks':>6} {'Day':>5} {'Sells':>7} |"
            f"{'Sold $':>9} {'Kept $':>9} {'Now $':>9} {'Diff':>9}")
     if not verbose:
         out += [hdr, "-" * len(hdr)]
-    for ed in sorted(batches):
-        ps = sorted(batches[ed], key=lambda x: x["sym"])
+    for ed, kind in sorted(batches):
+        ps = sorted(batches[(ed, kind)], key=lambda x: x["sym"])
+        gd = kind == GD_KIND
         B = [0.0, 0.0, 0.0]
         rows = []
         for p in ps:
@@ -273,11 +297,11 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
             day, sells = _status(open_[0], today, closed) if open_ else ("done", max(p["exit_date"] for p in ps)[5:])
             star = star or sells.endswith("*")
             lvl = f"{spy_e:.2f}" if spy_e else "-"
-            out.append(f"{ed[5:]:6} {lvl:>8} {len(ps):>6} {day:>5} {sells:>7} |"
+            out.append(f"{ed[5:] + (' GD' if gd else ' SO'):8} {lvl:>8} {len(ps):>6} {day:>5} {sells:>7} |"
                        f"{B[0]:+9.2f} {B[1]:+9.2f} {B[2]:+9.2f} {B[1] - B[0]:+9.2f}")
             continue
         out.append("")
-        out.append(f"Batch bought {_dow(ed)}: {len(ps)} stocks, SPY at purchase "
+        out.append(f"{'Gap-down' if gd else 'Sell-off'} batch bought {_dow(ed)}: {len(ps)} stocks, SPY at purchase "
                    + (f"{spy_e:.2f}" if spy_e else "unknown") + f", sold by you {_dow(ps[0]['sold_date'])}")
         out.append(f"  Status: {_batch_text(ps, today, closed)}")
         h = (f"  {'Stock':<7} {'Beta':>5} {'Shares':>6}  {'Bought at':>10} {'Sold at':>10} {'Kept':>10} {'Now':>10}   "
@@ -296,7 +320,7 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
     if not verbose:
         out.append("-" * len(hdr))
         n_all = sum(len(v) for v in batches.values())
-        out.append(f"{'ALL':6} {'':>8} {n_all:>6} {'':>5} {'':>7} |"
+        out.append(f"{'ALL':8} {'':>8} {n_all:>6} {'':>5} {'':>7} |"
                    f"{T[0]:+9.2f} {T[1]:+9.2f} {T[2]:+9.2f} {T[1] - T[0]:+9.2f}")
     else:
         out.append("")
@@ -308,7 +332,10 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
     out.append("Now = current price" + (f" (latest {when} ET, incl. pre/after hours)" if when else "")
                + ". Diff (Kept - Sold) < 0: selling was better.")
     if star:
-        out.append("* sells at today's close if SPY closes >= the batch's SPY level, else on day 10.")
+        out.append("* today: sell-off (SO) sells at the close if SPY closes >= the batch's SPY level, else on day 10; "
+                   "gap-down (GD) sells at 15:55.")
+    if not verbose:
+        out.append("SO = sell-off batch (5 days, 10 if SPY is still below its level), GD = gap-down (sold 15:55 the same day).")
     if verbose:
         out.append(f"{BMARK} = high beta (>= {HIGH_BETA} vs SPY, 60 days before purchase). Research: high-beta picks "
                    "did a bit better, not proven (t 1.5).")

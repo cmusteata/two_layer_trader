@@ -4395,7 +4395,31 @@ def shadowhold_tests(base):
           "X": {"ekind": "gapdown", "entry": 5.0, "qty": 1, "at": ts}}
     n = SH.record_close(sp, _d.date(2026, 11, 23), path=f)
     n2 = SH.record_close(sp, _d.date(2026, 11, 23), path=f)
-    check("close: sell-off positions copied to the shadow hold once (other setups not)", (n, n2) == (3, 0), str((n, n2)))
+    check("close: sell-off and gap-down positions copied to the shadow hold once (others not)",
+          (n, n2) == (4, 0), str((n, n2)))
+    # (r134) gap-down sold by hand: followed to 15:55 that day, -10% emergency stop
+    _fg = Path(tempfile.mkdtemp()) / "sh_gd.json"
+    _tg = _d.datetime(2026, 11, 25, 9, 35, tzinfo=SO_.NY).timestamp()
+    _gp = {"G1": {"ekind": "gapdown", "entry": 10.0, "qty": 5, "at": _tg},
+           "G2": {"ekind": "gapdown", "entry": 20.0, "qty": 1, "at": _tg},
+           "Z": {"ekind": "other", "entry": 5.0, "qty": 1, "at": _tg}}
+    _ng = SH.record_close(_gp, _d.date(2026, 11, 25), path=_fg)
+    _gb = lambda syms, start: {"SPY": {_d.date(2026, 11, 25): (100, 99, 99.5)},
+                               "G1": {_d.date(2026, 11, 25): (10.2, 9.8, 10.6)},
+                               "G2": {_d.date(2026, 11, 25): (19.5, 17.5, 19.0)}}
+    _gr = [{"event": "TRADE closed", "ticker": "G1", "ts": "2026-11-25T15:00:00+00:00", "exit": 10.1,
+            "why": "closed by you (python -m trader close)"}]
+    _g1 = SH.update(path=_fg, loader=_gb, journal_rows=_gr, now=_d.datetime(2026, 11, 25, 12, 0, tzinfo=SO_.NY))
+    _Pg1 = {p_["sym"]: dict(p_) for p_ in _g1["positions"]}
+    _g2 = SH.update(path=_fg, loader=_gb, journal_rows=_gr, now=_d.datetime(2026, 11, 25, 16, 30, tzinfo=SO_.NY))
+    _Pg = {p_["sym"]: p_ for p_ in _g2["positions"]}
+    _txg = "\n".join(SH.report(_g2, {}, today=_d.date(2026, 11, 25)))
+    check("shadow (r134): gap-down sold by hand -> open until the close, then the 15:55 sale (day close); "
+          "-10% emergency stop; own batch line (GD)",
+          _ng == 2 and _Pg1["G1"].get("kind") == "gapdown" and not _Pg1["G1"].get("exit_date")
+          and _Pg["G1"].get("exit_date") == "2026-11-25" and _Pg["G1"]["exit_px"] == 10.6
+          and _Pg["G2"]["exit_why"].startswith("stop") and abs(_Pg["G2"]["exit_px"] - 18.0) < 1e-9
+          and _Pg["G1"]["sold_px"] == 10.1 and "11-25 GD" in _txg, str((_Pg1, _Pg, _txg[:400])))
     days = [_d.date(2026, 11, d) for d in (17, 18, 19, 20, 23, 24, 25, 27, 30)] + [_d.date(2026, 12, 1), _d.date(2026, 12, 2)]
     def loader(syms, start):
         spy = {d: (100, 98, 99.0) for d in days}               # SPY still below 100 on day 5 -> hold to day 10
@@ -4455,14 +4479,14 @@ def shadowhold_tests(base):
           and _B["B"] is None and _ra and _ra[0].split()[1] == SH.BMARK and "2.00" in _ra[0]
           and _rc and _rc[0].split()[1] != SH.BMARK, str((_B, _ra, _rc)))
     txt = "\n".join(SH.report(d, {"C": (55.0, "11-23 18:30")}, today=_d.date(2026, 11, 25)))
-    _lines = [x for x in txt.splitlines() if x.startswith("11-16")]
+    _lines = [x for x in txt.splitlines() if x.startswith("11-16 SO")]
     check("shadow report (default): one line per batch (SPY level, stocks, day 7/10, sell date, Sold/Kept/Now/Diff) "
           "and a total; Now uses the current price",
           len(_lines) == 1 and "100.00" in _lines[0] and " 7/10   12-01 |" in _lines[0] and "ALL" in txt
           and "(latest 11-23 18:30 ET" in txt and "--verbose" in txt, txt[:700])
     txt2 = "\n".join(SH.report(d, {"C": (55.0, "11-23 18:30")}, today=_d.date(2026, 11, 25), verbose=True))
     check("shadow report (--verbose): per batch a status sentence and a row per stock (stopped out / sold / open)",
-          "Batch bought Mon 11-16: 3 stocks, SPY at purchase 100.00" in txt2
+          "Sell-off batch bought Mon 11-16: 3 stocks, SPY at purchase 100.00" in txt2
           and "day 7 of 10: SPY was below 100.00 on day 5, sells at the close on Tue 12-01" in txt2
           and "stopped out Thu 11-19" in txt2 and "sold Tue 12-01" in txt2 and "+10.00" in txt2
           and "ALL BATCHES" in txt2, txt2[:900])
