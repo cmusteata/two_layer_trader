@@ -1706,6 +1706,11 @@ class LearnTrader:
     def _run_setups(self, session, rule) -> None:
         """(r101) Each enabled setup checks its own signal; Friday's no-buy/flatten window only lets setups that
         hold overnight buy (their entry is at the close)."""
+        try:                                          # (r139, user) SPY +3% rally record, once a day after the close
+            from . import rallies as RL
+            RL.daily(self)
+        except Exception as e:
+            log("rally_error", error=repr(e)[:160])
         for name in SU.enabled(self.cfg):
             su = SU.SETUPS[name]
             if rule in ("no_buys", "flatten") and not su.HOLDS_OVERNIGHT:

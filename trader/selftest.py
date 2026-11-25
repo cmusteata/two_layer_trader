@@ -4589,6 +4589,72 @@ def shadowhold_tests(base):
           SH._status(p5_, _d.date(2026, 11, 23), closed=False))
 
 
+def rally_tests():
+    """(r139) SPY +3% rally record: found, outcome (held / faded / erased), headlines once, notes, daily hook."""
+    import datetime as _d, tempfile
+    from pathlib import Path
+    from . import rallies as RL
+    f = Path(tempfile.mkdtemp()) / "rallies.json"
+    days, x = [], _d.date(2026, 10, 1)
+    while len(days) < 40:
+        if x.weekday() < 5:
+            days.append(x)
+        x += _d.timedelta(days=1)
+    px = {k: 100.0 for k in days}
+    px[days[10]] = 104.0                                      # +4%: then 105 (held)
+    for k in days[11:21]:
+        px[k] = 105.0
+    px[days[25]] = 103.5                                      # +3.5% from 100, back to 99 on day 2: erased
+    for k in days[26:31]:
+        px[k] = 99.0 if k != days[26] else 102.0
+    px[days[38]] = 103.0                                      # +3.0% today: pending
+    px[days[39]] = 103.0
+    bars = dict(px)
+    del bars[days[39]]
+    news = []
+    nl = lambda: (news.append(1), ["Rally on news A: summary"])[1]
+    d, new = RL.update(f, lambda st: bars, nl, today=days[38])
+    rs = {r["date"]: r for r in d["rallies"]}
+    a, b_, c_ = rs.get(days[10].isoformat()), rs.get(days[25].isoformat()), rs.get(days[38].isoformat())
+    check("rallies (r139): every SPY +3% day found (+4% held, +3.5% erased on day 2, +3.0% today pending); "
+          "headlines captured only for today's",
+          len(rs) == 3 and a["verdict"] == "held" and a["d5"] == round((105 / 104 - 1) * 100, 2)
+          and b_["verdict"] == "erased" and b_["erased_day"] == 2 and c_["verdict"] == "pending"
+          and new == [days[38].isoformat()] and c_["headlines"] == ["Rally on news A: summary"]
+          and not a["headlines"] and len(news) == 1, str(rs))
+    d, new = RL.update(f, lambda st: bars, nl, today=days[38])
+    r_ = RL.note(days[10].isoformat(), {"driver": "CPI below forecast", "macro": "Y", "why": "rates fell"}, f)
+    check("rallies (r139): a second update adds nothing new and keeps headlines; a note sets driver/macro/why",
+          new == [] and len(news) == 1 and r_["macro"] == "yes" and RL.load(f)["rallies"][0]["driver"] == "CPI below forecast",
+          str(r_))
+    txt = chr(10).join(RL.report(RL.load(f), detail=True))
+    check("rallies report: summary by macro / not macro, one row per rally with day 1/5/10 and the result, why",
+          "macro driver        1" in txt and "erased (day 2)" in txt and "CPI below forecast" in txt
+          and "why: rates fell" in txt and "pending" in txt, txt)
+
+    class _T:
+        def __init__(self, hm):
+            self.state, self.saved, self.hm = {}, 0, hm
+            self.rally_loader, self.rally_news_loader = (lambda st: bars), (lambda: ["N"])
+
+        def et_now(self):
+            return _d.datetime(2026, 11, 25, self.hm // 60, self.hm % 60)
+
+        def _et_hm(self):
+            return self.hm
+
+        def _save(self):
+            self.saved += 1
+    g = Path(tempfile.mkdtemp()) / "rallies.json"
+    t1, t2 = _T(16 * 60 + 5), _T(16 * 60 + 25)
+    RL.daily(t1, g)
+    RL.daily(t2, g)
+    RL.daily(t2, g)
+    check("rallies daily hook: runs once a day after 16:20 ET (not before), with the injected loaders",
+          g.exists() and t1.saved == 0 and t2.saved == 1 and len(RL.load(g)["rallies"]) == 3,
+          str((t1.state, t2.state)))
+
+
 def _run_lock_held(path) -> bool:
     """True if a trader `run` holds its lock file (alive, even with a stale heartbeat)."""
     import os as _os
@@ -4624,6 +4690,9 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
         return 1
     from . import selloff as _so_mod
     _so_mod.yahoo_betas = lambda syms: {}              # (r126) never Yahoo in self-tests
+    from . import rallies as _rl_mod
+    _rl_mod.yahoo_spy = lambda start: {}               # (r139) never Yahoo in self-tests
+    _rl_mod.yahoo_news = lambda: []
     base = load_config()
     T, L = symbol, base["limits"]
     one_share = price * 1.002
@@ -4663,6 +4732,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     m1_tests(base)
     selloff_tests(base)
     shadowhold_tests(base)
+    rally_tests()
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")
     usage_tests(base)

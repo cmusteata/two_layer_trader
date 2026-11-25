@@ -1,5 +1,8 @@
 # Changelog
 
+## r139 (2026-11-25)
+(User) Rally record `python -m trader rallies` (`rallies.py`): every SPY +3% day since 2008 with SPY after 1/5/10 days and a result (held / faded / erased = back to the pre-rally close within 10 days), its driver and macro yes/no (`rallies note`), and why it held or faded. The trader adds new rallies once a day at 16:20 ET with that day's Yahoo SPY headlines (event `rally_day`). Seeded drivers: 11-23 (NVIDIA CEO, not macro, user's reason for the fade) and 5 known macro rallies. History so far: 61 rallies, SPY 5 days later -2.2% on average. Research only, no trading change. Tests: 469/469.
+
 ## r138 (2026-11-25)
 `shadowhold`: batches the trader closed by its own rule (rebuilt from learn_trades.jsonl each run) now show the beta at purchase too; computed once (Yahoo) and cached in shadow_hold.json under `rule_betas`. Tests: 465/465.
 

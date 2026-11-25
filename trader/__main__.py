@@ -24,7 +24,7 @@ import tempfile
 import threading
 import time
 
-COMMANDS = ("close", "shadowhold", "stats", "start", "restart", "watch", "why", "show", "macro", "mag7", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
+COMMANDS = ("close", "shadowhold", "rallies", "stats", "start", "restart", "watch", "why", "show", "macro", "mag7", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
 
 
 def get_broker(cfg, live):
@@ -1800,6 +1800,10 @@ def main():
     if argv[0] == "shadowhold":                         # (r123) sold sell-off positions followed as if kept
         from . import shadowhold
         shadowhold.cli(argv[1:])
+        return
+    if argv[0] == "rallies":                            # (r139) SPY +3% days: driver and what followed
+        from . import rallies
+        rallies.cli(argv[1:])
         return
     if argv[0] == "stats":                              # (r117) level statistics (research only)
         from . import levels
