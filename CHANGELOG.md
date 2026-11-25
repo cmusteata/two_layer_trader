@@ -1,5 +1,8 @@
 # Changelog
 
+## r137 (2026-11-25)
+(User decision, an exception to the t >= 2 rule) Sell-off setup: (1) picks = the 5 highest-beta (60-day beta vs SPY) of the 20 biggest liquid losers, instead of the 5 biggest losers (pooled 224 signals +0.58%/signal, t 1.4, both sets positive). Betas for the whole liquid list are loaded at the 8:00 list step (Yahoo, chunks of 400); at 15:50 Robinhood is tried once if they are missing; without betas the order is the old one. (2) Every sell-off position is sold at the close (>= 15:50) on a day SPY is up >= 3% vs the previous close, from day 1 (+0.53%/signal, t 1.6, both halves positive; selling on +1..2% days lost, t -1.6..-2.2). Not built: taking the profit at the first sign of weakness (first down close in profit -0.69%, t -3.1; in profit and SPY red -1.02%, t -3.3; `user_beta_tp.out`). Tests: 464/464.
+
 ## r136 (2026-11-25)
 (User) `shadowhold` lists every closed setup batch: besides the ones you sold (followed as if kept), the batches the trader closed by its own rule, read from learn_trades.jsonl (By = rule, Kept = Sold). New column By (you / rule). Tests: 461/461.
 

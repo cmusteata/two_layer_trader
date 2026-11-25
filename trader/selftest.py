@@ -2962,6 +2962,34 @@ def selloff_tests(base):
           and SO.exit_reason(100, 95, e, dt.date(2026, 11, 25), 15 * 60 + 50, 711, 710).startswith("time")
           and SO.exit_reason(100, 95, e, dt.date(2026, 11, 25), 15 * 60 + 50, None, 710).startswith("time")
           and SO.exit_reason(100, 79, e, dt.date(2026, 11, 20), 10 * 60, 700, 710).startswith("stop"))
+    _los = [f"S{i_}" for i_ in range(30)]                     # S0 = biggest loser
+    _bt = {f"S{i_}": 1.0 + i_ / 10 for i_ in range(30)}       # beta rises down the list
+    _bt.pop("S3")
+    _ord = SO.beta_order(_los, _bt)
+    check("(r137) picks: the highest-beta of the 20 biggest losers first (S19, S18, ...), no-beta ones after them, "
+          "then losers 21+ in loss order; a stock outside the top 20 is never ranked in by beta",
+          _ord[:5] == ["S19", "S18", "S17", "S16", "S15"] and _ord[19] == "S3" and _ord[20:] == _los[20:]
+          and "S29" not in _ord[:20] and SO.beta_order(_los, {})[:5] == _los[:5], str(_ord[:22]))
+    check("(r137) rally exit: SPY +3% or more on the day sells every sell-off position at the close (from day 1); "
+          "+2.9% or before 15:50 or on the buy day does not",
+          SO.exit_reason(100, 104, e, dt.date(2026, 11, 20), 15 * 60 + 50, spy_day=3.1).startswith("rally")
+          and SO.exit_reason(100, 96, e, dt.date(2026, 11, 20), 15 * 60 + 50, spy_day=3.0).startswith("rally")
+          and SO.exit_reason(100, 104, e, dt.date(2026, 11, 20), 15 * 60 + 50, spy_day=2.9) is None
+          and SO.exit_reason(100, 104, e, dt.date(2026, 11, 20), 15 * 60 + 40, spy_day=4.0) is None
+          and SO.exit_reason(100, 104, e, SO.entry_date(e), 15 * 60 + 50, spy_day=4.0) is None)
+    from . import setups as _SU
+    class _RB:
+        def __init__(self, spy): self.spy = spy
+        def quotes(self, syms): return {"SPY": self.spy}
+        def prev_close(self, sym): return 700.0
+    class _RT:
+        def __init__(self, spy, when_): self.broker, self._w = _RB(spy), when_
+        def et_now(self): return self._w
+    _w2 = dt.datetime(2026, 11, 20, 15, 51, tzinfo=ny)                 # day 2 of a 11-18 entry
+    _pp = {"entry": 100.0, "at": e}
+    check("(r137) live wiring: the sell-off exit reads SPY's change vs the previous close; +3.5% sells, +1% keeps",
+          str(_SU.SETUPS["selloff"].exit(_RT(724.5, _w2), _pp, 104.0, "regular")).startswith("rally")
+          and _SU.SETUPS["selloff"].exit(_RT(707.0, _w2), _pp, 104.0, "regular") is None)
 
     class _FT:
         class broker:
@@ -3035,21 +3063,23 @@ def selloff_tests(base):
     t_.tick("regular", [])                       # gap-down picks still open (sold 15:55); V1 is held by gap-down
     so_buys = [o[0] for o in SB.orders if o[1] == "buy"][len(gd_buys):]
     pos = t_.state["positions"]
-    check("same day: gap-down buys at 9:35; at 15:51 the 5 biggest liquid losers are L2, L5, V1, L1, L4: V1 (today's "
-          "gap-down pick) is handed over to the sell-off setup (r109), the other 4 are bought; L3 (6th) is not",
-          gd_buys == ["V1", "V3", "V4"] and not early and so_buys == ["L2", "L5", "L1", "L4"]
+    check("same day: gap-down buys at 9:35; at 15:51 (r137) the 5 highest-beta of the biggest losers are L6, L2, "
+          "L3, L5, V1: V1 (today's gap-down pick) is handed over to the sell-off setup (r109), the other 4 are "
+          "bought; L1 and L4 (lower beta) are not",
+          gd_buys == ["V1", "V3", "V4"] and not early and so_buys == ["L6", "L2", "L3", "L5"]
           and all(pos[s_]["ekind"] == "selloff" and pos[s_]["policy"] == "so_5d" for s_ in so_buys)
           and pos["V1"]["ekind"] == "selloff" and pos["V1"]["policy"] == "so_5d" and pos["V3"]["ekind"] == "gapdown"
-          and "L3" not in pos, str((gd_buys, early, so_buys)))
+          and "L1" not in pos and "L4" not in pos, str((gd_buys, early, so_buys)))
     so_buys = so_buys + ["V1"]                   # (r109) V1 was handed over: one of the 5 sell-off positions now
     import json as _js
     from .common import JOURNAL as _J
     _ev = [_js.loads(x) for x in _J.read_text().splitlines() if '"selloff_beta"' in x]
-    check("(r126) after the sell-off buys: beta and own-news part logged once for the top losers and stored on "
-          "the positions; the 5 highest-beta alternative logged; picks unchanged",
-          len(_ev) == 1 and len(beta_asked) == 1 and _ev[0]["high_beta_alt"][:3] == ["L6", "L2", "L3"]
+    check("(r126/r137) betas loaded for the whole list in the morning; after the buys beta and own-news part "
+          "logged once and stored on the positions; the bought picks are the highest-beta ones",
+          len(_ev) == 1 and beta_asked and sorted(beta_asked[0]) == sorted(liquid)
+          and _ev[0]["high_beta_alt"][:3] == ["L6", "L2", "L3"]
           and pos["L2"]["beta"] == 2.5 and pos["L2"]["own_pct"] == round(-20.0 - 2.5 * _ev[0]["spy_day"], 2)
-          and so_buys == ["L2", "L5", "L1", "L4", "V1"], str((_ev[:1], beta_asked)))
+          and so_buys == ["L6", "L2", "L3", "L5", "V1"], str((_ev[:1], beta_asked)))
     at(18, 15, 56)
     t_.tick("regular", [])
     left = set(t_.state["positions"])

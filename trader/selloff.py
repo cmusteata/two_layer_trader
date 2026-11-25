@@ -32,6 +32,11 @@ EXT_DAYS = 10                # (r121) hold to day 10 if SPY is below its entry l
 SELL_FROM = 15 * 60 + 50     # sold near the close of the last day
 STOP_PCT = 20.0             # (r104, was 15) replay: none +2.68%, -20% +2.70% (worst day -11.6%), -15% +2.44%, -10% +2.00%
 SPREAD_CAP = 0.006
+# (r137, user's exception to the t >= 2 rule; data/research/review/user_beta_tp.out, rally_exit.out)
+TOP_LOSERS = 20             # picks: the N_PICKS highest-beta stocks among the TOP_LOSERS biggest liquid losers
+                            # (pooled 224 signals: +0.58%/signal vs the 5 biggest losers, t 1.4, both sets positive)
+RALLY_SELL_PCT = 3.0        # sell every sell-off position at the close when SPY is up >= 3% on the day
+                            # (+0.53%/signal, t 1.6, both halves positive; selling on +1..2% days lost, t -1.6..-2.2)
 
 
 def market_ok(spy_day: float | None) -> bool:
@@ -43,6 +48,14 @@ def picks(day_chg: dict, liquid, n: int = N_PICKS) -> list[str]:
     liq = set(liquid)
     c = [s for s, g in day_chg.items() if g is not None and s in liq]
     return sorted(c, key=lambda s: day_chg[s])[:n]
+
+
+def beta_order(losers: list, betas: dict, top: int = TOP_LOSERS) -> list:
+    """(r137) Buy order: the `top` biggest losers by beta, highest first (those without a beta after them),
+    then the rest of the losers in loss order (fallbacks when a pick is held or skipped)."""
+    head = list(losers[:top])
+    with_b = sorted([x for x in head if betas.get(x) is not None], key=lambda x: -betas[x])
+    return with_b + [x for x in head if betas.get(x) is None] + list(losers[top:])
 
 
 def days_held(entry_ts: float, today: dt.date) -> int:
@@ -65,10 +78,14 @@ def extend(spy_now: float | None, spy_entry: float | None) -> bool:
 
 
 def exit_reason(entry: float, px: float, entry_ts: float, today: dt.date, now_hm: int,
-                spy_now: float | None = None, spy_entry: float | None = None) -> str | None:
+                spy_now: float | None = None, spy_entry: float | None = None,
+                spy_day: float | None = None) -> str | None:
     if px <= entry * (1 - STOP_PCT / 100):
         return f"stop: {(px / entry - 1) * 100:+.2f}% (sell-off reversal, -{STOP_PCT:.0f}% limit)"
     n = days_held(entry_ts, today)
+    if n >= 1 and now_hm >= SELL_FROM and spy_day is not None and spy_day >= RALLY_SELL_PCT:
+        return (f"rally: SPY {spy_day:+.2f}% today (>= +{RALLY_SELL_PCT:.0f}%), sell-off position sold at the close "
+                f"on day {n} ({(px / entry - 1) * 100:+.2f}%)")
     if n >= HOLD_DAYS and now_hm >= SELL_FROM:
         if n < EXT_DAYS and extend(spy_now, spy_entry):
             return None
@@ -120,22 +137,27 @@ def yahoo_liquid(symbols: list) -> list[str]:
 
 
 def yahoo_betas(symbols: list) -> dict:
-    """(r126) {sym: beta}: 60 completed daily returns vs SPY (>= 40 needed). Research record only."""
+    """(r126) {sym: beta}: 60 completed daily returns vs SPY (>= 40 needed). r137: also ranks the live picks."""
     import yfinance as yf
     import numpy as np
     from .universe import quiet
     today = dt.datetime.now(NY).date()
     syms = sorted(set(symbols) | {"SPY"})
-    with quiet():
-        df = yf.download(syms, period="5mo", interval="1d", progress=False, group_by="ticker",
-                         auto_adjust=False, threads=True)
     cl = {}
-    for s_ in syms:
+    for k in range(0, len(syms), 400):                  # (r137) the whole liquid list in the morning: chunks
+        ch = sorted(set(syms[k:k + 400]) | {"SPY"})
         try:
-            d = df[s_]["Close"].dropna()
-            cl[s_] = d[[x.date() < today for x in d.index]]
+            with quiet():
+                df = yf.download(ch, period="5mo", interval="1d", progress=False, group_by="ticker",
+                                 auto_adjust=False, threads=True)
         except Exception:
             continue
+        for s_ in ch:
+            try:
+                d = df[s_]["Close"].dropna()
+                cl[s_] = d[[x.date() < today for x in d.index]]
+            except Exception:
+                continue
     if "SPY" not in cl:
         return {}
     spy = cl["SPY"].pct_change().dropna()[-60:]
@@ -179,7 +201,7 @@ def rh_betas(broker, symbols: list) -> dict:
     return betas_from_daily(bars, symbols, today)
 
 
-def beta_record(t, order: list, chg: dict, spy_day: float, bought: list, px: dict) -> None:
+def beta_record(t, order: list, chg: dict, spy_day: float, bought: list, px: dict, known: dict | None = None) -> None:
     """(r126, user 11-23) After the buys: beta and own-news part (day % - beta x SPY %) of the top 20 losers,
     stored on the bought positions and logged (`selloff_beta`) with the 5 highest-beta of the 20 (the unproven
     alternative, beta_pick.out). Never affects trading; any error only skips the record."""
@@ -189,7 +211,9 @@ def beta_record(t, order: list, chg: dict, spy_day: float, bought: list, px: dic
         syms = sorted(set(top) | set(bought))
         loader = getattr(t, "so_beta_loader", None)
         b, src = {}, "test"
-        if loader:
+        if known and all(x in known for x in syms):
+            b, src = dict(known), "morning list"
+        elif loader:
             b = loader(syms) or {}
         else:
             if hasattr(t.broker, "daily_bars"):              # Robinhood first, Yahoo if that fails
@@ -213,7 +237,7 @@ def beta_record(t, order: list, chg: dict, spy_day: float, bought: list, px: dic
         log("selloff_beta", spy_day=round(spy_day, 2), bought=list(bought), high_beta_alt=alt,
             alt_px={s_: px.get(s_) for s_ in alt},
             top20=[{"s": r[0], "day": r[1], "beta": r[2], "own": r[3]} for r in rows],
-            source=src, note="research record (beta_pick.out); the live picks are unchanged")
+            source=src, note="r137: the picks are the highest-beta of the top 20 losers (user's choice)")
     except Exception as e:
         log("selloff_beta_error", error=repr(e)[:160])
 
@@ -234,9 +258,18 @@ def run(t, session) -> None:
         except Exception as e:
             log("selloff_error", error=repr(e)[:160])
             liq = []
+        betas = {}
+        if liq:                                       # (r137) betas of the whole list, before the 15:50 rush
+            bl = getattr(t, "so_beta_loader", None) or yahoo_betas
+            try:
+                betas = {k_: round(v_, 3) for k_, v_ in (bl(liq) or {}).items()}
+            except Exception as e:
+                log("selloff_error", error=("betas: " + repr(e))[:160])
         st.clear()
-        st.update({"cycle": cyc, "liquid": liq, "done": False, "bought": []})
-        log("selloff_list", stocks=len(liq), rule=f"bought at 15:50 only if SPY is down <= {SPY_DAY_MAX}% on the day")
+        st.update({"cycle": cyc, "liquid": liq, "done": False, "bought": [], "betas": betas})
+        log("selloff_list", stocks=len(liq), betas=len(betas),
+            rule=f"bought at 15:50 only if SPY is down <= {SPY_DAY_MAX}% on the day: the {N_PICKS} highest-beta "
+                 f"of the {TOP_LOSERS} biggest losers")
         t._save()
     if session != "regular" or st.get("done") or not (BUY_FROM <= hm_c < BUY_UNTIL):
         return
@@ -257,10 +290,20 @@ def run(t, session) -> None:
         px.update(t.broker.quotes(syms[k:k + 50]) or {})
     t._px = {**(getattr(t, "_px", {}) or {}), **px}
     chg = {s: GD.gap_pct(px.get(s), t.broker.prev_close(s)) for s in syms}
-    order = picks(chg, syms, n=len(syms))
+    losers = picks(chg, syms, n=len(syms))
+    betas = st.setdefault("betas", {})
+    top = losers[:TOP_LOSERS]
+    if sum(1 for x in top if x in betas) < len(top) // 2 and not st.get("beta_retry") and hasattr(t.broker, "daily_bars"):
+        st["beta_retry"] = True                        # morning betas missing: Robinhood, once
+        try:
+            betas.update({k_: round(v_, 3) for k_, v_ in rh_betas(t.broker, top).items()})
+        except Exception as e:
+            log("selloff_error", error=("betas at 15:50: " + repr(e))[:160])
+    order = beta_order(losers, betas)
     bought = st.setdefault("bought", [])
     if not st.get("signal_logged"):
-        log("selloff_signal", spy_day=round(spy_day, 2), first=[f"{s} {chg[s]:+.1f}%" for s in order[:8]])
+        log("selloff_signal", spy_day=round(spy_day, 2), first=[f"{s} {chg[s]:+.1f}%" for s in losers[:8]],
+            picks_by_beta=[f"{s} beta {betas[s]:.2f} {chg[s]:+.1f}%" for s in order[:N_PICKS] if s in betas])
         st["signal_logged"] = True
     for s in order:
         if len(bought) >= N_PICKS:
@@ -283,7 +326,9 @@ def run(t, session) -> None:
                     effect=f"kept {HOLD_DAYS} trading days as a sell-off pick; not sold at 15:55")
             continue                                   # otherwise held: take the next pick
         if t._buy_now(s, px[s], session, EKIND,
-                      f"market sell-off day (SPY {spy_day:+.2f}%): {s} {chg[s]:+.2f}% today, hold {HOLD_DAYS} days",
+                      f"market sell-off day (SPY {spy_day:+.2f}%): {s} {chg[s]:+.2f}% today"
+                      + (f", beta {betas[s]:.2f} (highest-beta of the {TOP_LOSERS} biggest losers)" if s in betas else "")
+                      + f", hold {HOLD_DAYS} days",
                       None, SPREAD_CAP):
             if s in t.state["positions"]:
                 t.state["positions"][s]["spy_entry"] = q.get("SPY")      # (r121) for the extended hold
@@ -292,5 +337,5 @@ def run(t, session) -> None:
         st["done"] = True
         if bought and not st.get("beta_logged"):
             st["beta_logged"] = True
-            beta_record(t, order, chg, spy_day, bought, px)
+            beta_record(t, losers, chg, spy_day, bought, px, known=betas)
     t._save()
