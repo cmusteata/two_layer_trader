@@ -51,6 +51,9 @@ UPPER_RANGE = 0.9                 # top 10% of the session's range
 SPREAD_MAX = {"regular": 0.0025, "extended": 0.005}        # (e) quoted spread cap for buys
 SPREAD_EXIT_MAX = {"regular": 0.005, "extended": 0.01}     # discretionary sells wait while wider ...
 SPREAD_EXIT_WAIT_MIN = 30                                  # ... at most 30 min; stops never wait
+SELL_BUFFER_REG = 0.003    # (r132) regular-hours sell limit 0.3% under min(bid, price): still fills at the best bid,
+                           # but a stale cached bid can no longer leave it above the market (MARA 11-24 15:55)
+SELL_WAIT_NEAR_CLOSE = 60  # (r132) 15:54-16:00 ET: an unfilled regular sell is re-priced after 60 s, not 5 min
 # (r67) exits follow the market's direction (SPY). Starting values from the 11-06..11-10 exit search:
 # rally days paid for holding 45-120 min with a trail, the down day for getting out within minutes.
 REGIME_EXITS = {"up": {"stop_pct": 1.0, "trail_after_pct": 1.0, "trail_pct": 1.0, "max_min": 120},
@@ -2251,7 +2254,11 @@ class LearnTrader:
         pos_.setdefault("exit_ref", px)                       # (r114) the quote the sell was decided on
         self._sold_qty = qty
         bid, _ask = self._bid_ask(sym)
-        limit = round_px(bid if bid and sp is not None else px * 0.998)       # sell at the bid
+        if (session or "regular") == "regular":
+            ref = min(bid, px) if bid and sp is not None else px
+            limit = round_px(ref * (1 - SELL_BUFFER_REG))     # (r132) marketable: fills at the best bid
+        else:
+            limit = round_px(bid if bid and sp is not None else px * 0.998)   # extended hours: at the bid
         r = self.broker.place_order(sym, "sell", qty, limit, session or "regular")
         log("ORDER " + ("sent" if r.ok else "FAILED"), ticker=sym, side="sell", qty=qty, session=session,
             why=why, note=(r.message or "")[:200])
@@ -2267,9 +2274,21 @@ class LearnTrader:
                 return
             # Not filled yet (e.g. thin after-hours): the trade is NOT recorded until the share really
             # leaves the account; if it hasn't within 5 minutes, the order is cancelled and resent.
-            pos_["selling"] = {"order_id": r.order_id, "since": self.clock(), "why": why, "qty": qty, "px": px}
+            pos_["selling"] = {"order_id": r.order_id, "since": self.clock(), "why": why, "qty": qty, "px": px,
+                               "session": session or "regular"}
             log("sell_pending", ticker=sym, order=r.order_id, why="waiting for the fill before recording the trade")
             self._save()
+
+    def _sell_wait(self, pend) -> int:
+        """(r132) Seconds an unfilled sell may wait: 60 s for a regular-hours sell in the last minutes before
+        the close (so it is re-priced before 16:00), else 5 min."""
+        import datetime as dt
+        from zoneinfo import ZoneInfo
+        if pend.get("session", "regular") == "regular":
+            t = dt.datetime.fromtimestamp(self.clock(), ZoneInfo("America/New_York"))
+            if 15 * 60 + 54 <= t.hour * 60 + t.minute < 16 * 60:
+                return SELL_WAIT_NEAR_CLOSE
+        return 300
 
     def _check_pending_sells(self, positions):
         """Positions with a submitted sell: record when filled; cancel and retry if stuck > 5 min."""
@@ -2285,7 +2304,7 @@ class LearnTrader:
                     log("exit_price_estimated", ticker=sym, used=pend["px"], why="sold, but the fill price was not returned")
                 self._sold_qty = pend.get("qty")
                 self._closed(sym, fill or pend["px"], pend["why"])
-            elif self.clock() - pend["since"] > 300:         # stuck: cancel, then a new sell is decided fresh
+            elif self.clock() - pend["since"] > self._sell_wait(pend):   # stuck: cancel, a new sell is decided fresh
                 ok = self.broker.cancel_order(pend.get("order_id")) if hasattr(self.broker, "cancel_order") else False
                 log("sell_cancelled", ticker=sym, order=pend.get("order_id"), cancelled=ok,
                     why="not filled within 5 min; will resend at the current price")

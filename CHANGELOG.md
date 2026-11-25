@@ -1,5 +1,8 @@
 # Changelog
 
+## r132 (2026-11-24)
+Sell orders in regular hours: limit 0.3% under min(bid, price) instead of at the cached bid (still fills at the best bid; a stale bid can no longer leave the order above the market), and an unfilled regular sell between 15:54 and 16:00 ET is cancelled and re-priced after 60 s instead of 5 min. Why: 11-24 the MARA gap-down exit at 15:55 was sent at 5.47 (bid from a stale quote) while MARA traded 5.40-5.46; it sat 5 min and was resold after hours at 5.41 (about -$3.60). Extended-hours sells unchanged. Tests: 458/458.
+
 ## r131 (2026-11-24)
 (User) `shadowhold --verbose`: a Beta column and a beta mark next to high-beta stocks (beta >= 1.5 vs SPY, 60 daily returns before the purchase date; the research cut, unproven). Stored once per position in shadow_hold.json (Yahoo bars; positions copied by `close` keep the trader's own beta when it has one). Tests: 457/457.
 

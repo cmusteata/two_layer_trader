@@ -4270,6 +4270,41 @@ def _learnmode_tests(base, LM):
     tp_.tick("regular", [])
     check("not filled within 5 min: the order is cancelled (to be resent at the current price)",
           SlowSell.cancels == ["s1"] and not tp_.state["positions"]["PND"].get("selling"))
+    import datetime as _dtm
+    from zoneinfo import ZoneInfo as _ZI
+    _lims = []
+    _real_po = SlowSell.place_order
+    def _po(self_, t, side, qty, limit, session="regular"):
+        _lims.append((side, limit, session))
+        return _real_po(self_, t, side, qty, limit, session)
+    SlowSell.place_order = _po
+    _qi_old = getattr(ss, "quote_info", None)
+    ss.quote_info = {"PND": {"bid": 20.30, "ask": 20.32}}          # stale cached bid above the price
+    tp_._spread = lambda s_: 0.001
+    _t0 = clock["t"]
+    clock["t"] = _dtm.datetime(2026, 11, 24, 15, 55, 0, tzinfo=_ZI("America/New_York")).timestamp()
+    tp_._sell("PND", 20.0, "time exit", "regular")
+    _lim1 = _lims[-1][1] if _lims else None
+    _c0 = len(SlowSell.cancels)
+    clock["t"] += 70
+    tp_._check_pending_sells(ss.positions())
+    _near = len(SlowSell.cancels) == _c0 + 1
+    tp_._sell("PND", 20.0, "time exit", "afterhours")
+    _lim_x = _lims[-1][1]
+    _c1 = len(SlowSell.cancels)
+    clock["t"] += 70
+    tp_._check_pending_sells(ss.positions())
+    _ext_wait = len(SlowSell.cancels) == _c1
+    clock["t"] += 300
+    tp_._check_pending_sells(ss.positions())
+    SlowSell.place_order = _real_po
+    ss.quote_info = _qi_old if _qi_old is not None else {}
+    del tp_._spread
+    check("sell limit (r132): regular hours 0.3% under min(bid, price) even with a stale bid above the price; "
+          "unfilled at 15:55 re-priced after 60 s; extended hours at the bid, 5 min",
+          _lim1 == round_px(20.0 * 0.997) and _near and _lim_x == round_px(20.30) and _ext_wait
+          and not tp_.state["positions"]["PND"].get("selling"), str((_lims, _near, _ext_wait)))
+    clock["t"] = _t0
     tp_._sell("PND", 20.1, "test exit", "regular")
     ss.acct["positions"]["PND"]["qty"] = 0                   # now it fills
     SlowSell.filled_px = 20.05

@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.11.24-r131)
+# Two-Layer Trader: Handoff (version 2026.11.24-r132)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -102,7 +102,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-23; r123 running live since 17:21 ET; r126-r131 built: the `selloff_beta` record needs a restart before a 15:50 signal)
+## Current state (2026-11-23; r123 running live since 17:21 ET; r126-r132 built: the `selloff_beta` record needs a restart before a 15:50 signal)
 - 11-23: SPY +4.5% (721, news rally). At 9:21 ET the user sold all 20 sell-off positions with `close` (premarket/open): +$107.10, 8 of 20 won; account $5,094 all cash; r122 slot lock released. The 4 batches (11-16/17/19/20) are followed in `shadowhold` as if kept (at the close holding was ~$100 worse). From 16:33 ET the r122 trader could not log in to Robinhood (OAuth "state mismatch", retried every ~5 min) and did not respond to `stop`; it was ended with taskkill and r123 started at 17:21, connected on the first try.
 - 11-20 08:58 ET: positions -$138 (-4.4%) vs SPY -1.7% on the same money; SPY 4 down days in a row (715.87, premarket 710). Account $4,848. r121: the 11-16 group (sold Mon 11-23) now stays to day 10 if SPY is still under 739.95 then.
 - 11-19: 15 sell-off positions open (bought 11-16, 11-17, 11-19), about $3,160; account $4,888, 4.9% under the $5,149 peak; gap-down 3 closed -$3.30.
@@ -130,9 +130,11 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 5. **Next research:** short gap-ups (needs a short-capable account + stop); premarket volume / float filters on Robinhood 5-min bars.
 6. **Shadow hold of the 11-23 manual sale** (`python -m trader shadowhold`): run after 12-2 (last day-10 exit) and log in the evidence log what each batch would have made if kept vs the sale.
 7. **High-beta sell-off picks** (`beta_pick.out`, pooled +0.57%/signal, t 1.4): since r126 every signal logs `selloff_beta` (top 20 losers: beta, own-news part, the 5 highest-beta alternative and prices). Re-test on the new signals together with the history after every ~5 signals; adopt at t >= 2 with both halves agreeing.
-8. **Open user decisions:** option D (23 slots, 35 when SPY >= 5% under its 1-year high, + half-sale on SPY +3% days; t < 2, needs the user's exception); cap on single shares far above the pick size (a $900 share = 18% of the account; user rule so far: never skip a ranked pick for its price); pattern-day-trader status of the account (user to confirm with Robinhood).
+8. **Gap-down rolling 6 months is negative (11-24 re-test, `gd_1124.out`):** per item 1 the setup should stop. Decision for the user: pause it, or trade only SPY opens <= -1% (that band still +2.85%/day over 12 months, 9 days, 8 won; the -0.5..-1% band made the losses).
+9. **Open user decisions:** option D (23 slots, 35 when SPY >= 5% under its 1-year high, + half-sale on SPY +3% days; t < 2, needs the user's exception); cap on single shares far above the pick size (a $900 share = 18% of the account; user rule so far: never skip a ranked pick for its price); pattern-day-trader status of the account (user to confirm with Robinhood).
 
 ## Evidence log (past findings that shaped the rules)
+- Gap-down re-test on data to 11-24 (`data/research/review/gd_1124.out`): all 86 days +1.50%/day (t 2.5), but last 6 months -1.24% (17 days), last 3 months -1.69% (10). By SPY open: -0.5..-1% +0.91% overall (t 1.2; 2024 -0.66%, last 6 months -2.24% on 13 days) vs <= -1% +2.50% (t 2.5, every year positive; last 12 months +2.85% on 9 days, 8 won). Control (volatile stocks NOT gapping, same days) +1.11%: most of the edge is holding volatile stocks on a weak open, not the gap. Live 11-24 (SPY -1.06%): MARA +$3.78, PENG -$10.37, TTMI -$14.36.
 - (11-23) Gains vs risk, sell-off account sim chained 2020-26 (`risk_gain.out`): A now (23 slots) +9.7%/yr, vol 19.0%, Sharpe 0.51, max dd -41.2%, worst month -20.9%; B 23 + half-sale +12.3%, 17.3%, 0.71, -30.5%, -10.1%; C 23->30 at -5% + half-sale +11.5%, 14.3%, 0.81, -25.4%, -7.8%; D 23->35 at -5% + half-sale +11.0%, 12.9%, 0.85, -22.9%, -6.7%. All variants spent 446 days under a previous high in 2020-23 (the 2022 bear).
 - (11-23) Slots switched by market type (`regime_slots.out`, same account sim): best balance "23 slots, 30 while SPY >= 5% under its 1-year high, + half-sale on +3% days": 2020-23 +30.3% / dd -25.4% (vs live 23: +14.0% / -41.2%), 2023-26 +61.8% / -6.4% (vs +65.2% / -7.9%); best return/drawdown in 2023-26 (9.69). 35 at -5%: +29.0/-22.9 and +58.0/-6.2. Switching at -10% helps less (-25.9 / -23.7). Single account paths, no t-stat. Proposed to the user for approval.
 - (11-23) Slots x half-sale, cash-limited sell-off account ($5k; `slots_sim.out`): 2020-23 23 slots +14.0% / dd -41.2%; 23 + half-sale +29.6% / -30.5%; 30 + half-sale +27.9% / -24.0%; 35 + half-sale +24.2% / -20.8%. 2023-26: 23 +65.2% / -7.9%; 23 + half-sale +70.9%; 30 + half-sale +50.6% / -6.1%; 35 + half-sale +42.2% / -5.2%. Half-sale better in every row; more slots = less risk and less return. Proposed to the user (11-23): half-sale + 30 slots, or 35 slots only while SPY >= 10% under its high (untested).
