@@ -4297,13 +4297,18 @@ def _learnmode_tests(base, LM):
     _ext_wait = len(SlowSell.cancels) == _c1
     clock["t"] += 300
     tp_._check_pending_sells(ss.positions())
+    _pe = {"session": "regular"}
+    clock["t"] = _dtm.datetime(2026, 11, 27, 12, 56, tzinfo=_ZI("America/New_York")).timestamp()
+    _early = tp_._sell_wait(_pe) == 60
+    clock["t"] = _dtm.datetime(2026, 11, 27, 15, 56, tzinfo=_ZI("America/New_York")).timestamp()
+    _early = _early and tp_._sell_wait(_pe) == 300
     SlowSell.place_order = _real_po
     ss.quote_info = _qi_old if _qi_old is not None else {}
     del tp_._spread
     check("sell limit (r132): regular hours 0.3% under min(bid, price) even with a stale bid above the price; "
           "unfilled at 15:55 re-priced after 60 s; extended hours at the bid, 5 min",
           _lim1 == round_px(20.0 * 0.997) and _near and _lim_x == round_px(20.30) and _ext_wait
-          and not tp_.state["positions"]["PND"].get("selling"), str((_lims, _near, _ext_wait)))
+          and not tp_.state["positions"]["PND"].get("selling") and _early, str((_lims, _near, _ext_wait, _early)))
     clock["t"] = _t0
     tp_._sell("PND", 20.1, "test exit", "regular")
     ss.acct["positions"]["PND"]["qty"] = 0                   # now it fills

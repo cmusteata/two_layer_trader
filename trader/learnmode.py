@@ -2284,9 +2284,10 @@ class LearnTrader:
         the close (so it is re-priced before 16:00), else 5 min."""
         import datetime as dt
         from zoneinfo import ZoneInfo
+        from .common import close_clock
         if pend.get("session", "regular") == "regular":
             t = dt.datetime.fromtimestamp(self.clock(), ZoneInfo("America/New_York"))
-            if 15 * 60 + 54 <= t.hour * 60 + t.minute < 16 * 60:
+            if 15 * 60 + 54 <= close_clock(t) < 16 * 60:          # 12:54-13:00 on an early close
                 return SELL_WAIT_NEAR_CLOSE
         return 300
 
