@@ -118,6 +118,20 @@ def _yahoo_bars(syms: list, start: dt.date) -> dict:
     return out
 
 
+def _journal_closes(lines) -> list:
+    """(r135) Journal rows of manual closes. Was a match on '"closed by you"' (with quotes), which missed the
+    real text 'closed by you (python -m trader close)', so new sale prices stayed empty."""
+    import json
+    out = []
+    for x in lines:
+        if "closed by you" in x:
+            try:
+                out.append(json.loads(x))
+            except ValueError:
+                continue
+    return out
+
+
 def _sold_prices(journal_rows) -> dict:
     """{(sym, date): exit price} of manual closes."""
     out = {}
@@ -146,11 +160,9 @@ def update(path=None, loader=None, journal_rows=None, now=None, beta_loader=None
     path = path or FILE
     d = load(path)
     if journal_rows is None:
-        import json
         from .common import ROOT as R
         jf = R / "data" / "live" / "journal.jsonl"
-        journal_rows = [json.loads(x) for x in jf.read_text(errors="replace").splitlines() if '"closed by you"' in x] \
-            if jf.exists() else []
+        journal_rows = _journal_closes(jf.read_text(errors="replace").splitlines()) if jf.exists() else []
     sold = _sold_prices(journal_rows)
     for p in d["positions"]:
         if p.get("sold_px") is None:

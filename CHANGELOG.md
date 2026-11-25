@@ -1,5 +1,8 @@
 # Changelog
 
+## r135 (2026-11-25)
+`shadowhold` reads sale prices of manual closes again: the journal filter looked for '"closed by you"' with quotes, but the record says 'closed by you (python -m trader close)', so new sales showed Sold $0. Today's 3 gap-down positions (CLSK, COHR, MARA, sold 10:04 ET before r134 existed) were added to the shadow hold by hand. Tests: 460/460.
+
 ## r134 (2026-11-25)
 (User) `shadowhold` also follows gap-down positions sold by hand with `close`: as if kept to the rule's 15:55 sale that day (the day's close stands in; -10% emergency stop on the day's low, which may precede the entry). Batches are per entry date and setup (`11-25 GD`, `11-16 SO`). The r109 handover (a gap-down pick among the 5 biggest losers at 15:50 becomes a sell-off position) is not replayed. Tests: 459/459.
 

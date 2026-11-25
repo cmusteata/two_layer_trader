@@ -4397,6 +4397,10 @@ def shadowhold_tests(base):
     n2 = SH.record_close(sp, _d.date(2026, 11, 23), path=f)
     check("close: sell-off and gap-down positions copied to the shadow hold once (others not)",
           (n, n2) == (4, 0), str((n, n2)))
+    _jl = ['{"event": "TRADE closed", "ticker": "Q", "ts": "2026-11-25T15:04:37+00:00", "exit": 4.89, '
+           '"why": "closed by you (python -m trader close)"}', '{"event": "ORDER sent", "ticker": "Q"}', 'not json closed by you']
+    check("shadow (r135): sale prices read from the real journal text 'closed by you (python -m trader close)'",
+          SH._sold_prices(SH._journal_closes(_jl)) == {("Q", "2026-11-25"): 4.89})
     # (r134) gap-down sold by hand: followed to 15:55 that day, -10% emergency stop
     _fg = Path(tempfile.mkdtemp()) / "sh_gd.json"
     _tg = _d.datetime(2026, 11, 25, 9, 35, tzinfo=SO_.NY).timestamp()
