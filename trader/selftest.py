@@ -2596,6 +2596,20 @@ def m1_tests(base):
     r2 = M1.collect(today="2026-11-21", loader=lambda s_: bars, state=st, folder=tmp)
     check("no signal that day: nothing fetched or written", not r2["saved"] and "2026-11-21" not in json.loads((tmp / "rh_days.json").read_text()), str(r2))
 
+    class _B:                                       # (r140) the real broker's rows had no time: every save failed
+        def __init__(self):
+            self.kw = None
+
+        def historicals(self, symbols, days=5, interval="5minute", lookback_hours=None, with_ts=False):
+            self.kw = (interval, with_ts)
+            return bars if with_ts else {"AAA": [b + ("regular",) for _, b in bars["AAA"]]}
+    tmp2 = Path(tempfile.mkdtemp())
+    b_ = _B()
+    r3 = M1.collect(b_, today="2026-11-20", state=st, folder=tmp2)
+    check("(r140) with the broker: 1-minute bars asked with their timestamps, and saved",
+          r3["saved"] and b_.kw == ("minute", True) and len(json.loads((tmp2 / "rh1m_gd.json").read_text())["AAA"]) == 2,
+          str((r3, b_.kw)))
+
 
 def levels_tests(base):
     """(r117) Level statistics: outcome rules, no look-ahead, live update with a fake loader (no Yahoo)."""

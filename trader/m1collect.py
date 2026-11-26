@@ -31,7 +31,8 @@ def collect(broker=None, today: str | None = None, loader=None, state: dict | No
     syms = list(order[:N_STOCKS])
     if loader is None:
         hours = (dt.datetime.now(NY) - dt.datetime.fromisoformat(today).replace(hour=9, minute=25, tzinfo=NY)).total_seconds() / 3600
-        loader = lambda s_: broker.historicals(s_, interval="minute", lookback_hours=max(1.0, hours))
+        loader = lambda s_: broker.historicals(s_, interval="minute", lookback_hours=max(1.0, hours),
+                                                with_ts=True)        # (r140) rows carry their time
     raw = loader(syms) or {}
     f1, fd = folder / "rh1m_gd.json", folder / "rh_days.json"
     have = json.loads(f1.read_text()) if f1.exists() else {}

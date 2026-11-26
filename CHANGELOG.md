@@ -1,5 +1,8 @@
 # Changelog
 
+## r140 (2026-11-25)
+Fix: the 1-minute research collector (r120, `m1collect.py`) never saved a live day: the broker returned bars without their timestamps, so every run failed ("too many values to unpack", 11-24 and 11-25 lost). `historicals(..., with_ts=True)` now returns (time, bar) rows and the collector asks for them; the self-test now goes through a broker-shaped fake. Tests: 470/470.
+
 ## r139 (2026-11-25)
 (User) Rally record `python -m trader rallies` (`rallies.py`): every SPY +3% day since 2008 with SPY after 1/5/10 days and a result (held / faded / erased = back to the pre-rally close within 10 days), its driver and macro yes/no (`rallies note`), and why it held or faded. The trader adds new rallies once a day at 16:20 ET with that day's Yahoo SPY headlines (event `rally_day`). Seeded drivers: 11-23 (NVIDIA CEO, not macro, user's reason for the fade) and 5 known macro rallies. History so far: 61 rallies, SPY 5 days later -2.2% on average. Research only, no trading change. Tests: 469/469.
 
