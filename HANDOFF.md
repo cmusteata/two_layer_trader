@@ -102,16 +102,13 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-23; r123 running live since 17:21 ET; r126-r139 built: the `selloff_beta` record needs a restart before a 15:50 signal)
-- 11-23: SPY +4.5% (721, news rally). At 9:21 ET the user sold all 20 sell-off positions with `close` (premarket/open): +$107.10, 8 of 20 won; account $5,094 all cash; r122 slot lock released. The 4 batches (11-16/17/19/20) are followed in `shadowhold` as if kept (at the close holding was ~$100 worse). From 16:33 ET the r122 trader could not log in to Robinhood (OAuth "state mismatch", retried every ~5 min) and did not respond to `stop`; it was ended with taskkill and r123 started at 17:21, connected on the first try.
-- 11-20 08:58 ET: positions -$138 (-4.4%) vs SPY -1.7% on the same money; SPY 4 down days in a row (715.87, premarket 710). Account $4,848. r121: the 11-16 group (sold Mon 11-23) now stays to day 10 if SPY is still under 739.95 then.
-- 11-19: 15 sell-off positions open (bought 11-16, 11-17, 11-19), about $3,160; account $4,888, 4.9% under the $5,149 peak; gap-down 3 closed -$3.30.
-- Account $4,974.53 after the user's deposit on 11-16 (cash $4,070.80, sell-off positions $903.73). Overall: 288 closed, net -$13.49 (r68-r98 momentum entries -$10.19; setups -$3.30). Expenses ~$8.
-- 11-16, first live signals of both setups. Gap-down (SPY open -0.64%): MXL +1.27% (+$0.65), CLSK +0.48% (+$0.03), MRNA -1.83% (-$3.98) = -$3.30; CCOI and PENG skipped by the spread cap (7.0%, 3.5%); fills at or better than the limit; sold 15:55 as designed. Under r103 MRNA (gap -2.5%) would not qualify.
-- Sell-off (SPY -1.96% at 15:50): bought 1 share each BBWI 19.32, ADEA 14.79, DOCN 78.79, LITE 545.28, CIEN 257.65; -20% stops (15.46 / 11.83 / 63.03 / 436.22 / 206.12); sold near the close Mon 11-23.
-- Exposure at 15:50 on 11-16 was ~$1,190 (60%): setup buys ignored the hard ceilings until r105.
-- Signal days: gap-down ~3-4/month, sell-off ~2-3/month; they often coincide (as on 11-16).
-- 11-17: sell-off signal (SPY -1.34% at 15:50): bought NXT 3, CRM 1, ENPH 10, RH 2, RUN 29 (about $1,200); 10 sell-off positions open.
+## Current state (2026-11-25 16:15 ET; r139 running live since 15:55 ET, all code built is live)
+- Account $5,090.26, all cash, 0 positions (Robinhood, 11-25 after the close). Overall (`python -m trader`): 314 closed, net +$89.78; gap-down 9 closed, 5 won, -$7.12 (fill cost -1.56%/trade vs backtest); sell-off 20 closed, 8 won, +$107.09 (+0.15%/trade vs backtest).
+- 11-25: SPY premarket about -2%, open gap -2.15% -> gap-down bought CLSK, COHR, MARA; the user sold them with `close` at 10:04 ET (+$17.13); `shadowhold` follows them to the 15:55 rule sale. Sell-off: SPY only -0.25% at 15:50 -> no signal. Restarts today: r133 at 8:50 ET, r139 at 15:55 ET (after the 15:50 check, so r137's beta picks and +3% rally exit have not met a signal yet; the r139 rally record runs from 16:20 ET).
+- 11-24: gap-down (SPY open -1.06%) MARA, PENG, TTMI sold 15:55 by the rule: -$20.95. Sell-off: SPY -0.5% at 15:50, no signal.
+- 11-23: SPY +4.7% (722, NVIDIA CEO news rally, faded: see `rallies`). At 9:21 ET the user sold all 20 sell-off positions (4 batches 11-16/17/19/20) with `close`: +$107.10; `shadowhold` follows them as if kept until 12-02 (day-10 exits).
+- Market: SPY about 10% under its 779 high (10-06), below its 50- and 200-day averages. 11-26 market closed (Thanksgiving); 11-27 early close 13:00 (sells 12:55, sell-off check 12:50).
+- Signal days: gap-down ~3-4/month, sell-off ~2-3/month; they often coincide.
 
 ## Risk controls
 - (r122, user 11-20) Pick size locked during a sell-off episode: while any sell-off position is open, 1/23 of the account is capped at its value when the episode began (`state["slot_lock"]`); deposits/gains do not raise it, losses lower it; cleared when no sell-off position is open.
