@@ -102,7 +102,8 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-11-25 16:15 ET; r139 running live since 15:55 ET; r140 (1-minute collector fix) built, needs a restart before 17:00 ET on the next signal day)
+## Current state (2026-12-03 10:00 ET; r140 running live; r141 (unfilled-buy fix) built, needs `python -m trader restart`)
+- 12-03: gap-down signal (SPY open -0.76%): MARA (-1% dip, filled $5.83) and NVDA (9:35 cut-off, $147.20) bought; COIN's dip order (limit $95.70) never filled, was dropped at 9:40 as a fake closed trade and its order is still open at Robinhood (gfd, the user can cancel it in the app). Fixed in r141. The status line's gap-down "10 closed" includes that phantom COIN record.
 - Account $5,090.26, all cash, 0 positions (Robinhood, 11-25 after the close). Overall (`python -m trader`): 314 closed, net +$89.78; gap-down 9 closed, 5 won, -$7.12 (fill cost -1.56%/trade vs backtest); sell-off 20 closed, 8 won, +$107.09 (+0.15%/trade vs backtest).
 - 11-25: SPY premarket about -2%, open gap -2.15% -> gap-down bought CLSK, COHR, MARA; the user sold them with `close` at 10:04 ET (+$17.13); `shadowhold` follows them to the 15:55 rule sale. Sell-off: SPY only -0.25% at 15:50 -> no signal. Restarts today: r133 at 8:50 ET, r139 at 15:55 ET (after the 15:50 check, so r137's beta picks and +3% rally exit have not met a signal yet; the r139 rally record runs from 16:20 ET).
 - 11-24: gap-down (SPY open -1.06%) MARA, PENG, TTMI sold 15:55 by the rule: -$20.95. Sell-off: SPY -0.5% at 15:50, no signal.

@@ -1,5 +1,8 @@
 # Changelog
 
+## r141 (2026-12-03)
+Fix: a setup buy that never filled. 12-03 gap-down: COIN's dip order (limit $95.70 at the ask, 9:30:09) never filled because the price bounced; the gap-down loop counted it as bought, so no cut-off buy followed; at 9:40 the trader dropped it as a "closed" trade (P&L 0, fake fill cost -2.5%) and its order stayed open at Robinhood. Now: (1) a gap-down dip order still unfilled at the 9:35 cut-off is cancelled and the pick bought at the cut-off price, as the rule says; the gap-down window stays open while one is pending; (2) any buy not filled after 10 minutes is cancelled at the broker and dropped without a trade record (event `buy_unfilled`). Tests: 472/472.
+
 ## r140 (2026-11-25)
 Fix: the 1-minute research collector (r120, `m1collect.py`) never saved a live day: the broker returned bars without their timestamps, so every run failed ("too many values to unpack", 11-24 and 11-25 lost). `historicals(..., with_ts=True)` now returns (time, bar) rows and the collector asks for them; the self-test now goes through a broker-shaped fake. Tests: 470/470.
 

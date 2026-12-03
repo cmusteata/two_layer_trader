@@ -2859,6 +2859,73 @@ def gapdown_tests(base):
           ok1 and not bad[0] and "keeping" in bad[1] and not boom[0] and GD.pool() == p1, str((n0, fetched, bad, boom)))
     GD.live_pool_file().unlink(missing_ok=True)
 
+    # (r141) 12-03 COIN: a dip order rested unfilled (price bounced), was dropped as a "closed" trade at 9:40 and its
+    # order stayed open at Robinhood. Now: unfilled at the cut-off -> cancelled and bought at the cut-off price;
+    # unfilled 10 minutes after any buy -> cancelled, dropped, no trade record.
+    for f in (LM.STATE_FILE, LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+
+    class RB(GB):
+        rest = {}
+        cancels = []
+
+        def place_order(self, t, side, qty, limit, session="regular"):
+            if side == "buy" and RB.rest.get(t, 0) > 0:
+                RB.rest[t] -= 1
+                GB.orders.append((t, side, session))
+                return Result(True, None, "resting", f"oid-{t}-{len(GB.orders)}")
+            return super().place_order(t, side, qty, limit, session)
+
+        def cancel_order(self, oid):
+            RB.cancels.append(oid)
+            return True
+
+    for rest_n, lab in ((1, "cut"), (9, "drop")):
+        for f in (LM.STATE_FILE, LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+            f.unlink(missing_ok=True)
+        GB.orders.clear()
+        RB.cancels.clear()
+        RB.rest = {"V3": rest_n}
+        px4 = {"SPY": 600.0, **{s_: 20.0 for s_ in stocks}}
+        b4 = RB(5000.0, Prices(px4))
+        t4 = LM.LearnTrader(cfg, b4, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                            clock=lambda: clock["t"], et_now=lambda: when["t"])
+        t4.gd_ranges_loader = lambda syms: stocks
+        t4.overnight_reader = lambda: None
+        at(8, 5)
+        t4.tick("premarket", [])
+        b4.prices.px.update({"SPY": 595.2, "V1": 19.2, "V2": 19.8, "V3": 19.2, "V4": 19.3, "CALM": 19.0})
+        at(9, 31)
+        t4.tick("regular", [])
+        b4.prices.px.update({"V3": 18.95})
+        at(9, 32)
+        t4.tick("regular", [])
+        sent_dip = [o[0] for o in GB.orders if o[1] == "buy"]
+        at(9, 35)
+        t4.tick("regular", [])
+        at(9, 36)
+        t4.tick("regular", [])
+        if lab == "cut":
+            pos4 = t4.state["positions"]
+            check("(r141) a dip order still unfilled at the 9:35 cut-off is cancelled and the pick bought at the cut-off "
+                  "price (12-03 COIN: the order rested all day and the pick was lost)",
+                  sent_dip == ["V3"] and len(RB.cancels) == 1 and RB.cancels[0].startswith("oid-V3")
+                  and [o[0] for o in GB.orders if o[1] == "buy"].count("V3") == 2
+                  and "V3" in b4.positions() and pos4.get("V3", {}).get("filled")
+                  and {"V1", "V4"} <= set(b4.positions()), str((GB.orders, RB.cancels, list(pos4))))
+        else:
+            for m in range(46, 52):
+                at(9, m)
+                t4.tick("regular", [])
+            trades = LM.TRADES_FILE.read_text().splitlines() if LM.TRADES_FILE.exists() else []
+            check("(r141) a buy never filled after 10 minutes: its order is cancelled at the broker and it is dropped "
+                  "without a closed-trade record (it was counted as a closed gap-down trade with a fake fill cost)",
+                  "V3" not in t4.state["positions"] and "V3" not in b4.positions() and len(RB.cancels) >= 2
+                  and not any('"V3"' in ln for ln in trades) and {"V1", "V4"} <= set(t4.state["positions"]),
+                  str((RB.cancels, list(t4.state["positions"]), trades[:2])))
+    for f in (LM.STATE_FILE, LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+
 
 def calendar_tests(base):
     """(r102) NYSE calendar: holidays (no trading), 13:00 early closes (close-relative rules move 3 hours earlier)."""

@@ -1114,6 +1114,21 @@ class LearnTrader:
         except Exception as e:
             log("shadow_error", where="opening", error=repr(e)[:150])
 
+    def _drop_unfilled(self, sym, p, why) -> bool:
+        """(r141) Cancels the open buy order of a position that never filled and drops it (no trade record).
+        False if it filled after all (the caller keeps it)."""
+        ok = self.broker.cancel_order(p.get("buy_order")) if hasattr(self.broker, "cancel_order") else False
+        if hasattr(self.broker, "_pf_time"):
+            self.broker._pf_time = 0.0
+        if sym in self.broker.positions():
+            p["filled"], p["missing"] = True, 0
+            self._save()
+            return False
+        self.state["positions"].pop(sym, None)
+        log("buy_unfilled", ticker=sym, cancelled=ok, setup=p.get("ekind"), limit=p.get("entry"), why=why)
+        self._save()
+        return True
+
     def _cancel_unfilled(self) -> None:
         """(r68) Bid orders not filled in time are cancelled; the position is dropped (no trade).
         (r71) Stage 1 (bid) -> stage 2 at the midpoint for the second half of the wait -> cancel."""
@@ -1593,6 +1608,11 @@ class LearnTrader:
                     self.broker._pf_time = 0.0
                 self._save()
                 continue
+            if not p.get("filled"):
+                # (r141) a buy that never filled is not a trade: cancel its order at Robinhood (it stayed open
+                # all day before: 12-03 COIN gap-down limit $95.70) and drop it without a closed-trade record
+                if self._drop_unfilled(sym, p, "buy order not filled in 10 minutes: cancelled, no trade"):
+                    continue
             fill = self._outside_sale(sym, p)
             self._closed(sym, fill, "closed outside the trader (sold by hand)" if fill
                          else "no longer in the account (closed outside the trader, or never filled)")
@@ -1792,6 +1812,15 @@ class LearnTrader:
         for s_ in order:
             if len(bought) + waiting >= GD.N_PICKS:
                 break
+            pos_ = self.state["positions"].get(s_)
+            if late and pos_ and pos_.get("ekind") == "gapdown" and not pos_.get("filled") and s_ in bought:
+                # (r141) a dip order not filled by the cut-off (the price bounced away from the limit) is
+                # cancelled and the pick bought at the cut-off price, as the rule says (12-03 COIN: limit at the
+                # ask on a -2.5% dip, never filled, the pick was lost)
+                if self._drop_unfilled(s_, pos_, "dip order not filled by the cut-off: cancelled, bought now"):
+                    bought.remove(s_)
+                else:
+                    continue
             if s_ in bought or s_ in self.state["positions"]:
                 continue
             p_ = px.get(s_)
@@ -1810,8 +1839,9 @@ class LearnTrader:
                 bought.append(s_)
             elif not late:
                 waiting += 1                             # not filled yet (cash wait, spread): tried again next loop
-        if len(bought) >= GD.N_PICKS or hm >= GD.ENTRY_UNTIL - 1:
-            st_["done"] = True
+        pending_ = [s_ for s_ in bought if not (self.state["positions"].get(s_) or {}).get("filled", True)]
+        if (len(bought) >= GD.N_PICKS and not pending_) or hm >= GD.ENTRY_UNTIL - 1:
+            st_["done"] = True                           # (r141) not while a dip order is still unfilled
         self._save()
 
     def _playbook_buys(self, candidates, session, rule, reduced, n_before, picks) -> None:
