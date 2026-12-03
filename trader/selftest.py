@@ -1465,6 +1465,131 @@ def shadow_tests(base):
     shadow.SHADOW_FILE.unlink(missing_ok=True)
 
 
+def login_tests(base):
+    """(r142) Robinhood login: one listener, background login, expiry warnings, positions_unmanaged."""
+    import socket as _sk, tempfile, threading as _th, time as _tm, urllib.request as _ur, json as _js
+    from . import common as _C, robinhood as _R
+    from .robinhood import RobinhoodBroker
+    print(chr(10) + "Robinhood login (r142):")
+    s_ = _sk.socket(); s_.bind(("127.0.0.1", 0)); port = s_.getsockname()[1]; s_.close()
+
+    def free(pt):
+        t_ = _sk.socket()
+        try:
+            t_.bind(("127.0.0.1", pt)); return True
+        except OSError:
+            return False
+        finally:
+            t_.close()
+
+    res = {}
+
+    def run(key, stop, wait):
+        try:
+            res[key] = _R._wait_for_login(port, stop, wait)
+        except TimeoutError:
+            res[key] = "timeout"
+    t0 = _th.Thread(target=run, args=("a", None, 0.5)); t0.start(); t0.join(5)
+    check("a login that is not completed in time stops its thread and releases its port",
+          res.get("a") == "timeout" and not t0.is_alive() and free(port) and not _R.listener_open(), str(res))
+    stop_a = _th.Event()
+    ta = _th.Thread(target=run, args=("b", stop_a, 60)); ta.start(); _tm.sleep(0.3)
+    tb = _th.Thread(target=run, args=("c", None, 60)); tb.start(); _tm.sleep(1.5)
+    a_gone = not ta.is_alive() and res.get("b") == "timeout"
+    _ur.urlopen(f"http://127.0.0.1:{port}/callback?code=XYZ&state=S2", timeout=5).read()
+    tb.join(5)
+    check("a new login closes the old listener: one listener on the port, the browser callback reaches the "
+          "current attempt (12-03: stale listeners took the user's logins -> state mismatch)",
+          a_gone and res.get("c", {}).get("code") == "XYZ" and res["c"].get("state") == "S2" and free(port),
+          str(res))
+
+    # expiry
+    tmp = Path(tempfile.mkdtemp()) / "login.json"
+    tmp.write_text(_js.dumps({"tokens": {"access_token": "x", "expires_in": 579593}, "saved_at": 1_000_000.0}))
+    e_, how = _R.login_expiry(tmp)
+    check("login expiry = saved_at + expires_in", e_ == 1_000_000.0 + 579593 and how == "saved_at + expires_in",
+          str((e_, how)))
+    ny = _ZoneInfo("America/New_York")
+    exp = dt.datetime(2026, 12, 10, 15, 31, tzinfo=ny).timestamp()          # Thursday, inside regular hours
+    w = {}
+    seq = []
+    for h_ in (48, 30, 23, 20, 3, 1.5, 1.0):
+        seq.append([x["when"] for x in _R.expiry_warnings(exp, exp - h_ * 3600, w)])
+    check("warnings fire once each: 24 h before, inside the next regular session (Thu 15:31), 2 h before",
+          seq == [[], [], ["within 24 hours", "during regular hours of Thu 12-10"], [], [], ["within 2 hours"], []],
+          str(seq))
+    exp2 = dt.datetime(2026, 12, 10, 20, 0, tzinfo=ny).timestamp()          # after the close
+    check("...no regular-hours warning when it expires after the close",
+          [x["when"] for x in _R.expiry_warnings(exp2, exp2 - 23 * 3600, {})] == ["within 24 hours"])
+
+    # background login: one at a time, calls fail fast, positions_unmanaged only with positions
+    events = []
+    old_log = _C.log
+    _C.log = lambda ev, **kw: events.append((ev, kw))
+
+    class Dead(FakeRobinhood):
+        def call(self, name, args):
+            if name in ("get_equity_quotes", "get_quotes", "get_quote", "quote"):
+                raise TimeoutError()
+            return super().call(name, args)
+
+    class Pending:
+        def __init__(self):
+            self.ready, self.error, self.started, self.login_wait = _th.Event(), None, _tm.time(), 1800
+            self.login_url, self.abandoned = "https://robinhood.com/oauth?state=S", False
+
+        def abandon(self):
+            self.abandoned = True
+
+        def call(self, name, args):
+            return FakeRobinhood([{"account_number": "5QA99887", "agentic_allowed": True}]).call(name, args)
+    try:
+        acct = [{"account_number": "5QA99887", "agentic_allowed": True}]
+        bk = RobinhoodBroker(base, conn=Dead(acct))
+        made = []
+        bk._conn_factory = lambda: (made.append(Pending()), made[-1])[1]
+        bk._pos_cache = {"pages": [{"results": [{"symbol": "MARA", "quantity": "38"}]}]}
+        errs = []
+        for _ in range(6):
+            t1 = _tm.time()
+            try:
+                bk._rh("get_equity_quotes", {"symbols": ["NVDA"]})
+            except Exception as e:
+                errs.append((type(e).__name__, _tm.time() - t1 < 1))
+        evn = [e for e, _ in events]
+        check("dead session: ONE background login (no second listener/tab while it is pending), `login_needed` logged "
+              "once with the URL, later calls fail at once (LoggedOut) instead of waiting",
+              len(made) == 1 and bk.login_pending() and evn.count("login_needed") == 1
+              and [e for e, _ in errs[2:]] == ["LoggedOut"] * 4 and all(f for _, f in errs), str((errs, evn)))
+        check("positions_unmanaged logged (with the symbols) while logged out with positions, once per 15 min",
+              evn.count("positions_unmanaged") == 1
+              and next(kw for e, kw in events if e == "positions_unmanaged")["symbols"] == ["MARA"], str(evn))
+        made[0].started -= 3600
+        try:
+            bk._rh("get_equity_quotes", {"symbols": ["NVDA"]})
+        except Exception:
+            pass
+        check("a login not completed in 30 min is abandoned and ONE new one opened (browser re-opened at most "
+              "every 30 min)", made[0].abandoned and len(made) == 2 and bk.login_pending(), str(len(made)))
+        made[1].ready.set()
+        ok_ = bk._rh("get_portfolio", {}) is not None
+        check("login completed: the new session is used and calls work again",
+              ok_ and not bk.login_pending() and bk.conn is made[1] and "reconnected" in [e for e, _ in events])
+        events.clear()
+        bk2 = RobinhoodBroker(base, conn=Dead(acct))
+        bk2._conn_factory = lambda: Pending()
+        bk2._pos_cache = {"pages": [{"results": []}]}
+        for _ in range(4):
+            try:
+                bk2._rh("get_equity_quotes", {"symbols": ["NVDA"]})
+            except Exception:
+                pass
+        check("...and not logged without positions", "positions_unmanaged" not in [e for e, _ in events],
+              str(events))
+    finally:
+        _C.log = old_log
+
+
 def robinhood_list_tests(base):
     """Universe from your Robinhood lists + Robinhood's per-session (24-hour) eligibility."""
     import types
@@ -4801,6 +4926,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     engine_tests(base)
     shadow_tests(base)
     robinhood_list_tests(base)
+    login_tests(base)
     per_stock_tests(base)
     learnmode_tests(base)
     playbook_tests(base)

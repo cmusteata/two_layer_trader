@@ -133,6 +133,10 @@ def ask(cfg, system: str, user: str, task: str = "plan") -> str:
             cap = float((cfg.get("management") or {}).get("api_backup_daily_usd", 1.0))
             if not os.environ.get("ANTHROPIC_API_KEY") or usage.api_today() >= cap:
                 raise
+            if "auth" in repr(e).lower() and _last_switch_log.get("auth_day") != time.strftime("%Y-%m-%d"):
+                _last_switch_log["auth_day"] = time.strftime("%Y-%m-%d")     # (r142) once a day
+                log("claude_login_failed", error=repr(e)[:120],
+                    effect="Claude API backup used; log in to Claude Code again (claude /login)")
             if time.time() - _last_switch_log.get("fallback:" + task, 0) > 1800:
                 log("engine_switch", task=task, to="api", why=f"Claude Code failed ({repr(e)[:100]}); API backup")
                 _last_switch_log["fallback:" + task] = time.time()

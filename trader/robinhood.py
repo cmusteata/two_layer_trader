@@ -257,8 +257,40 @@ def build_args(schema: dict | None, values: dict, tool: str, order: bool = False
 
 
 # ---------- MCP connection (persistent session on a background thread) ----------
-def _wait_for_login(port: int) -> dict:
+LOGIN_WAIT_SECONDS = 30 * 60       # (r142) one browser login stays open this long, then a new one (new tab)
+_LISTENER = {"srv": None, "stop": None}
+_LISTENER_LOCK = threading.Lock()
+
+
+class _LoginServer(HTTPServer):
+    allow_reuse_address = False    # (r142) Windows: reuse let every retry bind another listener on 8765
+
+
+def _stop_listener() -> None:
+    """Closes the login listener of an earlier attempt, if one is still open."""
+    with _LISTENER_LOCK:
+        srv, stop = _LISTENER["srv"], _LISTENER["stop"]
+        _LISTENER["srv"] = _LISTENER["stop"] = None
+    if stop is not None:
+        stop.set()
+    if srv is not None:
+        try:
+            srv.server_close()
+        except OSError:
+            pass
+
+
+def listener_open() -> bool:
+    return _LISTENER["srv"] is not None
+
+
+def _wait_for_login(port: int, stop: threading.Event | None = None, wait: float = LOGIN_WAIT_SECONDS,
+                    server_cls=None) -> dict:
+    """(r142) Waits for the browser callback on localhost:port, until `stop` is set or `wait` seconds pass
+    (TimeoutError). Only one listener exists at a time: a new one closes the old (12-03: abandoned listeners kept
+    the port and took the user's login callbacks -> "State parameter mismatch", logins lost)."""
     got = {}
+    stop = stop or threading.Event()
 
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -270,10 +302,25 @@ def _wait_for_login(port: int) -> dict:
         def log_message(self, *a):
             pass
 
-    srv = HTTPServer(("127.0.0.1", port), H)
-    while "code" not in got and "error" not in got:
-        srv.handle_request()
-    srv.server_close()
+    _stop_listener()
+    srv = (server_cls or _LoginServer)(("127.0.0.1", port), H)
+    srv.timeout = 1.0
+    with _LISTENER_LOCK:
+        _LISTENER["srv"], _LISTENER["stop"] = srv, stop
+    deadline = _time.time() + wait
+    try:
+        while "code" not in got and "error" not in got:
+            if stop.is_set() or _time.time() > deadline:
+                raise TimeoutError("Robinhood login not completed in time")
+            srv.handle_request()
+    finally:
+        with _LISTENER_LOCK:
+            if _LISTENER["srv"] is srv:
+                _LISTENER["srv"] = _LISTENER["stop"] = None
+        try:
+            srv.server_close()
+        except OSError:
+            pass
     return got
 
 
@@ -286,6 +333,7 @@ class _TokenFile:
     async def set_tokens(self, tokens):
         d = read_json(TOKEN_FILE, {}) or {}
         d["tokens"] = tokens.model_dump(mode="json")
+        d["saved_at"] = _time.time()                   # (r142) expiry = saved_at + expires_in
         write_json(TOKEN_FILE, d)
 
     async def get_client_info(self):
@@ -299,16 +347,85 @@ class _TokenFile:
         write_json(TOKEN_FILE, d)
 
 
+def login_expiry(path=None) -> tuple[float | None, str]:
+    """(r142) When the saved Robinhood login expires (epoch seconds) and how that is known."""
+    import os
+    path = path or TOKEN_FILE
+    d = read_json(path, {}) or {}
+    exp_in = (d.get("tokens") or {}).get("expires_in")
+    if not exp_in:
+        return None, "no expiry saved"
+    if d.get("saved_at"):
+        return float(d["saved_at"]) + float(exp_in), "saved_at + expires_in"
+    try:
+        return os.path.getmtime(path) + float(exp_in), "file time + expires_in (approx.)"
+    except OSError:
+        return None, "unknown"
+
+
+def _next_regular(now_et):
+    """Start and end (ET datetimes) of the next regular session that has not ended (weekdays; holidays ignored)."""
+    import datetime as dt
+    d = now_et.date()
+    while True:
+        o = now_et.replace(year=d.year, month=d.month, day=d.day, hour=9, minute=30, second=0, microsecond=0)
+        c = o.replace(hour=16, minute=0)
+        if d.weekday() < 5 and c > now_et:
+            return o, c
+        d += dt.timedelta(days=1)
+
+
+def expiry_warnings(exp: float | None, now: float, warned: dict) -> list:
+    """(r142) Warnings to log about the Robinhood login expiring, each once per expiry: 24 h and 2 h before, and
+    when it expires inside the next regular session. `warned` ({"exp", "done"}) is updated in place."""
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    if not exp or exp <= now:
+        return []
+    if warned.get("exp") != exp:
+        warned.clear()
+        warned.update({"exp": exp, "done": []})
+    ny = ZoneInfo("America/New_York")
+    at = dt.datetime.fromtimestamp(exp, ny)
+    hrs = (exp - now) / 3600
+    out = []
+    o, c = _next_regular(dt.datetime.fromtimestamp(now, ny))
+    for key, due, why in (("24h", hrs <= 24, "within 24 hours"), ("2h", hrs <= 2, "within 2 hours"),
+                          ("session", o <= at < c, f"during regular hours of {o:%a %m-%d}")):
+        if due and key not in warned["done"]:
+            warned["done"].append(key)
+            out.append({"expires": at.strftime("%a %m-%d %H:%M ET"), "hours_left": round(hrs, 1), "when": why})
+    return out
+
+
 class Connection:
-    def __init__(self, url: str, port: int):
-        self.url, self.port = url, port
+    def __init__(self, url: str, port: int, background: bool = False, wait: float = 300,
+                 login_wait: float = LOGIN_WAIT_SECONDS):
+        """background (r142): returns at once; `ready` is set when connected or failed (`error`). Otherwise waits
+        `wait` s and, on a timeout, stops the attempt (closes its login listener) before raising."""
+        self.url, self.port, self.login_wait = url, port, login_wait
         self.loop = asyncio.new_event_loop()
         self.ready, self.session, self.error = threading.Event(), None, None
-        threading.Thread(target=lambda: self.loop.run_until_complete(self._hold()), daemon=True).start()
-        if not self.ready.wait(300):
+        self.stop = threading.Event()
+        self.login_url, self.started = None, _time.time()
+        self.thread = threading.Thread(target=lambda: self.loop.run_until_complete(self._hold()), daemon=True)
+        self.thread.start()
+        if background:
+            return
+        if not self.ready.wait(wait):
+            self.abandon()
             raise SystemExit("Timed out logging in to Robinhood.")
         if self.error:
             raise SystemExit(f"Could not connect to Robinhood: {self.error!r}")
+
+    def abandon(self) -> None:
+        """(r142) Stops this attempt: its login listener closes and its thread ends."""
+        self.stop.set()
+        if self.login_url:
+            _stop_listener()
+
+    def pending(self) -> bool:
+        return not self.ready.is_set()
 
     async def _hold(self):
         from mcp import ClientSession
@@ -317,11 +434,14 @@ class Connection:
         from mcp.shared.auth import AuthorizationCodeResult, OAuthClientMetadata
 
         async def open_browser(url):
+            if self.stop.is_set():
+                raise RuntimeError("login attempt abandoned")
+            self.login_url = url
             print("\nOpening your browser to log in to Robinhood. If it doesn't open, visit:\n" + url + "\n")
             webbrowser.open(url)
 
         async def receive_code():
-            r = await asyncio.to_thread(_wait_for_login, self.port)
+            r = await asyncio.to_thread(_wait_for_login, self.port, self.stop, self.login_wait)
             if "error" in r:
                 raise RuntimeError(f"Robinhood login refused: {r}")
             return AuthorizationCodeResult(code=r["code"], state=r.get("state"), iss=r.get("iss"))
@@ -366,6 +486,11 @@ class Connection:
 
 RECONNECT_AFTER = 2                # consecutive dead-session errors before a new session
 RECONNECT_MIN_SECONDS = 60
+UNMANAGED_LOG_SECONDS = 15 * 60    # (r142) positions_unmanaged at most this often while logged out
+
+
+class LoggedOut(RuntimeError):
+    """(r142) A Robinhood login is pending: calls fail at once instead of waiting on a dead session."""
 
 
 def network_check(timeout: float = 3.0) -> str:
@@ -404,7 +529,9 @@ class RobinhoodBroker(Broker):
         self.conn = conn or Connection(adv["mcp_url"], adv["login_port"])
         # a dead session (every call times out) is replaced by a fresh one (r65); 11-10 04:09 the session
         # died and every loop failed for 2+ hours until a restart
-        self._conn_factory = (lambda: Connection(adv["mcp_url"], adv["login_port"])) if conn is None else None
+        self._conn_factory = (lambda: Connection(adv["mcp_url"], adv["login_port"], background=True)) \
+            if conn is None else None
+        self._pending, self._login_logged, self._unmanaged_at = None, None, 0.0
         self._dead_calls, self._last_reconnect = 0, 0.0
         tools = {t.name: (getattr(t, "input_schema", None) or getattr(t, "inputSchema", None) or {})
                  for t in self.conn.list_tools()}
@@ -510,6 +637,9 @@ class RobinhoodBroker(Broker):
         from .common import log
         if _t.time() < self.throttled_until:
             raise Throttled(f"waiting for Robinhood rate limit ({self.throttled_until - _t.time():.0f}s)")
+        if getattr(self, "_pending", None) is not None and not self._poll_login():
+            self._unmanaged()
+            raise LoggedOut("logged out: Robinhood login pending (no orders meanwhile)")
         try:
             out = self.conn.call(name, args)
             self._dead_calls = 0
@@ -538,18 +668,76 @@ class RobinhoodBroker(Broker):
         factory = getattr(self, "_conn_factory", None)
         if factory is None or _t.time() - getattr(self, "_last_reconnect", 0.0) < RECONNECT_MIN_SECONDS:
             return False
+        if getattr(self, "_pending", None) is not None:
+            return self._poll_login()                  # (r142) one login at a time
         self._last_reconnect = _t.time()
         log("connection_lost", by="Robinhood", calls_failed=self._dead_calls, error=why,
             effect="opening a new session")
         try:
-            self.conn = factory()
+            c = factory()
         except BaseException as e:                     # Connection raises SystemExit when login fails
             log("reconnect_failed", error=repr(e)[:150], network=network_check(),
                 effect="trying again in a minute; no orders meanwhile")
             return False
-        self._dead_calls = 0
+        if getattr(c, "ready", None) is not None and not c.ready.is_set():
+            self._pending = c                          # (r142) logging in in the background; the loop goes on
+            return self._poll_login()
+        return self._use_conn(c)
+
+    def _use_conn(self, c) -> bool:
+        from .common import log
+        if getattr(c, "error", None):
+            log("reconnect_failed", error=repr(c.error)[:150], network=network_check(),
+                effect="trying again in a minute; no orders meanwhile")
+            return False
+        self.conn, self._dead_calls = c, 0
         log("reconnected", by="Robinhood", effect="trading continues")
         return True
+
+    def login_pending(self) -> bool:
+        return getattr(self, "_pending", None) is not None
+
+    def _poll_login(self) -> bool:
+        """(r142) The background login: connected -> use it; failed -> a new attempt after a minute; still waiting
+        for the browser -> log `login_needed` once per attempt; after LOGIN_WAIT_SECONDS a new attempt (new tab)."""
+        import time as _t
+        from .common import log
+        c = self._pending
+        if c is None:
+            return True
+        if c.ready.is_set():
+            self._pending = None
+            return self._use_conn(c)
+        url = getattr(c, "login_url", None)
+        if url and self._login_logged is not c:
+            self._login_logged = c
+            log("login_needed", by="Robinhood", url=url,
+                effect="log in in the browser tab; no Robinhood calls or orders until then")
+            print("\n*** ROBINHOOD LOGIN NEEDED: log in in the browser (or open the link above) ***\n")
+        if _t.time() - getattr(c, "started", _t.time()) > getattr(c, "login_wait", LOGIN_WAIT_SECONDS):
+            c.abandon()
+            self._pending = None
+            log("login_retry", by="Robinhood", effect="the login was not completed in time: opening a new one")
+            self._last_reconnect = 0.0
+            return self._reconnect("login not completed")
+        return False
+
+    def _unmanaged(self) -> None:
+        """(r142) While logged out, held positions cannot be stopped or sold: say so every 15 min."""
+        import time as _t
+        from .common import log
+        if _t.time() - getattr(self, "_unmanaged_at", 0.0) < UNMANAGED_LOG_SECONDS:
+            return
+        held = []
+        if self._pos_cache is not None:
+            for d in _walk(self._pos_cache):
+                sym, q = _get(d, FIELD_NAMES["symbol"]), _num(d, QTY_KEYS)
+                if isinstance(sym, str) and q:
+                    held.append(sym.upper())
+        if held:
+            self._unmanaged_at = _t.time()
+            log("positions_unmanaged", symbols=sorted(set(held)), why="Robinhood login pending",
+                effect="stops and exits cannot run until the login is done")
 
     # ---------- account-level tools (lists, tradability, approvals) ----------
     def rh_tool(self, name: str, **values):

@@ -1545,7 +1545,25 @@ class LearnTrader:
         self._save()
         return out
 
+    def _login_watch(self) -> None:
+        """(r142) Robinhood login expiry warnings (24 h, 2 h, inside the next regular session), once a minute."""
+        if self.clock() - getattr(self, "_login_watch_at", 0) < 60:
+            return
+        self._login_watch_at = self.clock()
+        try:
+            from . import robinhood as _R
+            reader = getattr(self, "login_expiry_reader", None) or (lambda: _R.login_expiry()[0])
+            w = self.state.setdefault("login_warned", {})
+            for x in _R.expiry_warnings(reader(), self.clock(), w):
+                log("login_expiring", by="Robinhood", **x,
+                    effect="log in again before then (python -m trader restart opens the login)")
+                print(chr(10) + f"*** ROBINHOOD LOGIN EXPIRES {x['expires']} ({x['when']}) ***" + chr(10))
+            self._save()
+        except Exception as e:
+            log("login_watch_error", error=repr(e)[:120])
+
     def tick(self, session: str | None, candidates: list) -> None:
+        self._login_watch()
         if session not in self.cfg["sessions"]:
             return
         positions = self.broker.positions()

@@ -1,5 +1,13 @@
 # Changelog
 
+## r142 (2026-12-03)
+Robinhood login expiry handling (no rule changes). 12-03 15:31 ET the saved login (11-26, expires_in 579593 s) expired, refresh was refused, and every reconnect opened a browser login that timed out after 300 s while its listener kept running on port 8765; the user's logins went to stale attempts ("State parameter mismatch") and were lost until the 16:36 restart.
+- One login listener at a time: a login waits at most 30 min (or until stopped), then closes its port; a new attempt closes the old one; no SO_REUSEADDR on Windows. A timed-out start-up login is abandoned cleanly.
+- Reconnect logs in in the background: no second login or tab while one is pending (a new one only after 30 min); `login_needed` logged once with the URL; Robinhood calls fail at once (`LoggedOut`) meanwhile, the loop logs that every 5 min only.
+- Expiry: `saved_at` stored with the tokens; `python -m trader` shows "Robinhood login expires ..."; `login_expiring` logged (and printed) 24 h and 2 h before and when it falls inside the next regular session.
+- `positions_unmanaged` every 15 min with the symbols while logged out with positions. `claude_login_failed` once a day when Claude Code fails on an auth error and the API backup is used (its expiry cannot be read).
+Tests: 482/482.
+
 ## r141 (2026-12-03)
 Fix: a setup buy that never filled. 12-03 gap-down: COIN's dip order (limit $95.70 at the ask, 9:30:09) never filled because the price bounced; the gap-down loop counted it as bought, so no cut-off buy followed; at 9:40 the trader dropped it as a "closed" trade (P&L 0, fake fill cost -2.5%) and its order stayed open at Robinhood. Now: (1) a gap-down dip order still unfilled at the 9:35 cut-off is cancelled and the pick bought at the cut-off price, as the rule says; the gap-down window stays open while one is pending; (2) any buy not filled after 10 minutes is cancelled at the broker and dropped without a trade record (event `buy_unfilled`). Tests: 472/472.
 

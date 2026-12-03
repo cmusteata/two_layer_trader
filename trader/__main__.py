@@ -1055,6 +1055,17 @@ def cmd_dashboard():
     how = ("Claude Code + API backup, " + ", ".join(info.get("sessions", []))
            if info.get("engine") == "claude_code" else "Claude API, regular hours")
     h = health()
+    try:
+        from .robinhood import login_expiry as _lx
+        import datetime as _dt
+        from zoneinfo import ZoneInfo as _Z
+        _e, _how = _lx()
+        if _e:
+            _left = (_e - _dt.datetime.now().timestamp()) / 3600
+            print(f"Robinhood login expires {_dt.datetime.fromtimestamp(_e, _Z('America/New_York')):%a %m-%d %H:%M} ET "
+                  f"({'EXPIRED' if _left <= 0 else f'in {_left:.0f} h'}; {_how})")
+    except Exception:
+        pass
     if h == "running":
         print(f"Trader:   RUNNING {info.get('mode', 'live').upper()} - {how}")
     elif h == "stalled" and heartbeat_age()[1].get("stage", "running") != "running":
@@ -1547,7 +1558,10 @@ def _run(cfg, live, auto=False, learn=False):
                 else:
                     ex.tick(session)
             except Exception as e:
-                log("error", detail=repr(e)[:200])
+                # (r142) while a Robinhood login is pending every loop fails at once: log that every 5 min only
+                if type(e).__name__ != "LoggedOut" or time.time() - globals().get("_lo_logged", 0) > 300:
+                    globals()["_lo_logged"] = time.time()
+                    log("error", detail=repr(e)[:200])
             time.sleep(adv["poll_seconds"])
     except KeyboardInterrupt:
         log("stopped")
