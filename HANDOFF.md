@@ -102,7 +102,9 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-12-03 ~17:00 ET; r142 running live after the user-requested restart)
+## Current state (2026-12-05; r143 built, r142 running live until the user restarts)
+- 12-04: gap-down signal (SPY -0.72% at 9:30): only CLSK bought (1% dip, $5.32; -6.7% at 15:55). MARA and COHR were called off at 9:32 when a re-check saw SPY at -0.49%; fixed in r143 (SPY gap decided once at the open). Had they been bought: MARA about -9%, COHR about -1% at 15:55.
+- Robinhood login expires about Wed 12-09 14:04 ET (inside market hours): log in again before then.
 - 12-03 15:31 ET: Robinhood login expired (saved 11-26, ~6.7 days); logins lost to stale listeners until the user's 16:36 restart (r141). Fixed in r142 (one listener, background login, expiry warnings in `python -m trader`; log in again before the shown expiry). The login now expires about 7 days after the last one.
 - 12-03: gap-down signal (SPY open -0.76%): MARA (-1% dip, filled $5.83) and NVDA (9:35 cut-off, $147.20) bought; COIN's dip order (limit $95.70) never filled, was dropped at 9:40 as a fake closed trade (its gfd order expired at the close). Fixed in r141. The status line's gap-down "10 closed" includes that phantom COIN record.
 - Account $5,090.26, all cash, 0 positions (Robinhood, 11-25 after the close). Overall (`python -m trader`): 314 closed, net +$89.78; gap-down 9 closed, 5 won, -$7.12 (fill cost -1.56%/trade vs backtest); sell-off 20 closed, 8 won, +$107.09 (+0.15%/trade vs backtest).

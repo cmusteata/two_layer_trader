@@ -3048,6 +3048,30 @@ def gapdown_tests(base):
                   "V3" not in t4.state["positions"] and "V3" not in b4.positions() and len(RB.cancels) >= 2
                   and not any('"V3"' in ln for ln in trades) and {"V1", "V4"} <= set(t4.state["positions"]),
                   str((RB.cancels, list(t4.state["positions"]), trades[:2])))
+    # (r143) 12-04: SPY -0.72% at 9:30 -> signal; CLSK bought on its dip; at 9:32 SPY was back to -0.49% and the
+    # re-check ended the day's buys (MARA, COHR never bought). The SPY gap is decided once, at the first look.
+    for f in (LM.STATE_FILE, LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    GB.orders = []
+    b5 = GB(5000.0, Prices({"SPY": 600.0, **{s_: 20.0 for s_ in stocks}}))
+    t5 = LM.LearnTrader(cfg, b5, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t5.gd_ranges_loader = lambda syms: stocks
+    t5.overnight_reader = lambda: None
+    at(8, 5)
+    t5.tick("premarket", [])
+    b5.prices.px.update({"SPY": 595.2, "V1": 19.2, "V2": 19.8, "V3": 19.2, "V4": 19.3, "CALM": 19.0})
+    at(9, 31)
+    t5.tick("regular", [])
+    b5.prices.px.update({"V3": 18.95, "SPY": 597.1})          # V3 dips; SPY recovers to -0.48%
+    at(9, 32)
+    t5.tick("regular", [])
+    at(9, 35)
+    t5.tick("regular", [])
+    buys5 = [o[0] for o in GB.orders if o[1] == "buy"]
+    check("(r143) SPY's gap is decided once at the open: SPY recovering to -0.48% after the signal does not call "
+          "off the picks still waiting (12-04: only CLSK of 3 was bought)",
+          buys5 == ["V3", "V1", "V4"], str(buys5))
     for f in (LM.STATE_FILE, LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
 

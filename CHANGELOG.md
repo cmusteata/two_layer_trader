@@ -1,5 +1,8 @@
 # Changelog
 
+## r143 (2026-12-05)
+Fix: the gap-down market check is decided once at the open. 12-04: SPY -0.72% at 9:30 -> signal (CLSK, MARA, COHR); CLSK bought on its 1% dip at 9:30; at 9:32 SPY had recovered to -0.49% and the re-check on every loop ended the day's buys, so MARA and COHR were never bought. The tested rule uses SPY's opening gap only; it is now fixed at the first look after 9:30 (as the picks and their 9:30 prices already were). Tests: 483/483.
+
 ## r142 (2026-12-03)
 Robinhood login expiry handling (no rule changes). 12-03 15:31 ET the saved login (11-26, expires_in 579593 s) expired, refresh was refused, and every reconnect opened a browser login that timed out after 300 s while its listener kept running on port 8765; the user's logins went to stale attempts ("State parameter mismatch") and were lost until the 16:36 restart.
 - One login listener at a time: a login waits at most 30 min (or until stopped), then closes its port; a new attempt closes the old one; no SO_REUSEADDR on Windows. A timed-out start-up login is abandoned cleanly.

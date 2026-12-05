@@ -1799,8 +1799,12 @@ class LearnTrader:
             return
         if st_.get("cycle") != cyc or not st_.get("ranges"):
             return
-        q = self.broker.quotes(["SPY"]) or {}
-        spy_gap = GD.gap_pct(q.get("SPY"), self.broker.prev_close("SPY"))
+        if st_.get("order") is not None:
+            spy_gap = st_["spy_gap"]                      # (r143) the signal is decided once at the open (12-04:
+            # SPY -0.72% at 9:30, a re-check at 9:32 saw -0.49% and called off 2 of the 3 picks)
+        else:
+            q = self.broker.quotes(["SPY"]) or {}
+            spy_gap = GD.gap_pct(q.get("SPY"), self.broker.prev_close("SPY"))
         if spy_gap is None:
             return                                        # no SPY quote yet: try again next loop
         if not GD.market_ok(spy_gap):
