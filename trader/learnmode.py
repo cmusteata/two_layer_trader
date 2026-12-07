@@ -2388,6 +2388,32 @@ class LearnTrader:
             return None
         return float(r["price"]) if t >= p.get("at", 0) - 60 else None
 
+    SPLIT_PRICE_KEYS = ("ref_px", "bt_px", "exit_ref", "high", "stop", "high_px", "stop_px")
+
+    def _rescale(self, p, f) -> None:
+        """(r144) Multiply the position's stored prices by f (a split of k shares for 1: f = 1/k)."""
+        for k_ in self.SPLIT_PRICE_KEYS:
+            if isinstance(p.get(k_), (int, float)):
+                p[k_] = round_px(p[k_] * f)
+        ps = p.get("pstate") or {}
+        if isinstance(ps.get("best"), (int, float)):
+            ps["best"] = round_px(ps["best"] * f)
+
+    def _split_repair(self, sym, p) -> None:
+        """(r144) A position whose split was taken for shares added by hand before r144 (12-07 SITM): its quote at
+        the buy (ref_px) is a whole multiple of the entry; rescale the stored prices once."""
+        ref, e = p.get("ref_px"), p.get("entry")
+        if not ref or not e or p.get("split_fixed"):
+            return
+        r = ref / e
+        k = round(r) if r >= 1 else 1 / round(1 / r)
+        if (r >= 1.8 or r <= 0.55) and abs(r / k - 1) < 0.03:
+            self._rescale(p, 1 / k)
+            p["split_fixed"] = True
+            log("stock_split", ticker=sym, ratio=round(k, 4), effect="stored prices rescaled (split recorded as added "
+                "shares before r144)")
+            self._save()
+
     def _sync_manual(self, sym, p, pos) -> None:
         """(r90) Shares added or sold by hand: the trader manages the whole position as it is in the account.
         Added shares: quantity and average cost follow Robinhood (stops and profit locks keep working on the
@@ -2395,6 +2421,18 @@ class LearnTrader:
         real_q, real_c = float(pos.qty), float(pos.avg_cost or p["entry"])
         old_q = float(p.get("qty", 1))
         if abs(real_q - old_q) < 1e-9:
+            self._split_repair(sym, p)
+            return
+        if (pos.avg_cost and old_q > 0 and p.get("entry")
+                and abs(real_q * real_c / (old_q * p["entry"]) - 1) < 0.01 and abs(real_c / p["entry"] - 1) > 0.2):
+            # (r144) same cost basis, more (or fewer) shares at a proportionally lower (higher) price: a stock split,
+            # not shares added or sold by hand (12-07 SITM 3-for-1: 1 share at $428.97 -> 3 at $142.99)
+            k = real_q / old_q
+            self._rescale(p, 1 / k)
+            log("stock_split", ticker=sym, ratio=round(k, 4), qty_was=old_q, qty_now=real_q, entry_was=p["entry"],
+                entry_now=real_c, effect="prices of the position rescaled; same cost, same rules")
+            p["qty"], p["entry"] = real_q, real_c
+            self._save()
             return
         if real_q > old_q:
             stop_ = SU.BY_EKIND[p["ekind"]].stop_px(real_c) if hasattr(SU.BY_EKIND.get(p.get("ekind")), "stop_px") else None

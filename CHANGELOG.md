@@ -1,5 +1,8 @@
 # Changelog
 
+## r144 (2026-12-07)
+Fix: stock splits. SITM (sell-off pick 12-04, 1 share at $428.97) split 3-for-1 over the weekend; the trader logged it as "shares added by hand" (qty 3, entry $142.99: right) but kept its other stored prices pre-split (quote at the buy $428.08, high, stop), so the fill-cost record at the sale would have shown about -67%. A reverse split would have been taken for shares sold by hand. Now a quantity change with the same cost basis (within 1%) and a price change > 20% is a split: event `stock_split`, the stored prices are rescaled, no trade record; a position split before r144 (SITM) is repaired once. Sell-off exits were never affected (they use the entry, which was right). Tests: 485/485.
+
 ## r143 (2026-12-05)
 Fix: the gap-down market check is decided once at the open. 12-04: SPY -0.72% at 9:30 -> signal (CLSK, MARA, COHR); CLSK bought on its 1% dip at 9:30; at 9:32 SPY had recovered to -0.49% and the re-check on every loop ended the day's buys, so MARA and COHR were never bought. The tested rule uses SPY's opening gap only; it is now fixed at the first look after 9:30 (as the picks and their 9:30 prices already were). Tests: 483/483.
 

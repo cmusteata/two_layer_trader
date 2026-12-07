@@ -2229,6 +2229,37 @@ def playbook_tests(base):
     trh._sell("MAN", 50.0, "test exit", "regular", protective=True)
     check("(r90) the trader's exit sells the whole position (2 shares), not only its own original share",
           sold_q == [2], str(sold_q))
+    # (r144) stock splits are not shares added / sold by hand (12-07 SITM 3-for-1 over the weekend)
+    bsp = broker({"SPL": 143.0, "SPR": 20.0, "SPX": 143.0, "SPY": 600.0, "QQQ": 600.0},
+                 {"SPL": 143.0, "SPR": 20.0, "SPX": 143.0, "SPY": 600.0, "QQQ": 600.0})
+    trp = trader(bsp)
+    held_s = {"SPL": _Pos(1, 428.97), "SPR": _Pos(10, 2.0), "SPX": _Pos(3, 142.99)}
+    bsp.positions = lambda: dict(held_s)
+    bsp.cash = lambda: 5000.0
+    base_p = {"at": clock["t"] - 600, "kind": "x", "filled": True, "cost_confirmed": True, "last_assess": 0,
+              "entry_context": {"features": {}, "levels": {}}, "policy": "patient", "pstate": {}, "ekind": "momentum"}
+    trp.state["positions"]["SPL"] = {**base_p, "id": "SPL-1", "entry": 428.97, "qty": 1, "ref_px": 428.08, "bt_px": 428.08,
+                                     "high": 432.92, "stop": 390.36}
+    trp.state["positions"]["SPR"] = {**base_p, "id": "SPR-1", "entry": 2.0, "qty": 10, "ref_px": 2.0, "bt_px": 2.0}
+    trp.state["positions"]["SPX"] = {**base_p, "id": "SPX-1", "entry": 142.99, "qty": 3, "ref_px": 428.08, "bt_px": 428.08,
+                                     "high": 432.92}
+    n_tr = len(LM.trades())
+    held_s.update({"SPL": _Pos(3, 142.99), "SPR": _Pos(1, 20.0)})
+    trp._px = {"SPL": 143.0, "SPR": 20.0, "SPX": 143.0}
+    for sym_, p_ in trp.state["positions"].items():
+        trp._sync_manual(sym_, p_, held_s[sym_])
+    ps_ = trp.state["positions"]
+    spl, spr, spx = ps_.get("SPL", {}), ps_.get("SPR", {}), ps_.get("SPX", {})
+    fc = LM.fill_cost(spl, None) or {}
+    check("(r144) a 3-for-1 split (1 share at $428.97 -> 3 at $142.99) and a 1-for-10 reverse split (10 at $2 -> 1 at $20) "
+          "rescale the stored prices; no shares-sold-by-hand trade; a split recorded before r144 (SITM) is repaired once",
+          spl.get("qty") == 3 and abs(spl.get("entry", 0) - 142.99) < 1e-9 and abs(spl.get("ref_px", 0) - 142.69) < 0.011
+          and abs(spl.get("stop", 0) - 130.12) < 0.011 and abs(fc.get("entry_vs_quote_pct", 99)) < 0.5
+          and spr.get("qty") == 1 and abs(spr.get("entry", 0) - 20.0) < 1e-9 and abs(spr.get("ref_px", 0) - 20.0) < 1e-6
+          and len(LM.trades()) == n_tr and abs(spx.get("ref_px", 0) - 142.69) < 0.011 and spx.get("split_fixed")
+          and abs(spx.get("high", 0) - 144.31) < 0.011, str((spl, spr, spx))[:600])
+    trp._sync_manual("SPX", spx, held_s["SPX"])
+    check("(r144) the repair runs once", abs(spx.get("ref_px", 0) - 142.69) < 0.011, str(spx.get("ref_px")))
     trh.state["positions"]["MAN2"] = {"entry": 20.0, "at": clock["t"] - 600, "kind": "x", "qty": 1, "filled": True,
                                       "cost_confirmed": True, "entry_context": {"features": {}, "levels": {}},
                                       "last_assess": 0, "id": "MAN2-1", "policy": "patient", "pstate": {}}
