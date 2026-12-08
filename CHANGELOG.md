@@ -1,5 +1,8 @@
 # Changelog
 
+## r145 (2026-12-08)
+Fix: the r109 handover never fired on a Friday or the day before a market holiday. The weekend sale (15:50) ran before the sell-off check (also 15:50), so today's gap-down pick was already being sold when the sell-off setup looked at it. Now the setups run first, then the weekend sale sells what is left. On other days nothing changes. Re-test of the handover with the r137 picks (5 highest-beta of the 20 biggest losers; it was proven on the old 5-biggest-losers rule): 24 handovers in 3 years, +8.52% vs +5.23% for the stock bought instead over 5 days (+3.29, t 1.3, better on 14 of 24, both halves positive: +3.89/+2.69), 6 of them on Fridays (data/research/review/handover_r137.out). The handover is kept. The user's reverse idea (add to a held sell-off position instead of buying pick #4) tested unproven (+0.30%/day, t 0.3, `gd_add_so.out`). Tests: 485/485 (the early-close test now checks a handover before the weekend sale; it fails on r144).
+
 ## r144 (2026-12-07)
 Fix: stock splits. SITM (sell-off pick 12-04, 1 share at $428.97) split 3-for-1 over the weekend; the trader logged it as "shares added by hand" (qty 3, entry $142.99: right) but kept its other stored prices pre-split (quote at the buy $428.08, high, stop), so the fill-cost record at the sale would have shown about -67%. A reverse split would have been taken for shares sold by hand. Now a quantity change with the same cost basis (within 1%) and a price change > 20% is a split: event `stock_split`, the stored prices are rescaled, no trade record; a position split before r144 (SITM) is repaired once. Sell-off exits were never affected (they use the entry, which was right). Tests: 485/485.
 

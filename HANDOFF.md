@@ -35,7 +35,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 
 - (r108, user's rule) Cash short for a new setup pick: sell-off positions on day 4 and in profit are sold first, largest profit first, until the pick fits (`_make_room`, `room_made`); losers, younger positions and gap-down positions are never sold for this. Unproven on the replay (never fired at 1/23); watch the first live case.
 
-- (r109) Handover: a gap-down pick that is one of the day's 5 biggest losers at 15:50 becomes a sell-off position (5 days from then, -20% stop from its real entry, event `handover`) instead of being sold at 15:55. Replay: +11.2% vs +1.6% for the replacement, 12 picks, t=3.2. Its closed trade is recorded under `selloff` and includes the gap-down day's result.
+- (r109) Handover: a gap-down pick that is among the sell-off picks at 15:50 (since r137: the 5 highest-beta of the 20 biggest losers) becomes a sell-off position (5 days from then, -20% stop from its real entry, event `handover`) instead of being sold at 15:55. Replay (old 5-biggest-losers rule): +11.2% vs +1.6% for the replacement, 12 picks, t=3.2; with the r137 picks (`handover_r137.out`): 24 picks, +8.52% vs +5.23%, t 1.3, both halves positive. (r145) On Fridays / before holidays the setups now run before the weekend sale, so the handover also works there (it never fired before r145). Its closed trade is recorded under `selloff` and includes the gap-down day's result.
 
 ### Sell-off reversal (r101, `trader/selloff.py`)
 - 8:00: liquid list (S&P 1500, 20-day avg $ volume >= $20M, price >= $5; `so_liquid_loader` injectable; event `selloff_list`; ~1,330 stocks) and (r137) the 60-day beta vs SPY of every listed stock (Yahoo, `so_beta_loader` injectable; Robinhood once at 15:50 if missing).
@@ -102,9 +102,9 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-12-07 ~10:30 ET; r144 built, r142 running live until the user restarts)
-- 12-07: SITM split 3-for-1 over the weekend (sell-off pick: 1 share $428.97 -> 3 at $142.99); logged as added shares, stored prices fixed by r144 at restart. No gap-down signal today (SPY -0.38%).
-- Open sell-off positions (bought 12-04 15:50, SPY -1.47%): MXL 5, TTMI 3, COHR 1, MTSI 1, SITM 3 (post-split).
+## Current state (2026-12-08 night; r145 built, r144 running live until the user restarts)
+- 12-07: sell-off signal (SPY -1.01% at 15:50): bought PENG 5, BE 1, SNDK 2, MU 1; MARA (48 at $4.64 limit) not filled in 10 min, cancelled. MXL and TTMI ranked 1st/4th but already held (skipped). No gap-down signal (SPY -0.38%). SITM split 3-for-1 (r144 repaired its stored prices).
+- Open sell-off positions: MXL 5, TTMI 3, COHR 1, MTSI 1, SITM 3 (bought 12-04), PENG 5, BE 1, SNDK 2, MU 1 (bought 12-07). Totals (`python -m trader`): gap-down 13 closed, 7 won, $-3.67; sell-off 20 closed, 8 won, $+107.09.
 - 12-04: gap-down signal (SPY -0.72% at 9:30): only CLSK bought (1% dip, $5.32; -6.7% at 15:55). MARA and COHR were called off at 9:32 when a re-check saw SPY at -0.49%; fixed in r143 (SPY gap decided once at the open). Had they been bought: MARA about -9%, COHR about -1% at 15:55.
 - Robinhood login expires about Wed 12-09 14:04 ET (inside market hours): log in again before then.
 - 12-03 15:31 ET: Robinhood login expired (saved 11-26, ~6.7 days); logins lost to stale listeners until the user's 16:36 restart (r141). Fixed in r142 (one listener, background login, expiry warnings in `python -m trader`; log in again before the shown expiry). The login now expires about 7 days after the last one.

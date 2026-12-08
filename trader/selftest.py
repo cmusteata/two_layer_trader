@@ -3164,12 +3164,13 @@ def calendar_tests(base):
             return super().place_order(t, side, qty, limit, session)
 
     stocks = {"V1": 8.0, "V2": 7.0, "V3": 6.0}
-    liquid = ["L1", "L2", "L3", "L4", "L5", "L6"]
+    liquid = ["L1", "L2", "L3", "L4", "L5", "L6", "V1"]
     b = CB(5000.0, Prices({"SPY": 600.0, **{s_: 20.0 for s_ in list(stocks) + liquid}}))
     t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t_.gd_ranges_loader = lambda syms: stocks
     t_.so_liquid_loader = lambda syms: liquid
+    t_.so_beta_loader = lambda syms: {}              # no betas: loss order
     t_.overnight_reader = lambda: None
     at(8, 5)
     t_.tick("premarket", [])
@@ -3177,7 +3178,8 @@ def calendar_tests(base):
     at(9, 35)
     t_.tick("regular", [])
     gd = [o[0] for o in CB.orders if o[1] == "buy"]
-    b.prices.px.update({"SPY": 591.0, "L1": 18.0, "L2": 16.0, "L3": 19.0, "L4": 18.5, "L5": 17.5, "L6": 19.9})
+    b.prices.px.update({"SPY": 591.0, "L1": 18.0, "L2": 16.0, "L3": 19.0, "L4": 18.5, "L5": 17.5, "L6": 19.9,
+                        "V1": 18.2})
     at(12, 45)
     t_.tick("regular", [])
     mid = [o for o in CB.orders if o[3] == "12:45"]
@@ -3187,11 +3189,13 @@ def calendar_tests(base):
     t_.tick("regular", [])
     so = [o[0] for o in CB.orders if o[1] == "buy" and o[3] == "12:51"]
     gd_sold = sorted(o[0] for o in CB.orders if o[1] == "sell" and o[0] in gd and o[3] < "13:00")
+    pos = t_.state["positions"]
     check("early close (11-27): gap-down picks sold before 13:00; sell-off buys at 12:51 (none at 12:45), all in "
-          "regular hours, kept over the weekend",
-          gd == ["V1", "V2", "V3"] and not mid and so == ["L2", "L5", "L1", "L4", "L3"] and gd_sold == gd
-          and all(o[2] == "regular" for o in CB.orders) and set(t_.state["positions"]) == set(so),
-          str((gd, mid, so, gd_sold, CB.orders)))
+          "regular hours, kept over the weekend; (r145) V1, today's gap-down pick and the 4th biggest loser, is handed "
+          "over to the sell-off before the weekend sale (not sold), so L3 is not bought",
+          gd == ["V1", "V2", "V3"] and not mid and so == ["L2", "L5", "L1", "L4"] and gd_sold == ["V2", "V3"]
+          and all(o[2] == "regular" for o in CB.orders) and set(pos) == set(so) | {"V1"}
+          and pos["V1"]["ekind"] == "selloff", str((gd, mid, so, gd_sold, CB.orders)))
 
 
 def selloff_tests(base):

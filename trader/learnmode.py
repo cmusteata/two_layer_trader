@@ -1655,6 +1655,12 @@ class LearnTrader:
             self._reopen_track(session)
         rule = friday_rule(self.et_now(), playbook=pb)
         if rule == "flatten":                          # never hold over the weekend ...
+            setups_ = pb and self._entry_mode() != "playbook"
+            if setups_:
+                # (r145) the setups first: the sell-off check (15:50) may hand today's gap-down pick over (r109)
+                # before the weekend sale. It used to run after it, so the handover never fired on a Friday or
+                # the day before a holiday (6 of 24 handovers in the replay, data/research/review/handover_r137.out)
+                self._run_setups(session, rule)
             for sym in list(self.state["positions"]):
                 p_ = self.state["positions"].get(sym, {})
                 if SU.holds_overnight(p_.get("ekind")):
@@ -1664,8 +1670,6 @@ class LearnTrader:
                 px = self._px.get(sym)
                 if px and not p_.get("selling"):
                     self._sell(sym, px, "Friday close: no positions over the weekend", session, protective=True)
-            if pb and self._entry_mode() != "playbook":
-                self._run_setups(session, rule)
             return
         for sym, p in list(self.state["positions"].items()):
             if p.get("filled") or not pb:
