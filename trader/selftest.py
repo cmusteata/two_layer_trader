@@ -4831,6 +4831,8 @@ def shadowhold_tests(base):
           (_n1, _n2) == (1, 0) and len(_hp) == 1 and _hp[0]["sym"] == "MU" and _hp[0]["sold_px"] == 725.87
           and _hp[0]["entry_date"] == "2026-12-07" and _hp[0]["sold_date"] == "2026-12-09" and _hp[0]["spy_entry"] == 721.0
           and "exit_date" not in _hp[0] and _asked == [_d.date(2026, 12, 7)]
+          and "sold; as if kept until 12-14" in chr(10).join(SH.report({"positions": [dict(_hp[0], beta=None)]}, {},
+                                                               today=_d.date(2026, 12, 9), verbose=True))
           and [r_["sym"] for r_ in _rc_] == ["RL"], str((_n1, _n2, _hp, _rc_)))
     _ts7 = _d.datetime(2026, 12, 7, 15, 50, tzinfo=SO_.NY).timestamp()
     _or = SH.open_rows({"BE": {"ekind": SO_.EKIND, "entry": 195.61, "qty": 1, "at": _ts7, "spy_entry": 720.7, "filled": True},

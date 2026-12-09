@@ -1,5 +1,8 @@
 # Changelog
 
+## r147 (2026-12-09)
+`shadowhold --verbose`: a position you sold whose as-if-kept copy is still running showed "open" in the Kept position column, which read as if it were still held (user). Now: "sold; as if kept until MM-DD" (the rule's sell date). Tests: 487/487.
+
 ## r146 (2026-12-09)
 `shadowhold` fixes (user: batches missing in `--verbose`). (1) Setup positions the trader still holds were never listed (the whole 12-04 sell-off batch MXL/TTMI/COHR/MTSI/SITM, BE/SNDK of 12-07): now shown as open batches (By `open`, Now P&L, status/sell date), left out of the ALL total. (2) Positions sold by hand in the Robinhood app (12-09 PENG, MU: "closed outside the trader (sold by hand)") were listed as rule sales (Kept = Sold); now followed as if kept like `close` sales (added once to shadow_hold.json with the real sale price; SPY's close on the entry day stands in for the SPY level). Tests: 487/487.
 

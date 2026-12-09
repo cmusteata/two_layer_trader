@@ -102,10 +102,10 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-12-09 ~10:30 ET; r145 + r146 built, r144 running live until the user restarts)
-- 12-09: the user sold PENG (5 at $41.20) and MU (1 at $725.87, +$50.00) by hand in the Robinhood app; `shadowhold` follows them as if kept (r146).
+## Current state (2026-12-09 ~10:30 ET; r145-r147 built, r144 running live until the user restarts)
+- 12-09: the user sold all four 12-07 sell-off picks by hand in the Robinhood app (PENG $41.20, MU $725.87, BE $197.61, SNDK $92.00: +$56.70); `shadowhold` follows them as if kept until 12-14 (r146/r147).
 - 12-07: sell-off signal (SPY -1.01% at 15:50): bought PENG 5, BE 1, SNDK 2, MU 1; MARA (48 at $4.64 limit) not filled in 10 min, cancelled. MXL and TTMI ranked 1st/4th but already held (skipped). No gap-down signal (SPY -0.38%). SITM split 3-for-1 (r144 repaired its stored prices).
-- Open sell-off positions: MXL 5, TTMI 3, COHR 1, MTSI 1, SITM 3 (bought 12-04), BE 1, SNDK 2 (bought 12-07; PENG and MU sold by the user 12-09). Totals (`python -m trader`): gap-down 13 closed, 7 won, $-3.67; sell-off 20 closed, 8 won, $+107.09.
+- Open sell-off positions: MXL 5, TTMI 3, COHR 1, MTSI 1, SITM 3 (bought 12-04) (all 12-07 picks sold by the user 12-09). Totals (`python -m trader`): gap-down 13 closed, 7 won, $-3.67; sell-off 20 closed, 8 won, $+107.09.
 - 12-04: gap-down signal (SPY -0.72% at 9:30): only CLSK bought (1% dip, $5.32; -6.7% at 15:55). MARA and COHR were called off at 9:32 when a re-check saw SPY at -0.49%; fixed in r143 (SPY gap decided once at the open). Had they been bought: MARA about -9%, COHR about -1% at 15:55.
 - Robinhood login expires about Wed 12-09 14:04 ET (inside market hours): log in again before then.
 - 12-03 15:31 ET: Robinhood login expired (saved 11-26, ~6.7 days); logins lost to stale listeners until the user's 16:36 restart (r141). Fixed in r142 (one listener, background login, expiry warnings in `python -m trader`; log in again before the shown expiry). The login now expires about 7 days after the last one.

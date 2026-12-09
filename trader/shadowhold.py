@@ -451,7 +451,8 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
             out.append(f"  {'Batch total (open, not in ALL BATCHES)':<67}   {'-':>9} {'-':>9} {B[2]:>+9.2f} {'-':>11}")
             continue
         for p, a, k, n, kp, npx in rows:
-            st = "open"
+            # (r147, user) you sold it; only the as-if-kept copy is still running: say so, not "open"
+            st = f"sold; as if kept until {_status(p, today, closed)[1]}"
             if p.get("exit_date"):
                 st = ("stopped out " if p.get("exit_why", "").startswith("stop") else "sold ") + _dow(p["exit_date"])
             sold_at = p.get("sold_px") or p["entry"]
