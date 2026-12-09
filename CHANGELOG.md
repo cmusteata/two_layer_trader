@@ -1,5 +1,8 @@
 # Changelog
 
+## r148 (2026-12-09)
+`shadowhold`: partial sales by hand were missing (user: 12-09 after-close sales of MXL x3, SITM, TTMI, and the 15:44 MXL share). Two causes: their records ("sold by hand (part)") had no setup field (`ekind`), and their id `SYM-<entry>-hand<sale>` was parsed for the entry time from the wrong end. Now the trader writes `ekind` on partial-sale records (learnmode), shadowhold reads the setup from the description for older ones, takes the entry time from the 2nd part of the id, and adds one shadow row per sale (keyed by trade id). Hand sales use the trader's own SPY level at purchase when it still holds the stock (was Yahoo's close, which split one batch into two lines); the 12-04 and 12-07 rows in shadow_hold.json were corrected to 728.35 / 720.745. Tests: 487/487.
+
 ## r147 (2026-12-09)
 `shadowhold --verbose`: a position you sold whose as-if-kept copy is still running showed "open" in the Kept position column, which read as if it were still held (user). Now: "sold; as if kept until MM-DD" (the rule's sell date). Tests: 487/487.
 

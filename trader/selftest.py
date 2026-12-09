@@ -2218,7 +2218,8 @@ def playbook_tests(base):
     trh.tick("regular", [])
     pm = trh.state["positions"].get("MAN") or {}
     hand = [t for t in LM.trades() if t.get("why") == "sold by hand (part)"]
-    part_ok = pm.get("qty") == 2 and hand and abs(hand[-1]["pnl"] - 2.0) < 1e-9 and hand[-1]["qty"] == 1
+    part_ok = (pm.get("qty") == 2 and hand and abs(hand[-1]["pnl"] - 2.0) < 1e-9 and hand[-1]["qty"] == 1
+               and hand[-1].get("ekind") == pm.get("ekind"))                     # (r148) setup kept on the part
     check("(r90) shares added by hand: quantity and average cost follow the account; shares sold by hand: recorded "
           "at the real price ($51 - $49 = +$2), the rest stays managed",
           added_ok and part_ok, f"{pm} {hand[-1:] if hand else None}")
@@ -4819,16 +4820,25 @@ def shadowhold_tests(base):
            '{"status": "closed", "ticker": "CO", "id": "CO-1796308209", "ekind": "gapdown", "entry": 95.55, "qty": 2, '
            '"exit": null, "why": "no longer in the account (closed outside the trader, or never filled)", '
            '"closed": "2026-12-03T15:00+00:00"}',
+           '{"status": "closed", "ticker": "MX", "id": "MX-1796417410-hand1796850036", "kind": "market sell-off day (SPY -1.47%)", "entry": 46.5, '
+           '"qty": 1.0, "exit": 45.1, "why": "sold by hand (part)", "closed": "2026-12-09T21:00:36+00:00"}',
+           '{"status": "closed", "ticker": "MX", "id": "MX-1796417410-hand1796850693", "ekind": "selloff", "entry": 46.5, '
+           '"qty": 1.0, "exit": 45.5, "why": "sold by hand (part)", "closed": "2026-12-09T21:11:33+00:00"}',
            '{"status": "closed", "ticker": "RL", "id": "RL-1796394613", "ekind": "gapdown", "entry": 5.32, "qty": 42, '
            '"exit": 4.98, "why": "Friday close: no positions over the weekend", "closed": "2026-12-04T20:50+00:00"}']
     _asked = []
-    _n1 = SH.record_outside(_hl, _hf, spy_close=lambda d_: _asked.append(d_) or 721.0)
+    _n1 = SH.record_outside(_hl, _hf, spy_close=lambda d_: _asked.append(d_) or 721.0,
+                            known_spy={("MX", "2026-12-04"): 728.35})
     _n2 = SH.record_outside(_hl, _hf, spy_close=lambda d_: 721.0)
     _hp = SH.load(_hf)["positions"]
     _rc_ = SH.rule_closed(_hl)
     check("shadowhold (r146): a setup position sold by hand in the Robinhood app is followed as if kept (once, real "
-          "sale price, SPY close of the entry day), not listed as a rule sale; never-filled rows and rule sales are not",
-          (_n1, _n2) == (1, 0) and len(_hp) == 1 and _hp[0]["sym"] == "MU" and _hp[0]["sold_px"] == 725.87
+          "sale price, SPY close of the entry day), not listed as a rule sale; never-filled rows and rule sales are not; "
+          "(r148) each partial hand sale (id SYM-entry-hand<ts>, setup read from its kind when ekind is missing) too, "
+          "with the trader's own SPY level",
+          (_n1, _n2) == (3, 0) and len(_hp) == 3 and _hp[0]["sym"] == "MU"
+          and [(p_["sym"], p_["entry_date"], p_["sold_px"], p_["spy_entry"]) for p_ in _hp[1:]]
+          == [("MX", "2026-12-04", 45.1, 728.35), ("MX", "2026-12-04", 45.5, 728.35)] and _hp[0]["sold_px"] == 725.87
           and _hp[0]["entry_date"] == "2026-12-07" and _hp[0]["sold_date"] == "2026-12-09" and _hp[0]["spy_entry"] == 721.0
           and "exit_date" not in _hp[0] and _asked == [_d.date(2026, 12, 7)]
           and "sold; as if kept until 12-14" in chr(10).join(SH.report({"positions": [dict(_hp[0], beta=None)]}, {},

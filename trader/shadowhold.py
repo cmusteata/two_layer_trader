@@ -133,7 +133,7 @@ def rule_closed(lines) -> list:
         if _by_hand(r.get("why")):
             continue
         try:
-            ts = float(str(r.get("id", "")).rsplit("-", 1)[1])
+            ts = float(str(r.get("id", "")).split("-")[1])
             ed = SO.entry_date(ts).isoformat()
             cd = dt.datetime.fromisoformat(str(r["closed"])).astimezone(SO.NY).date().isoformat()
         except (IndexError, ValueError, KeyError, TypeError):
@@ -155,44 +155,57 @@ def _by_hand(why) -> bool:
 
 
 def _row_dates(r) -> tuple:
-    ts = float(str(r.get("id", "")).rsplit("-", 1)[1])
+    # (r148) the entry time is the 2nd part of the id: partial hand sales have "SYM-<entry ts>-hand<sale ts>"
+    ts = float(str(r.get("id", "")).split("-")[1])
     return (SO.entry_date(ts).isoformat(),
             dt.datetime.fromisoformat(str(r["closed"])).astimezone(SO.NY).date().isoformat())
 
 
-def record_outside(lines, path=None, spy_close=None) -> int:
+def _ekind(r) -> str | None:
+    """(r148) Setup of a learn_trades row; partial hand sales before r148 have no ekind: read it from the kind text."""
+    if r.get("ekind"):
+        return r["ekind"]
+    k = str(r.get("kind", ""))
+    return SO.EKIND if "market sell-off day" in k else GD_KIND if "market gap-down day" in k else None
+
+
+def record_outside(lines, path=None, spy_close=None, known_spy=None) -> int:
     """(r146) Setup positions sold by hand in the Robinhood app (learn_trades rows "sold by hand") were listed as
     rule sales (Kept = Sold); now they are followed as if kept, like `close` sales. Added once, with the real sale
     price; SPY's close on the entry day stands in for the SPY level at purchase."""
     import json
     path = path or FILE
     d = load(path)
-    have = {(p["sym"], p["entry_date"]) for p in d["positions"]}
+    have_t = {p["tid"] for p in d["positions"] if p.get("tid")}
+    have = {(p["sym"], p["entry_date"]) for p in d["positions"] if not p.get("tid")}
+    known_spy = known_spy or {}
     n = 0
     for x in lines:
         try:
             r = json.loads(x)
         except ValueError:
             continue
-        if (r.get("status") != "closed" or r.get("ekind") not in (SO.EKIND, GD_KIND) or r.get("exit") is None
+        ek = _ekind(r)
+        if (r.get("status") != "closed" or ek not in (SO.EKIND, GD_KIND) or r.get("exit") is None
                 or "sold by hand" not in str(r.get("why", ""))):
             continue
         try:
             ed, cd = _row_dates(r)
         except (IndexError, ValueError, KeyError, TypeError):
             continue
-        if (r["ticker"], ed) in have:
+        tid = str(r.get("id", ""))
+        if tid in have_t or (r["ticker"], ed) in have:     # (r148) one row per sale: partial sales each get one
             continue
-        spy_e = None
-        if r.get("ekind") == SO.EKIND and spy_close:
+        spy_e = known_spy.get((r["ticker"], ed)) or next((v for (s_, e_), v in known_spy.items() if e_ == ed and v), None)
+        if spy_e is None and ek == SO.EKIND and spy_close:
             try:
                 spy_e = spy_close(dt.date.fromisoformat(ed))
             except Exception:
                 spy_e = None
         d["positions"].append({"sym": r["ticker"], "qty": r.get("qty"), "entry": r["entry"], "entry_date": ed,
-                               "spy_entry": spy_e, "sold_date": cd, "sold_px": r["exit"],
-                               **({"kind": GD_KIND} if r.get("ekind") == GD_KIND else {})})
-        have.add((r["ticker"], ed))
+                               "spy_entry": spy_e, "sold_date": cd, "sold_px": r["exit"], "tid": tid,
+                               **({"kind": GD_KIND} if ek == GD_KIND else {})})
+        have_t.add(tid)
         n += 1
     if n:
         write_json(path, d)
@@ -500,7 +513,13 @@ def cli(argv=None, live_loader=None, spy_close_loader=None, state_reader=None):
     tf = R / "data" / "live" / "learn_trades.jsonl"
     lines = tf.read_text(errors="replace").splitlines() if tf.exists() else []
     try:
-        record_outside(lines, spy_close=spy_close_loader or SO.yahoo_spy_close)   # (r146) Robinhood-app sales
+        st_ = state_reader() if state_reader else (read_json(R / "data" / "live" / "learn_state.json") or {})
+    except Exception:
+        st_ = {}
+    known = {(s_, SO.entry_date(p_["at"]).isoformat()): p_.get("spy_entry")
+             for s_, p_ in (st_.get("positions") or {}).items() if p_.get("at") and p_.get("spy_entry")}
+    try:                                                  # (r146) Robinhood-app sales; (r148) the trader's SPY level
+        record_outside(lines, spy_close=spy_close_loader or SO.yahoo_spy_close, known_spy=known)
     except Exception as e:
         print(f"(sales by hand in the app not added: {e})")
     d = update()                                          # closes: Yahoo (static prices)
@@ -509,7 +528,6 @@ def cli(argv=None, live_loader=None, spy_close_loader=None, state_reader=None):
     except Exception as e:
         print(f"(trader-closed batches not shown: {e})")
     try:                                                  # (r146) positions the trader still holds
-        st_ = state_reader() if state_reader else (read_json(R / "data" / "live" / "learn_state.json") or {})
         d = {"positions": d["positions"] + open_rows(st_.get("positions"))}
     except Exception as e:
         print(f"(open positions not shown: {e})")

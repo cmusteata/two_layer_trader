@@ -2452,6 +2452,7 @@ class LearnTrader:
                 sold=sold, price=fill, pnl=pnl, effect="the remaining shares stay managed")
             if fill:
                 t = {"status": "closed", "ticker": sym, "id": f"{p['id']}-hand{int(self.clock())}", "kind": p["kind"],
+                     "ekind": p.get("ekind"),             # (r148) setup of the position (shadowhold needs it)
                      "entry": p["entry"], "qty": sold, "exit": fill, "pnl": pnl,
                      "return_pct": round((fill / p["entry"] - 1) * 100, 2), "why": "sold by hand (part)",
                      "entry_context": p.get("entry_context"), "assessments": [], "approx_context": False,
