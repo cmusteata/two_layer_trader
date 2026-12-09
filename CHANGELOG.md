@@ -1,5 +1,8 @@
 # Changelog
 
+## r146 (2026-12-09)
+`shadowhold` fixes (user: batches missing in `--verbose`). (1) Setup positions the trader still holds were never listed (the whole 12-04 sell-off batch MXL/TTMI/COHR/MTSI/SITM, BE/SNDK of 12-07): now shown as open batches (By `open`, Now P&L, status/sell date), left out of the ALL total. (2) Positions sold by hand in the Robinhood app (12-09 PENG, MU: "closed outside the trader (sold by hand)") were listed as rule sales (Kept = Sold); now followed as if kept like `close` sales (added once to shadow_hold.json with the real sale price; SPY's close on the entry day stands in for the SPY level). Tests: 487/487.
+
 ## r145 (2026-12-08)
 Fix: the r109 handover never fired on a Friday or the day before a market holiday. The weekend sale (15:50) ran before the sell-off check (also 15:50), so today's gap-down pick was already being sold when the sell-off setup looked at it. Now the setups run first, then the weekend sale sells what is left. On other days nothing changes. Re-test of the handover with the r137 picks (5 highest-beta of the 20 biggest losers; it was proven on the old 5-biggest-losers rule): 24 handovers in 3 years, +8.52% vs +5.23% for the stock bought instead over 5 days (+3.29, t 1.3, better on 14 of 24, both halves positive: +3.89/+2.69), 6 of them on Fridays (data/research/review/handover_r137.out). The handover is kept. The user's reverse idea (add to a held sell-off position instead of buying pick #4) tested unproven (+0.30%/day, t 0.3, `gd_add_so.out`). Tests: 485/485 (the early-close test now checks a handover before the weekend sale; it fails on r144).
 

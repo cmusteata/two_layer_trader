@@ -4812,6 +4812,40 @@ def shadowhold_tests(base):
           and "day 7 of 10: SPY was below 100.00 on day 5, sells at the close on Tue 12-01" in txt2
           and "stopped out Thu 11-19" in txt2 and "sold Tue 12-01" in txt2 and "+10.00" in txt2
           and "ALL BATCHES" in txt2, txt2[:900])
+    # (r146) sales by hand in the Robinhood app are followed as if kept; open setup positions are listed
+    _hf = f.parent / "hand.json"
+    _hl = ['{"status": "closed", "ticker": "MU", "id": "MU-1796676611", "ekind": "selloff", "entry": 675.87, "qty": 1, '
+           '"exit": 725.87, "why": "closed outside the trader (sold by hand)", "closed": "2026-12-09T15:05+00:00"}',
+           '{"status": "closed", "ticker": "CO", "id": "CO-1796308209", "ekind": "gapdown", "entry": 95.55, "qty": 2, '
+           '"exit": null, "why": "no longer in the account (closed outside the trader, or never filled)", '
+           '"closed": "2026-12-03T15:00+00:00"}',
+           '{"status": "closed", "ticker": "RL", "id": "RL-1796394613", "ekind": "gapdown", "entry": 5.32, "qty": 42, '
+           '"exit": 4.98, "why": "Friday close: no positions over the weekend", "closed": "2026-12-04T20:50+00:00"}']
+    _asked = []
+    _n1 = SH.record_outside(_hl, _hf, spy_close=lambda d_: _asked.append(d_) or 721.0)
+    _n2 = SH.record_outside(_hl, _hf, spy_close=lambda d_: 721.0)
+    _hp = SH.load(_hf)["positions"]
+    _rc_ = SH.rule_closed(_hl)
+    check("shadowhold (r146): a setup position sold by hand in the Robinhood app is followed as if kept (once, real "
+          "sale price, SPY close of the entry day), not listed as a rule sale; never-filled rows and rule sales are not",
+          (_n1, _n2) == (1, 0) and len(_hp) == 1 and _hp[0]["sym"] == "MU" and _hp[0]["sold_px"] == 725.87
+          and _hp[0]["entry_date"] == "2026-12-07" and _hp[0]["sold_date"] == "2026-12-09" and _hp[0]["spy_entry"] == 721.0
+          and "exit_date" not in _hp[0] and _asked == [_d.date(2026, 12, 7)]
+          and [r_["sym"] for r_ in _rc_] == ["RL"], str((_n1, _n2, _hp, _rc_)))
+    _ts7 = _d.datetime(2026, 12, 7, 15, 50, tzinfo=SO_.NY).timestamp()
+    _or = SH.open_rows({"BE": {"ekind": SO_.EKIND, "entry": 195.61, "qty": 1, "at": _ts7, "spy_entry": 720.7, "filled": True},
+                        "PB": {"ekind": "playbook", "entry": 9.0, "qty": 1, "at": _ts7},
+                        "UF": {"ekind": SO_.EKIND, "entry": 9.0, "qty": 1, "at": _ts7, "filled": False}})
+    _do = {"positions": [dict(p_) for p_ in d["positions"]] + _or}
+    _t0 = [x for x in SH.report(d, {}, today=_d.date(2026, 12, 9)) if x.startswith("ALL")]
+    _to = SH.report(_do, {"BE": (200.0, "12-09 10:00")}, today=_d.date(2026, 12, 9))
+    _tv = chr(10).join(SH.report(_do, {"BE": (200.0, "12-09 10:00")}, today=_d.date(2026, 12, 9), verbose=True))
+    _ol = [x for x in _to if x.startswith("12-07 SO")]
+    check("shadowhold (r146): setup positions the trader still holds are listed as open batches (filled sell-off / "
+          "gap-down only), with Now P&L, and left out of the ALL total",
+          [p_["sym"] for p_ in _or] == ["BE"] and len(_ol) == 1 and " open " in _ol[0] and "+4.39" in _ol[0]
+          and [x for x in _to if x.startswith("ALL")][0].split()[2:] == _t0[0].split()[2:]
+          and "still held by the trader (not sold yet)" in _tv and "held" in _tv, str((_ol, _t0, _to[-12:])))
     import random as _rnd
     _rnd.seed(3)
     _days = [_d.date(2026, 8, 3) + _d.timedelta(days=k) for k in range(120)]

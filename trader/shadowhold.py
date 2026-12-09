@@ -130,7 +130,7 @@ def rule_closed(lines) -> list:
             continue
         if r.get("status") != "closed" or r.get("ekind") not in (SO.EKIND, GD_KIND) or r.get("exit") is None:
             continue
-        if "closed by you" in str(r.get("why", "")):
+        if _by_hand(r.get("why")):
             continue
         try:
             ts = float(str(r.get("id", "")).rsplit("-", 1)[1])
@@ -142,6 +142,73 @@ def rule_closed(lines) -> list:
                     "spy_entry": None, "sold_date": cd, "sold_px": r["exit"], "exit_date": cd, "exit_px": r["exit"],
                     "exit_why": str(r.get("why", "")), "by": "trader",
                     **({"kind": GD_KIND} if r.get("ekind") == GD_KIND else {})})
+    return out
+
+
+HAND_WORDS = ("closed by you", "sold by hand")
+
+
+def _by_hand(why) -> bool:
+    """(r146) Sold by the user: `python -m trader close` ("closed by you") or in the Robinhood app (the trader logs
+    "closed outside the trader (sold by hand)")."""
+    return any(w in str(why or "") for w in HAND_WORDS)
+
+
+def _row_dates(r) -> tuple:
+    ts = float(str(r.get("id", "")).rsplit("-", 1)[1])
+    return (SO.entry_date(ts).isoformat(),
+            dt.datetime.fromisoformat(str(r["closed"])).astimezone(SO.NY).date().isoformat())
+
+
+def record_outside(lines, path=None, spy_close=None) -> int:
+    """(r146) Setup positions sold by hand in the Robinhood app (learn_trades rows "sold by hand") were listed as
+    rule sales (Kept = Sold); now they are followed as if kept, like `close` sales. Added once, with the real sale
+    price; SPY's close on the entry day stands in for the SPY level at purchase."""
+    import json
+    path = path or FILE
+    d = load(path)
+    have = {(p["sym"], p["entry_date"]) for p in d["positions"]}
+    n = 0
+    for x in lines:
+        try:
+            r = json.loads(x)
+        except ValueError:
+            continue
+        if (r.get("status") != "closed" or r.get("ekind") not in (SO.EKIND, GD_KIND) or r.get("exit") is None
+                or "sold by hand" not in str(r.get("why", ""))):
+            continue
+        try:
+            ed, cd = _row_dates(r)
+        except (IndexError, ValueError, KeyError, TypeError):
+            continue
+        if (r["ticker"], ed) in have:
+            continue
+        spy_e = None
+        if r.get("ekind") == SO.EKIND and spy_close:
+            try:
+                spy_e = spy_close(dt.date.fromisoformat(ed))
+            except Exception:
+                spy_e = None
+        d["positions"].append({"sym": r["ticker"], "qty": r.get("qty"), "entry": r["entry"], "entry_date": ed,
+                               "spy_entry": spy_e, "sold_date": cd, "sold_px": r["exit"],
+                               **({"kind": GD_KIND} if r.get("ekind") == GD_KIND else {})})
+        have.add((r["ticker"], ed))
+        n += 1
+    if n:
+        write_json(path, d)
+    return n
+
+
+def open_rows(state_positions: dict) -> list:
+    """(r146) Setup positions the trader still holds, listed as open batches (they were missing from the report)."""
+    out = []
+    for s_, p in (state_positions or {}).items():
+        if p.get("ekind") not in (SO.EKIND, GD_KIND) or not p.get("entry") or not p.get("at") or not p.get("filled", True):
+            continue
+        out.append({"sym": s_, "qty": p.get("qty"), "entry": p["entry"], "entry_date": SO.entry_date(p["at"]).isoformat(),
+                    "spy_entry": p.get("spy_entry"), "sold_date": None, "sold_px": None, "by": "open",
+                    **({"beta": p["beta"]} if p.get("beta") is not None else {}),
+                    **({"kind": GD_KIND} if p.get("ekind") == GD_KIND else {})})
     return out
 
 
@@ -346,9 +413,10 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
         rule = by == "trader"
         B = [0.0, 0.0, 0.0]
         rows = []
+        held = by == "open"
         for p in ps:
             a, k, n, kp, npx = _pnl(p, live)
-            for X in (B, T):
+            for X in ((B,) if held else (B, T)):          # (r146) open positions: not in the sold/kept totals
                 X[0] += a; X[1] += k; X[2] += n
             rows.append((p, a, k, n, kp, npx))
         spy_e = ps[0].get("spy_entry")
@@ -357,18 +425,31 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
             day, sells = _status(open_[0], today, closed) if open_ else ("done", max(p["exit_date"] for p in ps)[5:])
             star = star or sells.endswith("*")
             lvl = f"{spy_e:.2f}" if spy_e else "-"
+            if held:
+                out.append(f"{ed[5:] + (' GD' if gd else ' SO'):8} {'open':4} {lvl:>8} {len(ps):>6} {day:>5} {sells:>7} |"
+                           f"{'-':>9} {'-':>9} {B[2]:+9.2f} {'-':>9}")
+                continue
             out.append(f"{ed[5:] + (' GD' if gd else ' SO'):8} {('rule' if rule else 'you'):4} {lvl:>8} {len(ps):>6} {day:>5} {sells:>7} |"
                        f"{B[0]:+9.2f} {B[1]:+9.2f} {B[2]:+9.2f} {B[1] - B[0]:+9.2f}")
             continue
         out.append("")
         out.append(f"{'Gap-down' if gd else 'Sell-off'} batch bought {_dow(ed)}: {len(ps)} stocks, SPY at purchase "
                    + (f"{spy_e:.2f}" if spy_e else "unknown")
-                   + (f", sold by the trader's rule {_dow(max(p['sold_date'] for p in ps))} (Kept = Sold)" if rule
-                      else f", sold by you {_dow(ps[0]['sold_date'])}"))
+                   + (", still held by the trader (not sold yet)" if held
+                      else f", sold by the trader's rule {_dow(max(p['sold_date'] for p in ps))} (Kept = Sold)" if rule
+                      else f", sold by you {_dow(max(p['sold_date'] for p in ps))}"))
         out.append(f"  Status: {_batch_text(ps, today, closed)}")
         h = (f"  {'Stock':<7} {'Beta':>5} {'Shares':>6}  {'Bought at':>10} {'Sold at':>10} {'Kept':>10} {'Now':>10}   "
              f"{'Sold P&L':>9} {'Kept P&L':>9} {'Now P&L':>9} {'Kept - Sold':>11}  Kept position")
         out += [h, "  " + "-" * (len(h) - 2)]
+        if held:
+            for p, a, k, n, kp, npx in rows:
+                bt = p.get("beta")
+                nm = p["sym"] + (" " + BMARK if bt is not None and bt >= HIGH_BETA else "")
+                out.append(f"  {nm:<7} {(f'{bt:.2f}' if bt is not None else '-'):>5} {p['qty']:>6}  {p['entry']:>10.2f} {'-':>10} "
+                           f"{'-':>10} {npx:>10.2f}   {'-':>9} {'-':>9} {n:>+9.2f} {'-':>11}  held")
+            out.append(f"  {'Batch total (open, not in ALL BATCHES)':<67}   {'-':>9} {'-':>9} {B[2]:>+9.2f} {'-':>11}")
+            continue
         for p, a, k, n, kp, npx in rows:
             st = "open"
             if p.get("exit_date"):
@@ -398,7 +479,8 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
                    "gap-down (GD) sells at 15:55.")
     if not verbose:
         out.append("SO = sell-off batch (5 days, 10 if SPY is still below its level), GD = gap-down (sold 15:55 the same day).")
-        out.append("By: you = sold by you, followed as if kept; rule = sold by the trader's own rule (Kept = Sold).")
+        out.append("By: you = sold by you (close command or Robinhood app), followed as if kept; rule = sold by the "
+                   "trader's own rule (Kept = Sold); open = still held by the trader (not in ALL).")
     if verbose:
         out.append(f"{BMARK} = high beta (>= {HIGH_BETA} vs SPY, 60 days before purchase). Research: high-beta picks "
                    "did a bit better, not proven (t 1.5).")
@@ -407,20 +489,29 @@ def report(d: dict, live: dict | None = None, today: dt.date | None = None, clos
     return out
 
 
-def cli(argv=None, live_loader=None):
+def cli(argv=None, live_loader=None, spy_close_loader=None, state_reader=None):
     """(r130, user) Yahoo only: closes and current prices. No Robinhood session here, so the live trader's
     shared login is never refreshed or prompted by this command."""
     argv = argv or []
     verbose = any(a in ("--verbose", "-v") for a in argv)
-    print("Shadow hold: every closed setup batch; the ones you sold are followed as if kept (research only)")
+    print("Shadow hold: every setup batch; the ones you sold are followed as if kept (research only)")
+    from .common import ROOT as R
+    tf = R / "data" / "live" / "learn_trades.jsonl"
+    lines = tf.read_text(errors="replace").splitlines() if tf.exists() else []
+    try:
+        record_outside(lines, spy_close=spy_close_loader or SO.yahoo_spy_close)   # (r146) Robinhood-app sales
+    except Exception as e:
+        print(f"(sales by hand in the app not added: {e})")
     d = update()                                          # closes: Yahoo (static prices)
     try:
-        from .common import ROOT as R
-        tf = R / "data" / "live" / "learn_trades.jsonl"
-        if tf.exists():
-            d = {"positions": d["positions"] + rule_betas(rule_closed(tf.read_text(errors="replace").splitlines()))}
+        d = {"positions": d["positions"] + rule_betas(rule_closed(lines))}
     except Exception as e:
         print(f"(trader-closed batches not shown: {e})")
+    try:                                                  # (r146) positions the trader still holds
+        st_ = state_reader() if state_reader else (read_json(R / "data" / "live" / "learn_state.json") or {})
+        d = {"positions": d["positions"] + open_rows(st_.get("positions"))}
+    except Exception as e:
+        print(f"(open positions not shown: {e})")
     syms = sorted({p["sym"] for p in d["positions"] if not p.get("exit_date")})
     live = {}
     if syms:
