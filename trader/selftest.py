@@ -4677,6 +4677,175 @@ def file_lock_tests():
     target.unlink(missing_ok=True)
 
 
+def r149_tests(base):
+    """(r149) 12-10: rejected/throttled quote batches, throttled buys, a false account guard, a sold stock adopted back."""
+    import asyncio
+    from . import learnmode as LM, learnshadow as LS, selloff as SO, robinhood as RH
+    from .brokers import Result
+    from .common import JOURNAL as _J, read_json
+    print(chr(10) + "Incomplete quotes, throttled buys, guard confirmation, adopt after a sell (r149):")
+    ny = _ZoneInfo("America/New_York")
+    when = {"t": None}
+    clock = {"t": 0.0}
+
+    def at(d, h, m, s=0):
+        when["t"] = dt.datetime(2026, 12, d, h, m, s, tzinfo=ny)
+        clock["t"] = when["t"].timestamp()
+
+    def events(name):
+        return [json.loads(x) for x in _J.read_text().splitlines() if f'"{name}"' in x]
+
+    class _S:
+        async def validate_tool_result(self, name, result):
+            raise RuntimeError("Invalid structured content returned by tool get_equity_quotes")
+    s_ = _S()
+    RH.lenient_results(s_)
+    from mcp.client.session import ClientSession as _CS
+    check("MCP replies are read even when they break the tool's declared output schema (12-10: `not_found` in "
+          "get_equity_quotes); the MCP client still has the validate_tool_result hook this relies on",
+          asyncio.run(s_.validate_tool_result("get_equity_quotes", None)) is None and hasattr(_CS, "validate_tool_result"))
+
+    for f in (LM.STATE_FILE, LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    cfg = copy.deepcopy(base)
+    cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown", "setups": ["selloff"]}
+    cfg["limits"] = {**cfg["limits"], "max_position_usd": 1e9, "max_total_usd": 1e9}
+    liquid = [f"A{i_:02d}" for i_ in range(60)] + ["Z1", "Z2"]        # Z1, Z2: the biggest losers, in the 2nd batch
+
+    class QB(PaperBroker):
+        mode = {"bad": True, "throttle": 0}
+        orders = []
+
+        def prev_close(self, t):
+            return 600.0 if t == "SPY" else 20.0
+
+        def spread_pct(self, t):
+            return 0.001
+
+        def quotes(self, tickers):
+            if QB.mode["bad"] and "Z1" in tickers:
+                raise RuntimeError("Invalid structured content returned by tool get_equity_quotes: 'not_found'")
+            return super().quotes(tickers)
+
+        def place_order(self, t, side, qty, limit, session="regular"):
+            QB.orders.append((t, side))
+            if side == "buy" and QB.mode["throttle"] > 0:
+                QB.mode["throttle"] -= 1
+                return Result(False, message="throttled, will retry: waiting for Robinhood rate limit (12s)")
+            return super().place_order(t, side, qty, limit, session)
+
+    px = {"SPY": 590.0, **{s2: 19.5 for s2 in liquid}, "Z1": 15.0, "Z2": 16.0}
+    b = QB(5000.0, Prices(px))
+    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t_.so_liquid_loader = lambda syms: liquid
+    t_.so_beta_loader = lambda syms: {"Z1": 3.0, "Z2": 2.5, **{s2: 1.0 for s2 in liquid[:3]}}
+    t_.overnight_reader = lambda: None
+    at(10, 8, 5)
+    t_.tick("premarket", [])
+    at(10, 15, 50, 5)
+    t_.tick("regular", [])
+    first = list(QB.orders)
+    st_ = t_.state["so"]
+    w = events("selloff_wait")
+    check("sell-off at 15:50 with a quote batch rejected (50 of 62 stocks quoted): no signal, no buys, retried "
+          "next loop (12-10 ranked the 20 biggest losers from the A-B stocks only)",
+          not first and not st_.get("done") and not st_.get("signal_logged") and w and w[-1]["quotes"] == 50
+          and w[-1]["of"] == 62, str((first, w[-1:] if w else None)))
+    QB.mode.update({"bad": False, "throttle": 1})
+    at(10, 15, 50, 40)
+    t_.tick("regular", [])
+    thr = list(QB.orders)
+    check("quotes complete: signal; the first buy (Z1, highest beta) is rate-limited -> the loop stops there "
+          "(12-10 went down the list: 150 failed orders), no 1-hour backoff on Z1",
+          thr == [("Z1", "buy")] and st_.get("signal_logged") and "Z1" not in (t_.state.get("backoff") or {})
+          and "Z1" not in t_.state["positions"], str((thr, t_.state.get("backoff"))))
+    at(10, 15, 51, 10)
+    t_.tick("regular", [])
+    buys = [o[0] for o in QB.orders if o[1] == "buy"]
+    check("next loop: Z1 bought first, then Z2 and the rest of the 5 picks",
+          buys[:3] == ["Z1", "Z1", "Z2"] and {"Z1", "Z2"} <= set(t_.state["positions"]) and len(t_.state["so"]["bought"]) == 5,
+          str(buys))
+    # gap-down: candidates are fixed once, never from part of the pool
+    for f in (LM.STATE_FILE, LM.GUARD_FILE(), PAPER_FILE):
+        f.unlink(missing_ok=True)
+    cfg2 = copy.deepcopy(cfg)
+    cfg2["management"]["setups"] = ["gapdown"]
+    pool = {f"G{i_:02d}": 9.0 - i_ / 100 for i_ in range(55)}
+    pool["Z1"] = 5.0
+    QB.mode.update({"bad": True, "throttle": 0})
+    QB.orders = []
+    b2 = QB(5000.0, Prices({"SPY": 595.0, **{s2: 19.0 for s2 in pool}}))
+    t2 = LM.LearnTrader(cfg2, b2, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t2.gd_ranges_loader = lambda syms: pool
+    t2.overnight_reader = lambda: None
+    at(11, 8, 5)
+    t2.tick("premarket", [])
+    at(11, 9, 30, 20)
+    t2.tick("regular", [])
+    gst = t2.state.get("gd") or {}
+    gw = events("gapdown_wait")
+    order_before = gst.get("order")
+    QB.mode["bad"] = False
+    at(11, 9, 31)
+    t2.tick("regular", [])
+    check("gap-down: with a quote batch rejected the candidates are not fixed (gapdown_wait); next loop with all "
+          "quotes they are",
+          order_before is None and gw and gw[-1]["quotes"] == 50 and (t2.state.get("gd") or {}).get("order"),
+          str((order_before, gw[-1:] if gw else None, list(t2.state))))
+    # account guard: a breach must be confirmed by a reading >= 60 s later
+    for f in (LM.STATE_FILE, LM.GUARD_FILE(), PAPER_FILE):
+        f.unlink(missing_ok=True)
+    b3 = PaperBroker(5000.0, Prices({"X": 10.0, "SPY": 600.0}))
+    eq = {"v": 6085.0}
+    b3.equity = lambda px_=None: eq["v"]
+    t3 = LM.LearnTrader(cfg, b3, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t3.overnight_reader = lambda: None
+    at(14, 15, 55)
+    ok1 = t3._guard_ok()
+    eq["v"] = 5457.0                                  # 12-10 15:55: sells in flight, -10% on paper
+    ok2 = t3._guard_ok()
+    g2 = read_json(LM.GUARD_FILE())
+    at(14, 15, 55, 30)
+    eq["v"] = 6114.0                                  # the real value a moment later
+    ok3 = t3._guard_ok()
+    eq["v"] = 5600.0                                  # a real -8% day
+    at(14, 15, 56)
+    ok4 = t3._guard_ok()
+    at(14, 15, 57, 10)
+    ok5 = t3._guard_ok()
+    eq["v"] = 6114.0
+    at(14, 15, 58)
+    ok6 = t3._guard_ok()
+    check("account guard: one low reading only pauses buys (not latched); recovered -> buying; a breach still "
+          "there >= 60 s later stops setup buys for the day, as before",
+          ok1 and not ok2 and not g2.get("day_halted") and ok3 and not ok4 and not ok5 and not ok6
+          and read_json(LM.GUARD_FILE()).get("day_halted"), str((ok1, ok2, ok3, ok4, ok5, ok6, g2)))
+    LM.GUARD_FILE().unlink(missing_ok=True)
+    # a stock the trader just sold is not adopted back from a lagging account list
+    for f in (LM.STATE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    b4 = PaperBroker(5000.0, Prices({"INTC": 54.0, "SPY": 600.0}))
+    b4.last = {"INTC": 54.0}
+    b4.place_order("INTC", "buy", 4, 55.0)
+    t4 = LM.LearnTrader(cfg, b4, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t4.overnight_reader = lambda: None
+    at(15, 11, 0, 19)
+    t4.state.setdefault("cooldown", {})["INTC"] = clock["t"] - 6
+    t4.tick("regular", [])
+    early_ = "INTC" in t4.state["positions"]
+    at(15, 11, 11)
+    t4.tick("regular", [])
+    check("a stock sold by the trader seconds ago and still on the account list is not adopted as yours (12-10 INTC); "
+          "still there 10 minutes later -> adopted",
+          not early_ and t4.state["positions"].get("INTC", {}).get("ekind") == "manual", str((early_, t4.state["positions"])))
+    for f in (LM.STATE_FILE, LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+
+
 def shadowhold_tests(base):
     """(r123) Sold sell-off positions followed as if kept: live exit rule on daily bars, sold price from the journal."""
     import datetime as _d
@@ -5044,6 +5213,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     m1_tests(base)
     selloff_tests(base)
     shadowhold_tests(base)
+    r149_tests(base)
     rally_tests()
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")

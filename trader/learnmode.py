@@ -22,6 +22,7 @@ import time
 from .common import DATA, current_session, log, now, read_json, round_px, write_json
 from . import playbook as PB
 from . import gapdown as GD
+from . import selloff as SO
 from . import setups as SU
 
 STATE_FILE = DATA / "learn_state.json"
@@ -372,6 +373,8 @@ ROOM_WAIT_SECONDS = 20       # (r108) after selling to make room: wait for the c
 # (r114) crash breakers for setup buys (data/research/review/pf_guard.out: never hit in 2 years of both setups, so they
 # cost nothing on history; every guard tight enough to fire there only blocked profitable buys). Stops keep working.
 GUARD_DAY_PCT = 7.0          # no new setup buys for the rest of the day once the account is 7% under the day's start
+GUARD_CONFIRM_S = 60         # (r149) a breach counts only if a reading >= 60 s later still shows it
+ADOPT_AFTER_SELL_S = 600     # (r149) a stock the trader sold is not adopted from the account list for 10 min
 GUARD_PEAK_PCT = 15.0        # no new setup buys once 15% under the peak, until `python -m trader resume`
 ROOM_NO_REBUY_MIN = 30        # a stock sold to make room is not bought back in the same signal
 
@@ -950,6 +953,9 @@ class LearnTrader:
         log("ORDER " + ("sent" if r.ok else "FAILED"), ticker=sym, side="buy", qty=qty, limit=limit, size=why_q,
             session=session, why=f"playbook: {why}", note=(r.message or "")[:100])
         if not r.ok:
+            if "throttl" in (r.message or "").lower() or "rate limit" in (r.message or "").lower():
+                self._buy_throttled = True             # (r149) not rejected, only rate-limited: no 1-hour backoff
+                return False
             self.state.setdefault("backoff", {})[sym] = self.clock() + FAILED_BUY_BACKOFF_MIN * 60
             return False
         group = self._kind(session)
@@ -992,6 +998,21 @@ class LearnTrader:
             g.update({"day": day_, "start": round(eq, 2), "day_halted": False}); changed = True
         if not g.get("peak") or eq > g["peak"]:
             g["peak"] = round(eq, 2); changed = True
+        breach = ((not g.get("halted") and eq <= g["peak"] * (1 - GUARD_PEAK_PCT / 100))
+                  or (not g.get("day_halted") and eq <= g["start"] * (1 - GUARD_DAY_PCT / 100)))
+        if not breach:
+            self._guard_breach_at = None
+        elif getattr(self, "_guard_breach_at", None) is None or self.clock() - self._guard_breach_at < GUARD_CONFIRM_S:
+            # (r149) 12-10 15:55: right after three sells the account read $5,457 (positions gone, cash not yet
+            # credited; one sold stock adopted back) vs $6,114 real -> a false 7% stop for the day. Confirm first;
+            # meanwhile no setup buys, but nothing is latched.
+            if getattr(self, "_guard_breach_at", None) is None:
+                self._guard_breach_at = self.clock()
+                log("guard_check", equity=round(eq, 2), day_start=g.get("start"), peak=g.get("peak"),
+                    effect=f"possible account-guard breach: re-read in {GUARD_CONFIRM_S} s before stopping buys")
+            if changed:
+                write_json(gf, g)
+            return False
         if not g.get("halted") and eq <= g["peak"] * (1 - GUARD_PEAK_PCT / 100):
             g["halted"] = True; changed = True
             log("ACCOUNT_GUARD", rule=f"{GUARD_PEAK_PCT:.0f}% under the peak", equity=round(eq, 2), peak=g["peak"],
@@ -1570,6 +1591,8 @@ class LearnTrader:
         # adopt shares in the account that the trader isn't tracking (e.g. bought before a restart)
         for sym, pos in positions.items():
             if sym not in self.state["positions"] and pos.qty >= 1:
+                if self.clock() - (self.state.get("cooldown") or {}).get(sym, -1e18) < ADOPT_AFTER_SELL_S:
+                    continue                           # (r149) just sold by the trader: the account list lags the fill
                 c = self._ctx(sym, pos.avg_cost)
                 self.state["positions"][sym] = {"entry": pos.avg_cost, "at": self.clock(), "kind": "adopted",
                                                 "qty": pos.qty,
@@ -1817,12 +1840,23 @@ class LearnTrader:
             self._save()
             return
         syms = list(st_["ranges"])
-        px = {}
+        px, errs_ = {}, []
         for k in range(0, len(syms), 50):
-            px.update(self.broker.quotes(syms[k:k + 50]) or {})
+            try:
+                px.update(self.broker.quotes(syms[k:k + 50]) or {})
+            except Exception as e:                    # (r149) one bad batch must not end the whole check
+                errs_.append(repr(e)[:120])
         self._px = {**(getattr(self, "_px", {}) or {}), **px}
         bought = st_.setdefault("bought", [])
         if st_.get("order") is None:
+            have_ = sum(1 for s_ in syms if px.get(s_))
+            if have_ < SO.MIN_COVERAGE * len(syms):
+                # (r149) the candidates are fixed once: never from part of the list (12-10 sell-off: A-B stocks only)
+                if self.clock() - st_.get("wait_logged", 0) >= 60:
+                    st_["wait_logged"] = self.clock()
+                    log("gapdown_wait", spy_gap=round(spy_gap, 2), quotes=have_, of=len(syms), errors=errs_[:2],
+                        effect=f"candidates fixed only with quotes for >= {SO.MIN_COVERAGE:.0%} of the list; retrying")
+                return
             # (r110) the candidates and their reference prices are fixed at the first look after 9:30
             gaps = {s_: GD.gap_pct(px.get(s_), self.broker.prev_close(s_)) for s_ in syms}
             order = GD.picks(gaps, st_["ranges"], n=len(syms))

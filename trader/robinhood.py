@@ -457,6 +457,7 @@ class Connection:
             async with streamable_http_client(self.url, http_client=create_mcp_http_client(auth=auth)) as (r, w):
                 async with ClientSession(r, w) as session:
                     await session.initialize()
+                    lenient_results(session)
                     self.session = session
                     self.ready.set()
                     await asyncio.Event().wait()
@@ -482,6 +483,19 @@ class Connection:
             except json.JSONDecodeError:
                 data = {"text": text}
         return data
+
+
+def lenient_results(session) -> None:
+    """(r149) Read replies even when they don't match the tool's declared output schema. On 12-10 Robinhood's
+    get_equity_quotes added a `not_found` field its own schema forbids; the MCP client then rejected every quote
+    batch holding an unknown symbol, and the 15:50 sell-off check saw only part of its list. Our parsers walk
+    the reply and take only the fields they know, so the strict check only lost data."""
+    async def _skip(name, result):
+        return None
+    try:
+        session.validate_tool_result = _skip
+    except Exception:
+        pass
 
 
 RECONNECT_AFTER = 2                # consecutive dead-session errors before a new session

@@ -1,5 +1,13 @@
 # Changelog
 
+## r149 (2026-12-10)
+Fix: the 12-10 sell-off signal (SPY -2.73% at 15:50) bought nothing and its picks were wrong. Four causes, all fixed:
+(1) Robinhood's `get_equity_quotes` now adds a `not_found` field that its own output schema forbids; the MCP client rejected every quote batch holding an unknown symbol (`setup_error` "Invalid structured content"). The trader now reads replies without that strict schema check (`robinhood.lenient_results`; our parsers take only known fields).
+(2) With batches rejected or throttled, the sell-off check ranked the "20 biggest losers" from the A-B stocks only (picks AMD, AMKR, ACMR, AMAT, ACLS instead of about CIEN, AMAT, STRL, WSC, LBRT). Now the sell-off and gap-down checks decide only with quotes for >= 90% of their list (`selloff_wait` / `gapdown_wait`, retried each loop; `selloff_missed` if never complete by 15:57); a failing batch no longer aborts the check.
+(3) Every buy hit Robinhood's rate limit and the loop went on down the list (150 failed orders in 3 min, each stock backed off for an hour). A rate-limited buy now stops the loop (same pick next loop) and sets no backoff.
+(4) At 15:55, right after the three gap-down sales, the account read $5,457 (sold positions gone, cash not yet credited, INTC adopted back from the lagging position list) vs $6,114 real: a false -7% account guard for the day. A guard breach now needs a second reading >= 60 s later (buys pause meanwhile, nothing latched), and a stock the trader sold in the last 10 minutes is not adopted.
+No orders were filled by the failure (checked on Robinhood). Research (no rule change): sell-off pool 30 / 10 picks all worse than live (`so_pool_picks.out`: pool 30 x 5 -0.22%/signal, t -2.5); live rule on SPY <= -2.5% days +2.81%/signal (179 signals, `so_spy_deep.out`). Tests: 494/494.
+
 ## r148 (2026-12-09)
 `shadowhold`: partial sales by hand were missing (user: 12-09 after-close sales of MXL x3, SITM, TTMI, and the 15:44 MXL share). Two causes: their records ("sold by hand (part)") had no setup field (`ekind`), and their id `SYM-<entry>-hand<sale>` was parsed for the entry time from the wrong end. Now the trader writes `ekind` on partial-sale records (learnmode), shadowhold reads the setup from the description for older ones, takes the entry time from the 2nd part of the id, and adds one shadow row per sale (keyed by trade id). Hand sales use the trader's own SPY level at purchase when it still holds the stock (was Yahoo's close, which split one batch into two lines); the 12-04 and 12-07 rows in shadow_hold.json were corrected to 728.35 / 720.745. Tests: 487/487.
 

@@ -35,6 +35,7 @@ SPREAD_CAP = 0.006
 # (r137, user's exception to the t >= 2 rule; data/research/review/user_beta_tp.out, rally_exit.out)
 TOP_LOSERS = 20             # picks: the N_PICKS highest-beta stocks among the TOP_LOSERS biggest liquid losers
                             # (pooled 224 signals: +0.58%/signal vs the 5 biggest losers, t 1.4, both sets positive)
+MIN_COVERAGE = 0.9           # (r149) decide only with fresh quotes for >= 90% of the liquid list
 RALLY_SELL_PCT = 3.0        # sell every sell-off position at the close when SPY is up >= 3% on the day
                             # (+0.53%/signal, t 1.6, both halves positive; selling on +1..2% days lost, t -1.6..-2.2)
 
@@ -285,11 +286,28 @@ def run(t, session) -> None:
         t._save()
         return
     syms = st["liquid"]
-    px = {}
+    px, errs = {}, []
     for k in range(0, len(syms), 50):
-        px.update(t.broker.quotes(syms[k:k + 50]) or {})
+        try:
+            px.update(t.broker.quotes(syms[k:k + 50]) or {})
+        except Exception as e:                       # (r149) one bad batch must not end the whole check
+            errs.append(repr(e)[:120])
     t._px = {**(getattr(t, "_px", {}) or {}), **px}
     chg = {s: GD.gap_pct(px.get(s), t.broker.prev_close(s)) for s in syms}
+    have = sum(1 for s in syms if chg.get(s) is not None)
+    if have < MIN_COVERAGE * len(syms):
+        # (r149) 12-10: rejected and throttled quote batches left only the A-B stocks, and the "20 biggest
+        # losers" were ranked from those. With part of the list the picks are wrong: wait and retry next loop.
+        if t.clock() - st.get("wait_logged", 0) >= 60:
+            st["wait_logged"] = t.clock()
+            log("selloff_wait", spy_day=round(spy_day, 2), quotes=have, of=len(syms), errors=errs[:2],
+                effect=f"picks decided only with quotes for >= {MIN_COVERAGE:.0%} of the list; retrying")
+        if hm_c >= BUY_UNTIL - 1:
+            st["done"] = True
+            log("selloff_missed", spy_day=round(spy_day, 2), quotes=have, of=len(syms),
+                effect="no sell-off buys today: the quotes never covered the list")
+        t._save()
+        return
     losers = picks(chg, syms, n=len(syms))
     betas = st.setdefault("betas", {})
     top = losers[:TOP_LOSERS]
@@ -325,6 +343,7 @@ def run(t, session) -> None:
                 log("handover", ticker=s, to=EKIND, day_pct=round(chg[s], 2), entry=held.get("entry"),
                     effect=f"kept {HOLD_DAYS} trading days as a sell-off pick; not sold at 15:55")
             continue                                   # otherwise held: take the next pick
+        t._buy_throttled = False
         if t._buy_now(s, px[s], session, EKIND,
                       f"market sell-off day (SPY {spy_day:+.2f}%): {s} {chg[s]:+.2f}% today"
                       + (f", beta {betas[s]:.2f} (highest-beta of the {TOP_LOSERS} biggest losers)" if s in betas else "")
@@ -333,6 +352,8 @@ def run(t, session) -> None:
             if s in t.state["positions"]:
                 t.state["positions"][s]["spy_entry"] = q.get("SPY")      # (r121) for the extended hold
             bought.append(s)
+        elif getattr(t, "_buy_throttled", False):
+            break                                      # (r149) Robinhood rate limit: same pick next loop, not the next one
     if len(bought) >= N_PICKS or hm_c >= BUY_UNTIL - 1:
         st["done"] = True
         if bought and not st.get("beta_logged"):
