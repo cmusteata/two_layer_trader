@@ -789,10 +789,10 @@ class RobinhoodBroker(Broker):
 
     def tradability(self, symbols: list) -> dict:
         """{symbol: {"tradable": bool|None, "overnight": bool|None, "raw": {...}}} via
-        get_equity_tradability (per-session eligibility), 10 symbols per call."""
+        get_equity_tradability (per-session eligibility), 20 symbols per call (the tool limit)."""
         out = {}
-        for k in range(0, len(symbols), 10):
-            chunk = symbols[k:k + 10]
+        for k in range(0, len(symbols), 20):
+            chunk = symbols[k:k + 20]
             try:
                 data = self.rh_tool("get_equity_tradability", symbol=chunk)
             except Exception as e:

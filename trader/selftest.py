@@ -4677,6 +4677,65 @@ def file_lock_tests():
     target.unlink(missing_ok=True)
 
 
+def r150_tests(base):
+    """(r150, user 12-10) Sell-off picks must trade 24 hours on Robinhood (WSC was a pick and is not)."""
+    from . import learnmode as LM, learnshadow as LS
+    from .common import JOURNAL as _J
+    print(chr(10) + "Sell-off picks only from stocks Robinhood trades 24 hours (r150):")
+    ny = _ZoneInfo("America/New_York")
+    when = {"t": None}
+    clock = {"t": 0.0}
+
+    def at(d, h, m, s=0):
+        when["t"] = dt.datetime(2026, 12, d, h, m, s, tzinfo=ny)
+        clock["t"] = when["t"].timestamp()
+
+    for f in (LM.STATE_FILE, LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    cfg = copy.deepcopy(base)
+    cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown", "setups": ["selloff"]}
+    cfg["limits"] = {**cfg["limits"], "max_position_usd": 1e9, "max_total_usd": 1e9}
+    liquid = [f"A{i_:02d}" for i_ in range(30)] + ["Z1", "Z2", "Z3"]
+    asked = []
+    morning = {"Z1": {"overnight": False}, "Z2": {"overnight": None}, "Z3": {}}
+    later = {"Z2": {"overnight": False}, "Z3": {"overnight": True}}
+
+    def trad(syms):
+        asked.append(list(syms))
+        src = morning if len(asked) == 1 else later
+        return {x: src.get(x, {"overnight": True}) for x in syms}
+
+    class B(PaperBroker):
+        def prev_close(self, t):
+            return 600.0 if t == "SPY" else 20.0
+
+        def spread_pct(self, t):
+            return 0.001
+
+    px = {"SPY": 590.0, **{x: 19.5 for x in liquid}, "Z1": 14.0, "Z2": 15.0, "Z3": 16.0}
+    b = B(5000.0, Prices(px))
+    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
+                        clock=lambda: clock["t"], et_now=lambda: when["t"])
+    t_.so_liquid_loader = lambda syms: liquid
+    t_.so_beta_loader = lambda syms: {"Z1": 3.0, "Z2": 2.8, "Z3": 2.5}
+    t_.so_allday_loader = trad
+    t_.overnight_reader = lambda: None
+    at(10, 15, 50, 5)                                 # the list is built on the first loop of the day
+    t_.tick("regular", [])
+    st_ = t_.state.get("so") or {}
+    lst = [json.loads(x) for x in _J.read_text().splitlines() if '"selloff_list"' in x][-1]
+    check("a stock Robinhood does not trade 24 hours (Z1) is taken off the sell-off list when it is built; "
+          "unknown ones (Z2, Z3) stay and are checked again before a buy",
+          "Z1" not in st_["liquid"] and {"Z2", "Z3"} <= set(st_["liquid"]) and set(st_["allday_unknown"]) == {"Z2", "Z3"}
+          and lst.get("not_24h") == 1 and lst.get("not_24h_unknown") == 2, str((st_.get("allday_unknown"), lst)))
+    bought = st_.get("bought") or []
+    skips = [json.loads(x) for x in _J.read_text().splitlines() if '"selloff_skip"' in x]
+    check("15:50: Z2 (not 24 hours on the second check) is skipped, Z3 (eligible) is bought; Z1 never; 5 picks",
+          "Z1" not in bought and "Z2" not in bought and "Z3" in bought and len(bought) == 5
+          and any(x.get("ticker") == "Z2" for x in skips) and asked[1:] in ([["Z2"], ["Z3"]], [["Z3"], ["Z2"]]),
+          str((bought, asked[1:], skips[-1:])))
+
+
 def r149_tests(base):
     """(r149) 12-10: rejected/throttled quote batches, throttled buys, a false account guard, a sold stock adopted back."""
     import asyncio
@@ -5214,6 +5273,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     selloff_tests(base)
     shadowhold_tests(base)
     r149_tests(base)
+    r150_tests(base)
     rally_tests()
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")

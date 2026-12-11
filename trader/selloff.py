@@ -243,6 +243,45 @@ def beta_record(t, order: list, chg: dict, spy_day: float, bought: list, px: dic
         log("selloff_beta_error", error=repr(e)[:160])
 
 
+def all_day_filter(t, liq: list) -> tuple[list, list, list]:
+    """(r150, user 12-10) Only stocks Robinhood trades 24 hours (all_day_tradability) can be picks: the user
+    does not want sell-off positions that cannot be sold overnight. Checked once at 8:00 for the whole list.
+    Returns (kept, dropped, unknown). Unknown stays in the list and is checked again before its buy."""
+    from .common import log
+    tl = getattr(t, "so_allday_loader", None) or getattr(t.broker, "tradability", None)
+    if not liq or tl is None:
+        return liq, [], []
+    try:
+        tr = tl(liq) or {}
+    except Exception as e:
+        log("selloff_error", error=("24-hour check: " + repr(e))[:160])
+        tr = {}
+    ok = {s_: (tr.get(s_) or {}).get("overnight") for s_ in liq}
+    dropped = [s_ for s_ in liq if ok[s_] is False]
+    unknown = [s_ for s_ in liq if ok[s_] is None]
+    return [s_ for s_ in liq if ok[s_] is not False], dropped, unknown
+
+
+def all_day_ok(t, s: str) -> bool:
+    """(r150) Buy check for a pick whose 24-hour eligibility was unknown at 8:00: asked once; still unknown or
+    not eligible = skipped (the next pick is bought)."""
+    from .common import log
+    st = t.state.get("so", {})
+    if s not in (st.get("allday_unknown") or []):
+        return True
+    seen = st.setdefault("allday_seen", {})
+    if s not in seen:
+        tl = getattr(t, "so_allday_loader", None) or getattr(t.broker, "tradability", None)
+        try:
+            seen[s] = ((tl([s]) or {}).get(s) or {}).get("overnight") if tl else None
+        except Exception:
+            seen[s] = None
+        if seen[s] is not True:
+            log("selloff_skip", ticker=s, reason="not tradable 24 hours" if seen[s] is False
+                else "24-hour eligibility unknown", effect="the next pick is bought instead")
+    return seen[s] is True
+
+
 def run(t, session) -> None:
     """Entry step, called every loop by LearnTrader (t)."""
     from .common import log
@@ -259,6 +298,7 @@ def run(t, session) -> None:
         except Exception as e:
             log("selloff_error", error=repr(e)[:160])
             liq = []
+        liq, dropped, unknown = all_day_filter(t, liq)
         betas = {}
         if liq:                                       # (r137) betas of the whole list, before the 15:50 rush
             bl = getattr(t, "so_beta_loader", None) or yahoo_betas
@@ -267,8 +307,9 @@ def run(t, session) -> None:
             except Exception as e:
                 log("selloff_error", error=("betas: " + repr(e))[:160])
         st.clear()
-        st.update({"cycle": cyc, "liquid": liq, "done": False, "bought": [], "betas": betas})
-        log("selloff_list", stocks=len(liq), betas=len(betas),
+        st.update({"cycle": cyc, "liquid": liq, "done": False, "bought": [], "betas": betas,
+                   "allday_unknown": unknown})
+        log("selloff_list", stocks=len(liq), betas=len(betas), not_24h=len(dropped), not_24h_unknown=len(unknown),
             rule=f"bought at 15:50 only if SPY is down <= {SPY_DAY_MAX}% on the day: the {N_PICKS} highest-beta "
                  f"of the {TOP_LOSERS} biggest losers")
         t._save()
@@ -343,6 +384,8 @@ def run(t, session) -> None:
                 log("handover", ticker=s, to=EKIND, day_pct=round(chg[s], 2), entry=held.get("entry"),
                     effect=f"kept {HOLD_DAYS} trading days as a sell-off pick; not sold at 15:55")
             continue                                   # otherwise held: take the next pick
+        if not all_day_ok(t, s):
+            continue                                   # (r150) not tradable 24 hours: the next pick
         t._buy_throttled = False
         if t._buy_now(s, px[s], session, EKIND,
                       f"market sell-off day (SPY {spy_day:+.2f}%): {s} {chg[s]:+.2f}% today"

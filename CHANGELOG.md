@@ -1,5 +1,8 @@
 # Changelog
 
+## r150 (2026-12-10)
+User rule: sell-off picks only from stocks Robinhood trades 24 hours. The 12-10 picks rebuilt at 15:50 (CIEN, AMAT, WSC, LBRT, MTRN) included WSC, which Robinhood does not trade overnight; the user does not want positions that cannot be sold overnight. The 8:00 sell-off list now drops stocks whose `all_day_tradability` is not tradable (`selloff_list` reports `not_24h`); a stock whose eligibility was unknown is asked again before its buy and skipped if still not eligible (`selloff_skip`, the next pick is bought). Not a tested rule (no history of 24-hour eligibility). `broker.tradability` asks 20 symbols per call (the tool's limit; was 10). Tests: 496/496.
+
 ## r149 (2026-12-10)
 Fix: the 12-10 sell-off signal (SPY -2.73% at 15:50) bought nothing and its picks were wrong. Four causes, all fixed:
 (1) Robinhood's `get_equity_quotes` now adds a `not_found` field that its own output schema forbids; the MCP client rejected every quote batch holding an unknown symbol (`setup_error` "Invalid structured content"). The trader now reads replies without that strict schema check (`robinhood.lenient_results`; our parsers take only known fields).
