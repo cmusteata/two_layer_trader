@@ -1,5 +1,11 @@
 # One-time GitHub setup (PowerShell)
 
+Done on 2026-11-09 (r58). The repository is https://github.com/cmusteata/two_layer_trader (private).
+Kept for reference only, e.g. to set the project up on a new computer: then just
+`git clone https://github.com/cmusteata/two_layer_trader.git` and follow README.md "First-time setup".
+
+Original steps:
+
 1. Install Git: https://git-scm.com/download/win (defaults are fine). Open a NEW PowerShell window.
 2. On github.com: New repository -> name `two_layer_trader` -> **Private** -> do NOT add README/.gitignore -> Create.
 3. Unzip `trader_git_setup.zip` into the project folder, then:
@@ -15,7 +21,8 @@ git commit -m "r58: initial import"
 git tag r58
 git branch -M main
 git remote add origin https://github.com/<your-username>/two_layer_trader.git
-git push -u origin main --follow-tags
+git push -u origin main
+git push origin r58               # tags are lightweight: --follow-tags would skip them
 ```
 
 The first push opens a browser window to sign in to GitHub.
