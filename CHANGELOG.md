@@ -1,5 +1,8 @@
 # Changelog
 
+## Docs (2026-12-17, no version change: trading code untouched)
+Repository made public. README: opening (two layers, article link, disclaimer, requirements); research data marked not public. SETUP_GIT.md: public. MIT LICENSE added. .gitignore: `.robinhood_*.json` pattern added (all Robinhood login files, not only the three named ones).
+
 ## r150 (2026-12-10)
 User rule: sell-off picks only from stocks Robinhood trades 24 hours. The 12-10 picks rebuilt at 15:50 (CIEN, AMAT, WSC, LBRT, MTRN) included WSC, which Robinhood does not trade overnight; the user does not want positions that cannot be sold overnight. The 8:00 sell-off list now drops stocks whose `all_day_tradability` is not tradable (`selloff_list` reports `not_24h`); a stock whose eligibility was unknown is asked again before its buy and skipped if still not eligible (`selloff_skip`, the next pick is bought). Not a tested rule (no history of 24-hour eligibility). `broker.tradability` asks 20 symbols per call (the tool's limit; was 10). Tests: 496/496.
 

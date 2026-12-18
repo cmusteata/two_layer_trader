@@ -1,5 +1,13 @@
 # Two-layer trader
 
+**Two layers:** code decides and enforces every trade and every risk limit; Claude explains trades and reviews results, but never places orders. The whole project (research, code, tests and 150 versions) was built with Claude Code.
+
+The story behind it, including what broke and what didn't work: [Software engineering isn't about coding anymore. It's about guardrails](https://www.linkedin.com/pulse/software-engineering-isnt-coding-anymore-its-lessons-from-musteata-ojapc/)
+
+**Disclaimer:** a personal project trading a small real-money account. Not investment advice. Past results don't predict future ones. Use at your own risk.
+
+**To run it you need:** a Robinhood agentic trading account, Python 3, and Claude Code (optional: a Claude API key as backup).
+
 An automated trader for a Robinhood agentic account (real money). It buys only on two market setups
 that were tested on years of history and found profitable after costs. It trades regular hours only
 (9:30-16:00 ET); nothing is bought in premarket, after hours or overnight.
@@ -120,7 +128,8 @@ if it isn't activated.
 
 ## Research
 
-Research scripts and cached price history are in `data/research/` (not committed). The main
+The research scripts and cached price data live in `data/research/` on the author's computer and
+are **not public** (not in this repository). Only their summaries are published: the main
 evidence (per-signal results, t-stats, both halves, tested and rejected ideas) is summarised in
 HANDOFF.md under "Evidence log" and "Open items". Backtests use today's index members, so they are
 flattered by survivorship; live fills are compared with the backtest per setup.

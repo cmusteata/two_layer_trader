@@ -1,4 +1,5 @@
 # --- secrets: never commit ---
+.robinhood_*.json
 .robinhood_login.json
 .robinhood_account.json
 .env
