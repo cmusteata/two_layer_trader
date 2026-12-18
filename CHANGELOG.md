@@ -1,5 +1,8 @@
 # Changelog
 
+## Tests/docs (2026-12-18, no version change: no trading code changed)
+Privacy: the real Robinhood account numbers in `trader/selftest.py` ("your real case" and order-argument checks) replaced with fakes 900000001 / 900000002; the masked label in the test and HANDOFF.md is now ****0001. Also removed from the whole git history (rewritten with git filter-repo). Tests: 496/496.
+
 ## Docs (2026-12-17, no version change: trading code untouched)
 Repository made public. README: opening (two layers, article link, disclaimer, requirements); research data marked not public. SETUP_GIT.md: public. MIT LICENSE added. .gitignore: `.robinhood_*.json` pattern added (all Robinhood login files, not only the three named ones).
 
