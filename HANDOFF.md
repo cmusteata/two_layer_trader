@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.12.10-r150)
+# Two-Layer Trader: Handoff (version 2026.12.18-r151)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -104,7 +104,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-12-16; r150 running live)
+## Current state (2026-12-18; r151 built (self-tests only), r150 running live)
 - Account $6,136.32, all cash, 0 positions (Robinhood 12-16). Robinhood login expires Thu 12-17 11:17 ET: log in again before then (`python -m trader` shows the expiry).
 - Totals (`python -m trader`): gap-down 16 closed, 8 won, $-17.01 (fill cost vs backtest -0.92%/trade, 12); sell-off 29 closed, 16 won, $+172.49 (+0.15%/trade, 10). All modes: 339 closed, net $+135.84.
 - 12-11..12-16: no signal (SPY gap -0.07/+0.36/+0.57/+0.48%; SPY at 15:50 +0.44/-0.72/-0.92%). The last open sell-off positions (12-04 batch: COHR 1 +$5.00, TTMI +$1.00) were sold by the user by hand on 12-11.
@@ -187,4 +187,4 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
 `setups.py` setup registry (r101); `gapdown.py` r99 gap-down setup; `selloff.py` r101 sell-off reversal; `shadowhold.py` r123 sold sell-off positions followed as if kept; `sp1500.json` S&P 1500 list;
-`selftest.py` ~500 checks (`python -m trader test`).
+`selftest.py` 497 checks (`python -m trader test`, ~40 s; r151: every Yahoo download/screen is answered empty during tests).

@@ -5232,6 +5232,20 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     from . import rallies as _rl_mod
     _rl_mod.yahoo_spy = lambda start: {}               # (r139) never Yahoo in self-tests
     _rl_mod.yahoo_news = lambda: []
+    from . import gapdown as _gd_mod                   # (r151) the setups' 8:00 lists: never Yahoo in self-tests
+    _gd_mod.yahoo_ranges = lambda syms: {}             # (they downloaded ~1,500 stocks per tick: 4 of 5 minutes)
+    _so_mod.yahoo_liquid = lambda syms: []
+    import yfinance as _yf                             # (r151) any other Yahoo download is recorded, not made
+    _yf_calls = []
+    import traceback as _tb
+
+    def _no_yahoo(*a, **k):
+        here = [f"{f.name}:{f.lineno}" for f in _tb.extract_stack()[:-1] if f.filename.endswith(("selftest.py",))]
+        _yf_calls.append(f"{str(a[:1])[:30]} from {here[-1] if here else '?'}")
+        return __import__("pandas").DataFrame()
+    _yf.download = _no_yahoo
+    if hasattr(_yf, "screen"):                         # the live market screens (universe) too
+        _yf.screen = lambda *a, **k: (_yf_calls.append("screen"), {"quotes": []})[1]
     base = load_config()
     T, L = symbol, base["limits"]
     one_share = price * 1.002
@@ -5301,6 +5315,9 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
         label = ("your real records were not touched"
                  + (" (running trader's own files excluded)" if live_dirs else ""))
         check(label, not touched, str(touched))
+    check("(r151) Yahoo downloads and screens are blocked during the self-tests (none reached the internet)",
+          _yf.download is _no_yahoo, "")
+    print(f"      ({len(_yf_calls)} Yahoo requests from older tests were answered empty instead of downloaded)")
     from . import __version__
     print(f"\nversion {__version__}: {sum(results)}/{len(results)} passed")
     return 0 if all(results) else 1
