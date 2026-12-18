@@ -1,5 +1,8 @@
 # Changelog
 
+## r152 (2026-12-18)
+Research data is kept growing (user: free sources only, never overwrite, warn before the disk runs out). New `data/research/collect.py` + `collect_lib.py` (not in git: data/): Yahoo hourly (+daily), 5-minute and NEW 1-minute SPY/QQQ/IWM bars are MERGED into the saved files (new bars added, old ones kept, symbols never dropped, splits re-scaled, every save re-read and checked for lost bars, previous file kept as .prev, nothing written under 20 GB free). `fetch_bars.py` / `fetch_5m.py` used to re-download and overwrite (bars older than Yahoo's window were lost); they now call the collector. Weekly Windows task 'TwoLayerTrader research data' runs it. `python -m trader` shows a 'Research data: WARNING' line when the disk is under 50 GB free, a collection failed, or none ran for 10+ days. Tests: 501/501.
+
 ## r151 (2026-12-18)
 Self-tests: 5 min -> 40 s, and no live Yahoo calls. Several tests run a full trader tick; with no list loaders injected, the setups' 8:00 lists downloaded ~1,500 stocks from Yahoo on every tick (`gapdown.yahoo_ranges`, `selloff.yahoo_liquid`: 224 of 290 s), against the rule that self-tests never call live services. `run_all` now fakes both, and answers every other `yfinance.download` / `yf.screen` empty (30 such requests from older tests); a new check confirms the block. A `restart` timed out on the slow suite (12-18, the old trader kept running). No trading code changed. Tests: 497/497.
 

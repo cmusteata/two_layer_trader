@@ -1066,6 +1066,9 @@ def cmd_dashboard():
                   f"({'EXPIRED' if _left <= 0 else f'in {_left:.0f} h'}; {_how})")
     except Exception:
         pass
+    _rd = research_data_note(ROOT)
+    if _rd:
+        print(_rd)
     if h == "running":
         print(f"Trader:   RUNNING {info.get('mode', 'live').upper()} - {how}")
     elif h == "stalled" and heartbeat_age()[1].get("stage", "running") != "running":
@@ -1223,6 +1226,28 @@ def _heartbeat(**extra):
                                              "version": __version__, **extra})
     except OSError:
         pass
+
+
+def research_data_note(root, now: float | None = None) -> str | None:
+    """(r152, user) Research data collector (data/research/collect.py): a line only when something needs attention -
+    low disk, a failed collection, or no collection for more than 10 days (bars older than Yahoo's window are lost)."""
+    import json, time as _t
+    f = root / "data" / "research" / "collect_status.json"
+    try:
+        stt = json.loads(f.read_text())
+    except (FileNotFoundError, ValueError):
+        return None
+    msgs = list(stt.get("warnings") or [])
+    try:
+        age = ((now or _t.time()) - _t.mktime(_t.strptime(stt["last_run"], "%Y-%m-%d %H:%M"))) / 86400
+        if age > 10:
+            msgs.append(f"no collection for {age:.0f} days (run: python data/research/collect.py)")
+    except (KeyError, ValueError):
+        pass
+    if not msgs:
+        return None
+    return (f"Research data: WARNING - " + "; ".join(msgs) + f"  ({stt.get('free_gb', '?')} GB free, "
+            f"research data {stt.get('research_gb', '?')} GB)")
 
 
 def _running_version() -> str | None:

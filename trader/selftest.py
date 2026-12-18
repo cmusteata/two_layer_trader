@@ -4677,6 +4677,28 @@ def file_lock_tests():
     target.unlink(missing_ok=True)
 
 
+def r152_tests(base):
+    """(r152, user) `python -m trader` warns about the research data collector: low disk, failures, stale runs."""
+    import json, time as _t, tempfile
+    from pathlib import Path as _P
+    from .__main__ import research_data_note
+    print(chr(10) + "Research data collector status (r152):")
+    root = _P(tempfile.mkdtemp()); d = root / "data" / "research"; d.mkdir(parents=True)
+    check("no status file: no line", research_data_note(root) is None, "")
+    now = _t.mktime(_t.strptime("2026-12-18 12:00", "%Y-%m-%d %H:%M"))
+    st_ = {"last_run": "2026-12-18 10:00", "free_gb": 278.0, "research_gb": 1.4, "warnings": []}
+    (d / "collect_status.json").write_text(json.dumps(st_))
+    check("recent run, plenty of disk: no line (nothing to report)", research_data_note(root, now) is None, "")
+    st_["warnings"] = ["disk space low: 42 GB free (collection stops below 20 GB)"]
+    (d / "collect_status.json").write_text(json.dumps(st_))
+    n1 = research_data_note(root, now) or ""
+    check("low disk: a WARNING line with the free space", "WARNING" in n1 and "42 GB free" in n1, n1)
+    st_["warnings"] = []; st_["last_run"] = "2026-12-01 10:00"
+    (d / "collect_status.json").write_text(json.dumps(st_))
+    n2 = research_data_note(root, now) or ""
+    check("no collection for 17 days: a WARNING line (older bars would be lost)", "no collection for 17 days" in n2, n2)
+
+
 def r150_tests(base):
     """(r150, user 12-10) Sell-off picks must trade 24 hours on Robinhood (WSC was a pick and is not)."""
     from . import learnmode as LM, learnshadow as LS
@@ -5288,6 +5310,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     shadowhold_tests(base)
     r149_tests(base)
     r150_tests(base)
+    r152_tests(base)
     rally_tests()
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")

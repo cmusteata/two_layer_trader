@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.12.18-r151)
+# Two-Layer Trader: Handoff (version 2026.12.18-r152)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -50,7 +50,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - 9:30-9:35: SPY open <= -0.5% vs previous close -> buy the 3 most volatile that gapped <= -3% (r103; was -2%: -2.5..-4% all better on the replay, -3% +1.68%/day) (spread <= 0.6%; events `gapdown_signal`, `gapdown_no_signal`). Otherwise no buys that day.
 - Exit: 15:55 (`time:`), emergency stop -10%; no other stop (tests: stops cut the edge). Position `ekind: gapdown`, policy `gd_close`.
 - `entry_mode: playbook` restores the r68-r98 momentum/opening/extended-hours entries described below.
-- Research scripts and cached bars in `data/research/` (git-ignored): `hourly_2y.pkl` (1,506 symbols, 2 years hourly + 3 years daily), `m5_60d.pkl` (60 days 5-min), `daytest.py`, `gapdown_open.py`, `timing.py`, `fetch_bars.py`, `fetch_5m.py`.
+- Research data (r152, user: free only, never overwrite): `data/research/collect.py` (helpers `collect_lib.py`) merges new Yahoo bars into `hourly_2y.pkl` (hourly since 2023-12 + daily), `m5_60d.pkl` (5-min since 2026-08-21) and `m1_index.pkl` (1-min SPY/QQQ/IWM, new 12-18); old bars and dropped symbols kept, splits re-scaled, saves verified, `.prev` kept, nothing written under 20 GB free. Weekly Windows task 'TwoLayerTrader research data' (Sat 10:00; must run within ~3 weeks or 1-min bars are lost, 60 days for 5-min); status `collect_status.json`, warnings in `python -m trader`. `fetch_bars.py`/`fetch_5m.py` now call it. Daily history 1993-2024: `review/y_1993_2007.pkl`, `y_2007_2019.pkl`, `y_2019_2023.pkl` (static). Scripts: `daytest.py`, `gapdown_open.py`, `timing.py`.
 
 ## The playbook (r68-r98, `trader/playbook.py`, `exit_mode: policy`; entries only with `entry_mode: playbook`; exits still manage positions opened before r99)
 - **Day type** every 5 min: breadth (share of watched stocks above yesterday's close; premarket = gapping up) + SPY day %: up (>=55%, SPY>=0) / down (<=40% or SPY<=-0.3%) / neutral; 2 readings to change (`state["daytype"]`, event `day_type`).
@@ -104,7 +104,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-12-18; r151 built (self-tests only), r150 running live)
+## Current state (2026-12-18; r152 built (research data + status line only), r150 running live)
 - Account $6,136.32, all cash, 0 positions (Robinhood 12-16). Robinhood login expires Thu 12-17 11:17 ET: log in again before then (`python -m trader` shows the expiry).
 - Totals (`python -m trader`): gap-down 16 closed, 8 won, $-17.01 (fill cost vs backtest -0.92%/trade, 12); sell-off 29 closed, 16 won, $+172.49 (+0.15%/trade, 10). All modes: 339 closed, net $+135.84.
 - 12-11..12-16: no signal (SPY gap -0.07/+0.36/+0.57/+0.48%; SPY at 15:50 +0.44/-0.72/-0.92%). The last open sell-off positions (12-04 batch: COHR 1 +$5.00, TTMI +$1.00) were sold by the user by hand on 12-11.
