@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.12.18-r152)
+# Two-Layer Trader: Handoff (version 2026.12.21-r153)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -29,7 +29,7 @@ Updating: Claude Code edits the repository in place; the trader is restarted wit
 Improve the trader on my own: analyse, decide, build, ship without asking. Since r99 (user, 2026-11-12): live money only on setups that are positive after costs on history (hindsight-free stock lists, counted per day, both halves of the period); regular hours only; nothing bought in premarket, after hours or overnight. Momentum shadow research removed (user, 2026-11-17, r116).
 
 ## Entries since r101: tested setups side by side (`trader/setups.py`, config `management.setups`, default `[gapdown, selloff]`)
-- Each setup: module with NAME, EKIND, POLICY, HOLDS_OVERNIGHT, run(trader, session), exit rule; registered in `SETUPS`. Positions carry `ekind`; `_hold` exits them by their setup; closed trades record `ekind`; `python -m trader` shows per-setup results. A stock held by one setup is skipped by another (next pick); a buy the cash can't cover is skipped (`buy_skipped_cash`). Size (r107): each pick = account / `setups.SLOTS` (23; config `management.setup_slots`) in whole shares, at least 1; cash and ceilings cut the order, a partial fill keeps what filled (`buy_partial`). Adding a setup: add its `MAX_OPEN`, re-run `data/research/review/size_now.py` to choose SLOTS again (user: sizes are re-set each time a strategy is added); research evidence first (CLAUDE.md), then module + registry + self-tests.
+- Each setup: module with NAME, EKIND, POLICY, HOLDS_OVERNIGHT, run(trader, session), exit rule; registered in `SETUPS`. Positions carry `ekind`; `_hold` exits them by their setup; closed trades record `ekind`; `python -m trader` shows per-setup results. A stock held by one setup is skipped by another (next pick); a buy the cash can't cover is skipped (`buy_skipped_cash`). Size (r107): each pick = account / `setups.SLOTS` (23; config `management.setup_slots`) in whole shares rounded down (r153; was nearest share), at least 1; cash and ceilings cut the order, a partial fill keeps what filled (`buy_partial`). Adding a setup: add its `MAX_OPEN`, re-run `data/research/review/size_now.py` to choose SLOTS again (user: sizes are re-set each time a strategy is added); research evidence first (CLAUDE.md), then module + registry + self-tests.
 - Friday: the weekend flatten and the 15:30 no-buy window skip setups with HOLDS_OVERNIGHT (they buy at the close and hold over weekends). (r102) "Friday" = the last trading day before any break (weekend or holiday).
 - (r102) Exchange calendar in `common.py` (NYSE holidays + 13:00 early closes, 2026-2027; extend before 2028, a self-test fails 60 days ahead). Holidays: no session. Early close: regular to 13:00, after hours 13:00-17:00; close-relative times (15:50/15:55, Friday rule) use `close_clock` and fire 3 hours earlier. Next: Thanksgiving 11-26 closed, 11-27 13:00 close, 12-24 13:00 close, 12-25 closed.
 
@@ -104,12 +104,13 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-12-18; r152 built (research data + status line only), r150 running live)
+## Current state (2026-12-21; r153 built (pick size rounded down, startup texts), r152 running live: restart to load r153)
 - Account $6,136.32, all cash, 0 positions (Robinhood 12-16). Robinhood login expires Thu 12-17 11:17 ET: log in again before then (`python -m trader` shows the expiry).
 - Totals (`python -m trader`): gap-down 16 closed, 8 won, $-17.01 (fill cost vs backtest -0.92%/trade, 12); sell-off 29 closed, 16 won, $+172.49 (+0.15%/trade, 10). All modes: 339 closed, net $+135.84.
 - 12-11..12-16: no signal (SPY gap -0.07/+0.36/+0.57/+0.48%; SPY at 15:50 +0.44/-0.72/-0.92%). The last open sell-off positions (12-04 batch: COHR 1 +$5.00, TTMI +$1.00) were sold by the user by hand on 12-11.
 - 12-10: gap-down (SPY open -0.91%) CLSK, MARA, INTC sold 15:55 (-$13.34). Sell-off signal (SPY -2.73%) bought nothing (Robinhood schema change + rate limits; fixed in r149). Correct picks would have been CIEN, AMAT, WSC, LBRT, MTRN; WSC is not 24-hour tradable -> r150 (user rule).
 - User's hand sales vs the rule (`python -m trader shadowhold`, 12-16): sold +$145.64 vs kept +$20.91 over 12 batches (selling better by $124.73). 12-04 and 12-07 sell-off batches still followed as if kept until 12-18 / 12-21.
+- 12-21: no gap-down signal (SPY open +0.57%); trader stopped by `python -m trader stop` 12:13:52 ET (user), restarted 12:26 ET on r152.
 - Signal days: gap-down ~3-4/month, sell-off ~2-3/month; they often coincide. Next early close 12-24 13:00, 12-25 closed.
 
 ## Risk controls
@@ -195,4 +196,4 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
 `setups.py` setup registry (r101); `gapdown.py` r99 gap-down setup; `selloff.py` r101 sell-off reversal; `shadowhold.py` r123 sold sell-off positions followed as if kept; `sp1500.json` S&P 1500 list;
-`selftest.py` 497 checks (`python -m trader test`, ~40 s; r151: every Yahoo download/screen is answered empty during tests).
+`selftest.py` 506 checks (`python -m trader test`, ~40 s; r151: every Yahoo download/screen is answered empty during tests).

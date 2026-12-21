@@ -1,5 +1,8 @@
 # Changelog
 
+## r153 (2026-12-21)
+Pick size rounded DOWN (user 12-21, to match the research): `setups.pick_qty` = account / 23 in whole shares rounded down, at least 1. It rounded to the nearest share, so a pick could cost up to 1.5 slots (12-10: AZZ $123.67 on a $221 slot -> 2 shares, $247; now 1); `size_expensive.py` sizes rounded down. Startup texts: the `started` record's `entries=` said "learning mode (1 share per new position, up to 15 stocks)", the momentum-era rule (that buy path is off while the setups trade); it now names the setup rule (1/23 per pick, whole shares rounded down, at least 1). "Prices: none fresh yet" at every start only meant there is no fixed stock list (setups pick their own); it now says so. Banner: 1/slots from config, "rounded down, at least 1". Tests: two older checks expected nearest-share sizes (r107: 11 -> 10 and 35 -> 34 shares; r112: 22 -> 21), updated; 5 new checks. Tests: 506/506.
+
 ## r152 (2026-12-18)
 Research data is kept growing (user: free sources only, never overwrite, warn before the disk runs out). New `data/research/collect.py` + `collect_lib.py` (not in git: data/): Yahoo hourly (+daily), 5-minute and NEW 1-minute SPY/QQQ/IWM bars are MERGED into the saved files (new bars added, old ones kept, symbols never dropped, splits re-scaled, every save re-read and checked for lost bars, previous file kept as .prev, nothing written under 20 GB free). `fetch_bars.py` / `fetch_5m.py` used to re-download and overwrite (bars older than Yahoo's window were lost); they now call the collector. Weekly Windows task 'TwoLayerTrader research data' runs it. `python -m trader` shows a 'Research data: WARNING' line when the disk is under 50 GB free, a collection failed, or none ran for 10+ days. Tests: 501/501.
 

@@ -1273,9 +1273,22 @@ def heartbeat_age() -> tuple[float | None, dict]:
         return None, {}
 
 
+def startup_prices_text(tickers, prices) -> str:
+    """(r153) The startup 'Prices:' line. No fixed list (setups pick their own stocks) is not 'none fresh yet'."""
+    if not tickers:
+        return "no fixed stocks (setups pick their own)"
+    return ", ".join(f"{t} ${p}" for t, p in prices.items()) or "none fresh yet"
+
+
 def entries_text(cfg, learn, auto) -> str:
     """How entries are made, for the `started` record (learning mode: the CURRENT size and limit)."""
     if learn:
+        m = (cfg or {}).get("management") or {}
+        from . import setups as SU
+        if m.get("exit_mode", "policy") == "policy" and m.get("entry_mode", "gapdown") != "playbook" and SU.enabled(cfg):
+            # (r153) the tested setups trade (learnmode tick -> _run_setups): their size rule, not the momentum one
+            return (f"setups {', '.join(SU.enabled(cfg))}: 1/{SU.slots(cfg)} of the account per pick, "
+                    f"whole shares rounded down, at least 1")
         from .learnmode import allowed_stocks, shares_per_position
         k = shares_per_position()[0]
         return f"learning mode ({k} share{'s' if k > 1 else ''} per new position, up to {allowed_stocks(cfg)} stocks)"
@@ -1315,7 +1328,8 @@ def _playbook_banner(cfg, eq):
     """(r115) Feed header in playbook mode: only the rules that trade now."""
     from . import setups as SU, learnmode as LM
     print(f"Account ${eq:,.2f}" if eq else "Account value: not read yet")
-    print(f"Live buys (regular hours only), each 1/{SU.SLOTS} of the trading account, whole shares:")
+    print(f"Live buys (regular hours only), each 1/{SU.slots(cfg)} of the trading account, whole shares rounded down, "
+          f"at least 1:")
     for n in SU.LABEL:
         print(f"  - {SU.LABEL[n]}")
     print("Stops: gap-down -10% (sold at 15:55 anyway); sell-off and manual/transferred positions -20% of the average cost.")
@@ -1385,7 +1399,7 @@ def _run(cfg, live, auto=False, learn=False):
     missing = [t for t in cfg["tickers"] if t not in prices]
     if missing:      # outside regular hours some quotes are stale: keep going, they're re-checked every loop
         log("price_missing_at_start", tickers=missing, effect="kept; trading starts when fresh prices arrive")
-    print("Prices: " + (", ".join(f"{t} ${p}" for t, p in prices.items()) or "none fresh yet"))
+    print("Prices: " + startup_prices_text(cfg["tickers"], prices))
     from .common import scale_limits
     eq, others = None, {}
     for attempt in range(3):                       # Robinhood may throttle right after `go`'s checks

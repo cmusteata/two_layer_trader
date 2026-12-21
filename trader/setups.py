@@ -120,10 +120,12 @@ def slots(cfg) -> int:
 
 
 def pick_qty(px: float, equity: float | None, n_slots: int) -> int:
-    """Whole shares for one pick: about equity / n_slots dollars, at least 1 share."""
+    """Whole shares for one pick: equity / n_slots dollars ROUNDED DOWN, at least 1 share.
+    (r153, user 12-21) Was rounded to the nearest share, so a pick could cost up to 1.5 slots (AZZ $123.67 on a $221
+    slot -> 2 shares, $247); the research (size_expensive.py) sizes with whole shares rounded down."""
     if not px or not equity or equity <= 0:
         return 1
-    return max(1, int(round(equity / n_slots / px)))
+    return max(1, int(equity / n_slots / px + 1e-9))      # 1e-9: an exact fit (2.0) is not lost to float error
 
 
 def holds_overnight(ekind) -> bool:

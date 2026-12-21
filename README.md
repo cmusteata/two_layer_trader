@@ -31,7 +31,7 @@ current state, evidence and open items: `HANDOFF.md`.
 
 ## The two setups (`trader/setups.py`)
 
-Each pick is sized at 1/23 of the account (whole shares, at least 1; cash limits the order). While
+Each pick is sized at 1/23 of the account (whole shares rounded down, at least 1; cash limits the order). While
 any sell-off position is open, the pick size is capped at its value when that episode began.
 
 ### 1. Market gap-down day (`trader/gapdown.py`)

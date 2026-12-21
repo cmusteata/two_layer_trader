@@ -2656,8 +2656,9 @@ def manual_tests(base):
     b.equity = lambda px_=None: 5000.0 + 1000.0         # $5,000 trading account + the $1,000 transferred holding
     t_._px = {"TRF": 100.0}
     w_, _ = t_._setup_want(10.0)
-    check("(r112) pick size ignores manual/transferred shares: 1/23 of $5,000 = $217 -> 22 shares of a $10 stock (not 26)",
-          w_ == 22, str(w_))
+    check("(r112) pick size ignores manual/transferred shares: 1/23 of $5,000 = $217 -> 21 shares of a $10 stock (not 26; "
+          "r153: rounded down, was 22)",
+          w_ == 21, str(w_))
     b.prices.px["TRF"] = 82.0
     at(20, 15, 55)                                      # Friday close: kept over the weekend, -18% is above the stop
     t_.tick("regular", [])
@@ -3356,7 +3357,8 @@ def selloff_tests(base):
           and all(p_["qty"] > 5 for p_ in pos.values()), str(sizes))
     check("(r107) pick size: account / slots in whole shares, at least 1 share (a $545 share is still bought); "
           "slots from config management.setup_slots; declared picks of all setups fit in the slots",
-          SU.pick_qty(20.0, 4975.0, 23) == 11 and SU.pick_qty(545.0, 4975.0, 23) == 1 and SU.pick_qty(6.26, 4975.0, 23) == 35
+          # (r153) rounded down since r153 (was to the nearest share: 11 and 35)
+          SU.pick_qty(20.0, 4975.0, 23) == 10 and SU.pick_qty(545.0, 4975.0, 23) == 1 and SU.pick_qty(6.26, 4975.0, 23) == 34
           and SU.pick_qty(50.0, 0, 23) == 1 and SU.slots({"management": {"setup_slots": 36}}) == 36
           and set(SU.MAX_OPEN) == set(SU.SETUPS) and sum(SU.MAX_OPEN.values()) <= SU.SLOTS)
     check("15:55: gap-down picks V3, V4 sold; sell-off picks and the handed-over V1 kept",
@@ -4677,6 +4679,30 @@ def file_lock_tests():
     target.unlink(missing_ok=True)
 
 
+def r153_tests(base):
+    """(r153, user 12-21) Pick size rounded DOWN (research rule); startup texts say what really applies."""
+    from . import setups as SU
+    from .__main__ import entries_text, startup_prices_text
+    print(chr(10) + "Setup pick size and startup texts (r153):")
+    eq = 221.0 * 23                                       # a $221 slot
+    check("(r153) AZZ $123.67 on a $221 slot -> 1 share (was 2 = $247 when rounded to the nearest share)",
+          SU.pick_qty(123.67, eq, 23) == 1, str(SU.pick_qty(123.67, eq, 23)))
+    check("(r153) one share costs more than the slot ($300 on $221) -> still 1 share (at least 1)",
+          SU.pick_qty(300.0, eq, 23) == 1, str(SU.pick_qty(300.0, eq, 23)))
+    check("(r153) rounded down but an exact fit is kept: $110.50 on $221 -> 2, $73.67 -> 2, $73.66 -> 3",
+          SU.pick_qty(110.5, eq, 23) == 2 and SU.pick_qty(73.67, eq, 23) == 2 and SU.pick_qty(73.66, eq, 23) == 3,
+          str((SU.pick_qty(110.5, eq, 23), SU.pick_qty(73.67, eq, 23), SU.pick_qty(73.66, eq, 23))))
+    cfg_ = {"management": {"exit_mode": "policy", "entry_mode": "gapdown", "setups": ["gapdown", "selloff"]}}
+    et = entries_text(cfg_, True, True)
+    check("(r153) started record names the setup size rule, not the momentum one ('1 share per new position')",
+          "1/23 of the account per pick" in et and "rounded down" in et and "at least 1" in et
+          and "share per new position" not in et, et)
+    check("(r153) startup 'Prices:' with no fixed stocks says the setups pick their own (not 'none fresh yet')",
+          startup_prices_text([], {}) == "no fixed stocks (setups pick their own)"
+          and startup_prices_text(["AAPL"], {}) == "none fresh yet"
+          and startup_prices_text(["AAPL"], {"AAPL": 1.5}) == "AAPL $1.5", "")
+
+
 def r152_tests(base):
     """(r152, user) `python -m trader` warns about the research data collector: low disk, failures, stale runs."""
     import json, time as _t, tempfile
@@ -5311,6 +5337,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     r149_tests(base)
     r150_tests(base)
     r152_tests(base)
+    r153_tests(base)
     rally_tests()
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")
