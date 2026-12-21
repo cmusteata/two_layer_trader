@@ -24,9 +24,12 @@ Not used by the live trader any more: `logs/`, `state.json` in the repo root, an
 
 ## How to read (never read the big files whole)
 
-0. Rules: read the "Working agreement" in CLAUDE.md and the "Current state" section of HANDOFF.md (Grep `-n` for
-   the heading, then Read about 40 lines from there). These are the rules the trader should follow.
-1. Date: use the date you are given, or today's date. Journal times are UTC: the ET trading day (9:30-16:00 ET)
+1. HARD FIRST STEP, before opening, counting or searching ANY file in `data/` (or heartbeat/run_info): read the
+   rules. Read CLAUDE.md's "## Working agreement" section (Grep `-n` for `^## Working agreement` in CLAUDE.md, then
+   Read from that line up to the next `## ` heading) and HANDOFF.md's "## Current state" section (same way). Only
+   then go on. List these two reads first in your "Reading volume".
+
+   Date: use the date you are given, or today's date. Journal times are UTC: the ET trading day (9:30-16:00 ET)
    is `T14:30`-`T21:00` UTC in winter (EST) and `T13:30`-`T20:00` in summer (EDT).
 2. `journal.jsonl`: first Grep with `output_mode: "count"` for `"ts": "<date>` to know how many lines there are
    (a normal day is ~300 lines, ~50 KB). Then Grep for the problems first (with `-n`), each limited to that date:
@@ -38,10 +41,13 @@ Not used by the live trader any more: `logs/`, `state.json` in the repo root, an
    - runs: `"event": "(started|stopped|startup|session|new_day)"`
    Then read only the lines you need with Read `offset`/`limit` (at most 300 lines per call).
    `stale_quote` is common overnight (thousands of lines over the history): count it, don't read it all.
-3. `run_output.log` has no dates on its lines. Find where the day starts: Grep `-n` for `cycle=<date>`; the first
-   hit is the 20:00 ET rollover the evening before. Only lines after that number belong to the day. Grep from
-   there for `Traceback|Error|Exception|WARNING|FAILED` (with `-n`) and read only around those lines (Read
-   `offset`/`limit`, at most 100 lines per call). Tracebacks appear only in this file.
+3. `run_output.log` has no dates on its lines. NEVER Grep it over the whole file (it is > 70,000 lines; a whole-file
+   search for errors returns thousands of old hits). Instead:
+   a. Grep `-n` for `cycle=<date>` with `head_limit: 1`: that line number is where the day starts (the 20:00 ET
+      rollover the evening before). Grep with `output_mode: "count"` and pattern `.` gives the total line count.
+   b. Read the day from that start line to the end with Read `offset`/`limit`, at most 300 lines per call (a day is
+      usually ~250 lines), and look in what you read for `Traceback`, `Error`, `Exception`, `WARNING`, `FAILED`.
+   Tracebacks appear only in this file.
 4. `learn_state.json`, `guard.json`, `heartbeat.json`, `run_info.json`: small, read them whole.
 5. Version check: read only the top entry of `CHANGELOG.md` (Read with `limit: 15`) and compare its version with
    `run_info.json` and the `started` events.
@@ -59,7 +65,7 @@ Not used by the live trader any more: `logs/`, `state.json` in the repo root, an
   heartbeat older than a few minutes while it should be running, a `CRASHED` event, and whether the running
   version matches the top of CHANGELOG.md.
 - Anything that differs from the rules in CLAUDE.md and HANDOFF.md, for example a trade outside regular hours,
-  a position size other than 1/23 of the account (whole shares, at least 1), more picks than the setup allows,
+  a position size other than 1/23 of the account (whole shares rounded down since r153, at least 1), more picks than the setup allows,
   or a sell-off pick that doesn't trade 24 hours.
 
 ## Rules
