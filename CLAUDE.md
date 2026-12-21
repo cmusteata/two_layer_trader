@@ -22,6 +22,9 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
   close). Then confirm with `python -m trader` that the new version is RUNNING. Enforced by deny rules in
   .claude/settings.json (also: no reading config.yaml or .robinhood_*.json, by any tool or shell command).
 - Never commit secrets or records: .robinhood_*.json, config.yaml, data/ (see .gitignore).
+- (User, 2026-12-21) If a permission rule blocks a command, stop and tell me which command was blocked and why.
+  Never reword, split or restructure a command to get past a deny rule, even if the intent is harmless. I decide
+  whether to adjust the rule.
 
 ## Build routine (every change)
 1. Make the change; add or update self-tests in trader/selftest.py for it.
