@@ -3,7 +3,7 @@
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
 ## Working agreement
-See CLAUDE.md: short replies; improve the trader autonomously (analyse, decide, build, test, ship without asking; standing instruction 2026-11-10); since r99 trade only setups with a tested edge, regular hours only (user, 2026-11-12); batched builds; tests before every commit; never place/cancel orders; restart the trader only when the user asks (then commit first and verify the running version).
+See CLAUDE.md: short replies; improve the trader autonomously (analyse, decide, build, test, ship without asking; standing instruction 2026-11-10); since r99 trade only setups with a tested edge, regular hours only (user, 2026-11-12); batched builds; tests before every commit; never place/cancel orders; never start/stop/restart/pause/resume/close the trader or touch its control files: the user runs `! python -m trader restart` after a build (deny rules in .claude/settings.json, 2026-12-21; subagents in .claude/agents/: tester, log-analyst).
 Updating: Claude Code edits the repository in place; the trader is restarted with:
 `python -m trader restart` (r76; `go` was renamed: `start`, `restart`, `stop`).
 

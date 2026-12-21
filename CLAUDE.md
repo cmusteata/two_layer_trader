@@ -16,10 +16,11 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
 - Batch changes into one build.
 - Self-tests must never call live services (Robinhood, Yahoo): inject fakes (e.g. `overnight_reader`, loaders).
 - Never place, cancel, or modify orders, and never call Robinhood write tools yourself.
-- Do not start, stop, or restart the trader on your own. Only when the user asks for it in the conversation
-  (e.g. "restart once committed", 2026-11-11): commit and push first, then `python -m trader restart`, and
-  confirm with `python -m trader` that the new version is RUNNING. `python -m trader restart` is allowed in
-  .claude/settings.local.json (user, 2026-11-11).
+- (User, 2026-12-21, replaces the 2026-11-11 restart permission) Never start, stop, restart, pause, resume or
+  close the trader yourself, and never create, edit or delete its control files (STOP, PAUSED, CLOSE_ALL), even
+  when the user asks. Tell the user to run it: `! python -m trader restart` (or start / stop / pause / resume /
+  close). Then confirm with `python -m trader` that the new version is RUNNING. Enforced by deny rules in
+  .claude/settings.json (also: no reading config.yaml or .robinhood_*.json, by any tool or shell command).
 - Never commit secrets or records: .robinhood_*.json, config.yaml, data/ (see .gitignore).
 
 ## Build routine (every change)
@@ -35,8 +36,8 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
    it is used to start new conversations.
 6. Commit with message `rNN: <summary>` and tag `rNN`; push both (`git push` then `git push origin rNN`;
    `--follow-tags` skips our lightweight tags).
-7. Tell the user: what changed, test result, and to restart with `python -m trader restart`
-   (or that you restarted it, if they asked you to).
+7. Tell the user: what changed, test result, and to restart it themselves with `! python -m trader restart`;
+   then confirm with `python -m trader` that the new version is RUNNING.
 
 ## Rollback
 `git checkout rNN -- trader/` restores an earlier version's code (then restart).
