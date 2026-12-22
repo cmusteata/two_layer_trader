@@ -15,6 +15,9 @@ that were tested on years of history and found profitable after costs. It trades
 Current version: see `trader/__init__.py`. Changes per build: `CHANGELOG.md`. Full system notes,
 current state, evidence and open items: `HANDOFF.md`.
 
+**Branches:** `main` is the released version, the one the live trader runs. `dev` is work in progress: don't run it
+with real money. Pull requests go to `dev`, see `CONTRIBUTING.md`.
+
 ## How it works
 
 - **Broker:** Robinhood through its MCP server (`https://agent.robinhood.com/mcp/trading`), read and

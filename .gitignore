@@ -17,6 +17,10 @@ PAUSED
 *.log
 *.tmp
 
+# --- private planning notes ---
+PLAN*.md
+DESIGN_TASK*.md
+
 # --- Python ---
 .venv/
 __pycache__/
