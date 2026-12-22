@@ -22,6 +22,7 @@ checked against it. A build that changes a live rule changes its row in the same
 | S3 | If cash is short, buy the whole shares it covers; skip the pick if it covers none. | r107 | safety | `rv/size_expensive.py` (same cut) | `learnmode._buy_now` | "low cash: buys only what the cash covers" | `buy_skipped_cash`; a smaller `qty` than S2 needs a cash reason. Cash at the order is not logged |
 | S4 | While any sell-off position is open the slot cannot grow; it can shrink. Cleared when none is open. | r122 | user, untested | none | `learnmode._setup_want` (`slot_lock`) | "(r122) while sell-off positions are open" | "held at $..." in `size`; the slot never rises between orders of one episode |
 | S5 | Manual or transferred shares do not count in the slot. | r112 | user | none needed | `learnmode._trading_equity` | "(r112) pick size ignores manual" | Only by comparing slot x 23 with the account less manual positions |
+| S6 | After any order, cash and positions are read together. Until both show the order: no new setup buy, no guard decision, no new peak. If they still do not add up 30 seconds after the order (e.g. a deposit or a trade by hand), the newest reading is used. The money of a buy that is not filled yet is not free cash, but counts in the account. | r157 | user (2026-12-22) | none needed | `robinhood._read_account`, `_settle`, `account_ok`, `learnmode._account_ready` | `r157_tests` "(S6...)" | `account_wait` (waiting), `account_unsettled` (30 seconds passed). The slot in `size` is the same for all picks of one signal unless prices moved the account |
 | L1 | At most 3 gap-down picks a day and 5 sell-off picks a signal (a handover counts as one). | r99 / r101 | tested | `rv/gd_retest.py`, `rv/so_npicks.py` | `gapdown.N_PICKS`, `selloff.N_PICKS` | "(r110) nothing bought before 9:30", "same day: gap-down buys at 9:35" | Count the day's filled or resting buys per setup |
 | L2 | No limit on the number of sell-off positions open at once; only cash limits it. | r101 | tested | `rv/cap.py` | no limit in code (`setups.MAX_OPEN` is only a note for choosing the slot) | none, P7 | Open positions in `learn_state.json` |
 | L3 | A stock already held is not bought again; the next ranked pick takes its place (except X5). | r101 | tested | `rv/two_tests.py`, `rv/gd_add_so.py` | `selloff.run`, `learnmode._gapdown` | "same day: gap-down buys at 9:35" | The skip is NOT logged. Compare the ranking with positions open at that time |
@@ -91,7 +92,8 @@ checked against it. A build that changes a live rule changes its row in the same
 
 Closed: P1 (X2: the code asked again on days 6-9; -0.16%/signal, `rv/ext_recheck.out`) and P10 (`shadowhold` without X3), both
 fixed in r156. P2 (X6 against X8) and P3 (B2 against its research): behaviour kept by the user on 2026-12-22, texts corrected,
-a test for each in r156. P6: see G0.
+a test for each in r156. P11 (S2, S3, B1-B3: cash or positions up to 30 seconds old after an order): fixed in r157, rule S6.
+P6: see G0.
 
 No rule behind it:
 - **P12 (X2).** SPY's price unknown on day 5, or its level at the buy unknown: the code sells. A test expects it; no rule or
@@ -116,10 +118,6 @@ Wrong text (behaviour is right):
 - **P8.** `selloff.py` top text still describes the old picks ("biggest drop"); `learnmode._hold` comment says a -15% stop (it is
   20%); order texts call a stock "highest-beta of the 20 biggest losers" when it ranks below the 20; HANDOFF.md gives t 1.4 for
   E4 in one place and 2.8 in another.
-- **P11 (S2, S3, B1-B3).** After an order the cash or the position list can be up to 30 seconds old, so the account reads about
-  one pick too low for the next buy of the same loop, one pick too high in the next loop, and too low by everything sold right
-  after sales (`robinhood._pf`, `_positions_data` share one timer). Pick sizes, cash checks and the guard's peak use that number.
-  Found 2026-12-22; the user decides on the fix.
 - **P9.** Leftovers of the old momentum mode are still logged and claim effects that do not exist while the setups trade:
   `positions_reduced` ("at most 3 positions for the rest of the day") and `rollover` ("winners trail 0.5%"). They change no
   setup buy or exit.

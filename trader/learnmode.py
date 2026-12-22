@@ -908,6 +908,9 @@ class LearnTrader:
             log("buy_waiting", ticker=sym, why=f"{why}: spread {sp:.2%} over {cap:.2%}")
             return False
         if ekind in SU.BY_EKIND:
+            if not self._account_ready():
+                self._buys_held = True                 # (r157) the last order is not in the account yet: next loop
+                return False
             if not self._guard_ok():
                 if self.clock() - getattr(self, "_guard_logged", 0) > 1800:
                     log("buy_blocked", ticker=sym, why="account guard (r114): see ACCOUNT_GUARD", setup=ekind)
@@ -922,7 +925,7 @@ class LearnTrader:
             if short_ > 0 and self._make_room(short_, session, sym):
                 if hasattr(self.broker, "_pf_time"):
                     self.broker._pf_time = 0.0
-                if need_ > self.broker.cash():
+                if not self._account_ready() or need_ > self.broker.cash():
                     self._room_wait = self.clock() + ROOM_WAIT_SECONDS
                     return False
         cash_now = self.broker.cash()
@@ -935,8 +938,8 @@ class LearnTrader:
             if cap_why:
                 self._cash_short("buy_skipped_cap", sym, price=px, limit=cap_why, why=why)
                 return False                           # the setup takes its next pick
-        if hasattr(self.broker, "_pf_time"):
-            self.broker._pf_time = 0.0
+        if hasattr(self.broker, "_pf_time") and getattr(self.broker, "account_age", lambda: 1e9)() > 5:
+            self.broker._pf_time = 0.0                 # (r157: read moments ago by the check above, not twice)
         if sym in self.broker.positions():
             return False
         bid, ask = self._bid_ask(sym)
@@ -987,8 +990,20 @@ class LearnTrader:
                    for s_, p_ in self.state["positions"].items() if p_.get("ekind") == SU.MANUAL.EKIND)
         return max(0.0, eq_ - man_)
 
+    def _account_ready(self) -> bool:
+        """(r157, RULES.md S6) After an order: no buy, no guard decision and no new peak until cash and positions show it."""
+        ready = getattr(self.broker, "account_ok", None)
+        if ready is None or ready():
+            return True
+        if self.clock() - getattr(self, "_settle_logged", -1e18) > 60:
+            self._settle_logged = self.clock()
+            log("account_wait", effect="cash and positions do not show the last order yet: no buy, guard or peak meanwhile")
+        return False
+
     def _guard_ok(self) -> bool:
         """(r114) Crash breakers. guard.json: {day, start, peak, halted, day_halted}; `resume` clears `halted`."""
+        if not self._account_ready():
+            return False
         eq = self._trading_equity()
         if not eq:
             return True

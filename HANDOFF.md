@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.12.22-r156)
+# Two-Layer Trader: Handoff (version 2026.12.22-r157)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -105,9 +105,10 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-12-22; r156 pushed, live once the user restarts; r155 running until then)
+## Current state (2026-12-22; r157 pushed, live once the user restarts; r156 running until then)
+- r157: after an order, cash and positions are read together and nothing is bought, no guard decision made and no peak recorded until both show it (RULES.md S6).
 - r156: the day-5 decision of the sell-off hold is made once (before: asked again on days 6-9, -0.16%/signal on 1,066 signals); `shadowhold` follows the +3% rally exit too. No position had reached day 6 live.
-- r155: the sell-off setup buys its picks also under the 12-10 rate limit. Open: P11 (cash up to 30 s old after an order), user decides.
+- r155: the sell-off setup buys its picks also under the 12-10 rate limit.
 - r154: gap-down paused, sell-off only. 0 positions open (checked 12-22 premarket).
 - Account $6,136.32, all cash, 0 positions (Robinhood 12-16). Robinhood login expires Thu 12-24 14:59 ET: log in again before then (`python -m trader` shows the expiry).
 - Totals (`python -m trader`): gap-down 16 closed, 8 won, $-17.01 (fill cost vs backtest -0.92%/trade, 12); sell-off 29 closed, 16 won, $+172.49 (+0.15%/trade, 10). All modes: 339 closed, net $+135.84.
@@ -118,6 +119,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Signal days: gap-down ~3-4/month, sell-off ~2-3/month; they often coincide. Next early close 12-24 13:00, 12-25 closed.
 
 ## Risk controls
+- (r157) `RobinhoodBroker.account_ok()`: False from an order until cash and positions, read together, both show it (Robinhood can list the shares seconds before it lowers the cash); after 30 s the newest reading is used (`account_unsettled`). Setup buys, `_guard_ok` and the peak wait for it (`account_wait`); exits do not.
 - (r122, user 11-20) Pick size locked during a sell-off episode: while any sell-off position is open, 1/23 of the account is capped at its value when the episode began (`state["slot_lock"]`); deposits/gains do not raise it, losses lower it; cleared when no sell-off position is open.
 - (r105) Setup buys: hard ceilings from `limits` (scaled at start from config `management.max_position_pct: 1.0` and `max_total_pct: 1.0` = up to buying power (user 2026-11-16: a higher-ranked pick must not be skipped for its size; defaults 25% / 50%). In practice only cash limits setup buys). A share above the max position is skipped for the next pick; a buy that would take open exposure (all account positions + unfilled buys) over max total is skipped (`buy_skipped_cap`). Effect now: with ~$916 of sell-off positions open until 11-23, a gap-down signal can use the remaining buying power (~$1,000).
 - (r114) Account crash breakers for setup buys (`_guard_ok`, `data/live/guard.json`): -7% vs the day's start -> no setup buys today; -15% under the peak -> none until `python -m trader resume`, even when the account is back above the line (user 12-22; the research let buying restart by itself; never reached on history). (r149) A breach counts only when a reading >= 60 s later still shows it (meanwhile buys pause; nothing latched). Measured on the trading account (without manual positions). Never hit on 2 years of both setups (worst day/drawdown -6.2%), so no cost on history; tighter levels only blocked profitable buys (`pf_guard.out`).
@@ -201,4 +203,4 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
 `setups.py` setup registry (r101); `gapdown.py` r99 gap-down setup; `selloff.py` r101 sell-off reversal; `shadowhold.py` r123 sold sell-off positions followed as if kept; `sp1500.json` S&P 1500 list;
-`selftest.py` 554 checks (`python -m trader test`, ~40 s; r151: every Yahoo download/screen is answered empty during tests).
+`selftest.py` 569 checks (`python -m trader test`, ~40 s; r151: every Yahoo download/screen is answered empty during tests).

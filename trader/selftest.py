@@ -5312,6 +5312,212 @@ def r156_tests(base):
     clean()
 
 
+def r157_tests(base):
+    """(r157) RULES.md S6: after an order no buy, no guard decision and no new peak until cash and positions, read together,
+    both show it. Real Robinhood adapter, fake server, virtual clock. Expected values by hand from S1-S3, B1, B2, S6."""
+    import contextlib
+    import io
+    import time as _time
+    from . import learnmode as LM, learnshadow as LS, robinhood as RH, selloff as SO
+    from .common import ADVANCED_DEFAULTS, JOURNAL as _J, read_json
+    print(chr(10) + "Cash and positions after an order (r157):")
+    ny = _ZoneInfo("America/New_York")
+    vt = {"t": 0.0}
+
+    class Server:
+        """lag = seconds until the cash shows an order; fill False = orders rest (aside: is their money set aside?)."""
+        def __init__(self, cash, pos):
+            self.cash, self.pos, self.px, self.lag, self.fill, self.aside = float(cash), dict(pos), 100.0, 0.0, True, True
+            self.due, self.calls, self.down, self.error, self.n = [], [], False, None, 0
+
+        def list_tools(self):
+            st = {"type": "string"}
+            acct = {"account_number": st}
+            order = {**acct, "symbol": st, "side": st, "quantity": st, "type": st, "limit_price": st, "time_in_force": st}
+            return [types.SimpleNamespace(name=n, input_schema={"type": "object", "properties": p, "required": list(p)})
+                    for n, p in (("get_accounts", {}), ("get_portfolio", acct), ("get_equity_positions", acct),
+                                 ("get_equity_quotes", {"symbols": {"type": "array", "items": st}}),
+                                 ("place_equity_order", order), ("cancel_equity_order", {**acct, "order_id": st}))]
+
+        def call(self, name, args):
+            vt["t"] += 0.2
+            if name == "get_accounts":
+                return {"accounts": [{"account_number": "900000001", "agentic_allowed": True}]}
+            if self.down:
+                raise RuntimeError(f"{name}: Request was throttled.")
+            for at, x in [d for d in self.due if d[0] <= vt["t"]]:
+                self.cash += x
+                self.due.remove((at, x))
+            self.calls.append(name)
+            if name == "get_portfolio":
+                return {"buying_power": str(self.cash)}
+            if name == "get_equity_positions":
+                return {"positions": [{"symbol": s_, "quantity": str(q), "average_buy_price": "100"}
+                                      for s_, q in self.pos.items() if q]}
+            if name == "get_equity_quotes":
+                return {"results": [{"symbol": s_, "last_trade_price": str(self.px), "bid_price": str(self.px),
+                                     "ask_price": str(self.px), "state": "active", "adjusted_previous_close": "100"}
+                                    for s_ in args["symbols"]]}
+            if name == "cancel_equity_order":
+                return {"ok": True}
+            if self.error:
+                raise RuntimeError(self.error)
+            q, s_ = float(args["quantity"]) * (1 if args["side"].lower() == "buy" else -1), args["symbol"]
+            if self.fill:
+                self.pos[s_] = self.pos.get(s_, 0) + q
+            if self.fill or (self.aside and q > 0):
+                self.due.append((vt["t"] + self.lag, -q * 100.0))
+            self.n += 1
+            return {"id": f"order-{self.n:04d}", "state": "queued"}
+
+    def clean():
+        for f in (LM.STATE_FILE, LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, RH.ACCOUNT_FILE):
+            f.unlink(missing_ok=True)
+    cfg = copy.deepcopy(base)
+    cfg["advanced"] = dict(ADVANCED_DEFAULTS)
+    cfg["sessions"] = ["regular"]
+    cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown", "setups": ["selloff"]}
+    cfg["limits"] = {**cfg["limits"], "max_position_usd": 1e9, "max_total_usd": 1e9}
+    names = [f"P{i_}" for i_ in range(10)]
+
+    def trader(cash, pos=()):
+        clean()
+        vt["t"] = dt.datetime(2026, 12, 15, 15, 50, tzinfo=ny).timestamp()
+        srv = Server(cash, dict(pos))
+        with contextlib.redirect_stdout(io.StringIO()):
+            b = RH.RobinhoodBroker(cfg, conn=srv)
+            t = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: vt["t"],
+                               et_now=lambda: dt.datetime.fromtimestamp(vt["t"], ny))
+        t._px = {s_: 100.0 for s_ in names + ["H"]}
+        t._guard_ok()
+        return srv, b, t
+
+    def buy(t, s_):
+        t._buys_held = False
+        with contextlib.redirect_stdout(io.StringIO()):
+            return t._buy_now(s_, 100.0, "regular", SO.EKIND, "test", None, 0.01)
+
+    def events(name, since):
+        return [x for x in _J.read_text().splitlines()[since:] if f'"{name}"' in x]
+    lines = lambda: len(_J.read_text().splitlines()) if _J.exists() else 0
+    real = _time.time, _time.sleep
+    _time.time, _time.sleep = (lambda: vt["t"]), (lambda s_: vt.__setitem__("t", vt["t"] + s_))
+    try:
+        # S1/S2: 23,000 / 23 = 1,000 a pick = 10 shares of $100, for every pick, whichever of the two is read first
+        srv, b, t = trader(23000)
+        qty = []
+        for i_ in range(5):
+            if i_ in (2, 4):
+                b.positions()                                  # the next loop reads the positions first
+            buy(t, names[i_])
+            qty.append(srv.pos.get(names[i_]))
+        check("(S6/S2) five picks in a row are all sized on the real account: 10 shares each", qty == [10.0] * 5, str(qty))
+        check("(S6/B2) the peak is the real account, not one pick too high", read_json(LM.GUARD_FILE())["peak"] == 23000.0,
+              str(read_json(LM.GUARD_FILE())))
+        # S3: 1,550 cash, account 23,050 -> slot 1,002 = 10 shares; 550 is left: the second pick gets 5 shares
+        srv, b, t = trader(1550, {"H": 215})
+        buy(t, "P0"); b.positions(); buy(t, "P1")
+        check("(S6/S3) the second pick is cut to what the cash really covers (5 shares), not to the cash before the first buy",
+              (srv.pos.get("P0"), srv.pos.get("P1")) == (10.0, 5.0), str(srv.pos))
+        # B1/B2/B3: three picks sold together is no loss
+        n0 = lines()
+        srv, b, t = trader(15000, {s_: 10 for s_ in names[:8]})
+        for s_ in names[:3]:
+            b.place_order(s_, "sell", 10, 100.0)
+        b.positions()
+        ok_ = [t._guard_ok()]
+        vt["t"] += 61
+        ok_.append(t._guard_ok())
+        g = read_json(LM.GUARD_FILE())
+        check("(S6/B1) three positions sold together are not read as a loss: no guard check, buys stay on",
+              ok_ == [True, True] and not events("guard_check", n0) and not g["day_halted"] and g["peak"] == 23000.0, str((ok_, g)))
+        # Robinhood lists the shares seconds before it lowers the cash
+        srv, b, t = trader(23000)
+        srv.lag = 6.0
+        first = buy(t, "P0")
+        early = (b.account_ok(), t._guard_ok(), buy(t, "P1"), t._buys_held, srv.pos.get("P1"), read_json(LM.GUARD_FILE())["peak"])
+        vt["t"] += 7
+        late = (t._guard_ok(), buy(t, "P1"), srv.pos.get("P1"), read_json(LM.GUARD_FILE())["peak"])
+        check("(S6) shares listed but cash not lowered yet: no buy, no guard decision, no new peak; all three go on once it is",
+              first and early == (False, False, False, True, None, 23000.0) and late == (True, True, 10.0, 23000.0), str((early, late)))
+        # the same after a sale: shares gone, cash not credited yet
+        n0 = lines()
+        srv, b, t = trader(15000, {s_: 10 for s_ in names[:8]})
+        srv.lag = 6.0
+        for s_ in names[:3]:
+            b.place_order(s_, "sell", 10, 100.0)
+        early = (t._guard_ok(), len(events("guard_check", n0)))
+        vt["t"] += 7
+        check("(S6/B3) shares gone but the sale not credited yet: no guard decision until it is", early == (False, 0) and t._guard_ok(),
+              str(early))
+        # both are always read, one right after the other
+        srv, b, t = trader(23000)
+        srv.calls.clear()
+        b.place_order("P0", "buy", 10, 100.0)
+        b.positions(); b.cash(); b.positions()
+        check("(S6) one reading after an order: cash and positions together, once",
+              srv.calls == ["place_equity_order", "get_portfolio", "get_equity_positions"], str(srv.calls))
+        # rate limited right after the order: the old numbers must not be used
+        srv, b, t = trader(23000)
+        buy(t, "P0")
+        srv.down = True
+        blocked = (buy(t, "P1"), t._buys_held, t._guard_ok())
+        srv.down = False
+        vt["t"] += 120
+        check("(S6) account unreadable after an order (rate limit): nothing is bought on the old numbers, then it goes on",
+              blocked == (False, True, False) and buy(t, "P1") and srv.pos.get("P1") == 10.0, str((blocked, srv.pos)))
+        # a buy that is not filled yet: its money is not free and not lost
+        for aside in (True, False):
+            srv, b, t = trader(23000)
+            srv.fill, srv.aside = False, aside
+            b.place_order("P0", "buy", 10, 100.0)
+            got = (b.account_ok(), b.cash(), b.equity(t._px))
+            check(f"(S6/S3) a buy still waiting to fill (money {'set aside' if aside else 'not set aside'} by Robinhood): "
+                  "cash 22,000, account 23,000", got == (True, 22000.0, 23000.0), str(got))
+        srv.cash = 23000.0
+        b.cancel_order("order-0001")
+        got = (b.account_ok(), b.cash(), b.equity(t._px))
+        check("(S6) that buy cancelled: cash and account 23,000 again", got == (True, 23000.0, 23000.0), str(got))
+        # sale cancelled and sent again at another price, then filled: nothing stays open
+        srv, b, t = trader(22000, {"P0": 10})
+        srv.fill = False
+        b.place_order("P0", "sell", 10, 101.0)
+        b.cancel_order("order-0001")
+        srv.fill = True
+        b.place_order("P0", "sell", 10, 100.0)
+        got = (b.account_ok(), b.cash(), b._sent)
+        check("(S6) a sale cancelled and sent again counts once", got == (True, 23000.0, []), str(got))
+        # a deposit at the same moment: cash and positions never add up
+        n0 = lines()
+        srv, b, t = trader(23000)
+        b.place_order("P0", "buy", 10, 100.0)
+        srv.cash += 5000.0
+        with contextlib.redirect_stdout(io.StringIO()):
+            early = b.account_ok()
+            vt["t"] += RH.SETTLE_MAX_S + 1
+            late = b.account_ok()
+        check("(S6) a deposit at the same time: buying waits 30 s, then uses the fresh reading, and it is logged",
+              (early, late, b.cash()) == (False, True, 27000.0) and len(events("account_unsettled", n0)) == 1, str((early, late)))
+        # an order that ends in an error may still have arrived
+        srv, b, t = trader(23000)
+        b.cash()
+        srv.error, srv.cash, srv.pos = "timeout", 22000.0, {"P0": 10}
+        r_ = b.place_order("P0", "buy", 10, 100.0)
+        check("(S6) an order that ended in an error: the account is read again before the next decision",
+              not r_.ok and b.cash() == 22000.0 and "P0" in b.positions(), str(b.cash()))
+        # the breakers themselves still work: 23,000, all in 230 shares; -8% is under the -7% line of B1
+        srv, b, t = trader(0, {"H": 230})
+        t._px["H"] = 92.0
+        ok_ = [t._guard_ok()]
+        vt["t"] += 61
+        ok_.append(t._guard_ok())
+        check("(S6/B1/B3) a real -8% day still stops setup buys after the 60 s check",
+              ok_ == [False, False] and read_json(LM.GUARD_FILE())["day_halted"] is True, str(ok_))
+    finally:
+        _time.time, _time.sleep = real
+        clean()
+
+
 @_gapdown_on
 def r149_tests(base):
     """(r149) 12-10: rejected/throttled quote batches, throttled buys, a false account guard, a sold stock adopted back."""
@@ -5872,6 +6078,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     r155_tests(base)
     x2_tests(base)
     r156_tests(base)
+    r157_tests(base)
     rally_tests()
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")

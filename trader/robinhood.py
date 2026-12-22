@@ -498,6 +498,9 @@ def lenient_results(session) -> None:
         pass
 
 
+SETTLE_RETRY_S = 2                 # (r157) account not settled after an order: read again after this long
+RESTING_MAX_S = 3600               # ... an order still not filled after this long is no longer counted
+SETTLE_MAX_S = 30                  # ... and take the reading as it is after this long
 RECONNECT_AFTER = 2                # consecutive dead-session errors before a new session
 RECONNECT_MIN_SECONDS = 60
 UNMANAGED_LOG_SECONDS = 15 * 60    # (r142) positions_unmanaged at most this often while logged out
@@ -559,6 +562,8 @@ class RobinhoodBroker(Broker):
         self._pos_cache, self._pos_time = None, 0.0
         self.quote_info = {}
         self._portfolio = None
+        self._sent, self._base, self._sent_at = [], None, 0.0       # (r157) orders the account does not show yet
+        self._settled, self._resting, self._unreserved = True, 0.0, 0.0
 
     # -- discovery --
     @staticmethod
@@ -845,6 +850,8 @@ class RobinhoodBroker(Broker):
         try:
             self.rh_tool("cancel_equity_order", order_id=order_id)
             self._pf_time = 0.0
+            for o in self._sent:
+                o["cancelled"] = o["cancelled"] or o["id"] == order_id
             return True
         except Exception:
             return False
@@ -1156,17 +1163,103 @@ class RobinhoodBroker(Broker):
         return (a - b) / ((a + b) / 2) if b and a and a >= b else None
 
     def _pf(self):
-        """Portfolio (cash, positions), refreshed at most every 30 s or right after an order."""
-        import time as _t
-        if self._portfolio is not None and _t.time() - self._pf_time < self.portfolio_ttl:
-            return self._portfolio
-        try:
-            self._portfolio = self._rh(*self._args("portfolio"))
-            self._pf_time = _t.time()
-        except Throttled:
-            if self._portfolio is None:
-                raise
+        """Portfolio (cash), read together with the positions."""
+        self._read_account()
         return self._portfolio
+
+    def _read_account(self) -> None:
+        """(r157, RULES.md S6) Cash and positions are always read together, at most every 30 s and again after every
+        order. Before, one could be 30 s older than the other: the account read a pick too high or too low."""
+        import time as _t
+        listed = "get_equity_positions" in self.schemas
+        have = self._portfolio is not None and (self._pos_cache is not None or not listed)
+        if have and _t.time() - self._pf_time < self.portfolio_ttl:
+            return
+        try:
+            pf = self._rh(*self._args("portfolio"))
+            pos = self._read_positions() if listed else None
+        except Throttled:
+            if not have:
+                raise
+            return                                      # the older pair stays; `account_ok` knows it is old
+        self._portfolio, self._pos_cache = pf, pos if listed else self._pos_cache
+        self._pf_time = self._pos_time = _t.time()
+        self._settle()
+
+    def account_age(self) -> float:
+        import time as _t
+        return _t.time() - self._pf_time
+
+    def account_ok(self) -> bool:
+        """(r157, RULES.md S6) False from an order until cash and positions were both read after it and agree with it.
+        Robinhood lists a bought stock a second or two before it lowers the cash (11-17), so a new reading alone is
+        not enough. After SETTLE_MAX_S a reading made after the order counts as it is."""
+        if not self._sent:
+            return True
+        if not self._settled and self.account_age() >= SETTLE_RETRY_S:
+            self._pf_time = 0.0
+        try:
+            self._read_account()
+        except Exception:
+            return False
+        return self._settled and self._pf_time > 0
+
+    def _raw_cash(self) -> float | None:
+        return next((v for v in (_num(d, CASH_KEYS) for d in _walk(self._portfolio)) if v is not None), None)
+
+    def _held(self) -> dict:
+        out = {}
+        for d in _walk(self._pos_cache or {}):
+            sym, q = _get(d, FIELD_NAMES["symbol"]), _num(d, QTY_KEYS)
+            if isinstance(sym, str) and q:
+                out[sym.upper()] = q
+        return out
+
+    def _settle(self) -> None:
+        """Does this reading show the orders sent since the last settled one? Cash must have moved by what the position
+        list says was filled; a buy still resting may or may not have its money set aside already."""
+        import time as _t
+        from .common import log
+        self._resting = self._unreserved = 0.0
+        if not self._sent:
+            self._settled = True
+            return
+        cash, now = self._raw_cash(), self._held()
+        ok, open_ = False, False
+        if self._base and cash is not None:
+            cash0, was = self._base
+            moved, rest = 0.0, 0.0
+            foreign = any(now.get(x, 0) != was.get(x, 0) for x in {*now, *was} - {o["sym"] for o in self._sent})
+            for x in {o["sym"] for o in self._sent}:
+                mine = [o for o in self._sent if o["sym"] == x]
+                sent = sum(o["qty"] if o["side"] == "buy" else -o["qty"] for o in mine)
+                want = sum(o["qty"] if o["side"] == "buy" else -o["qty"] for o in mine if not o["cancelled"])
+                got, px = now.get(x, 0) - was.get(x, 0), mine[-1]["px"]
+                if got * sent < 0 or abs(got) > abs(sent) + 1e-9:
+                    foreign = True
+                moved += got * px
+                if abs(got) < abs(want) - 1e-9:                 # still resting (a cancelled order is not)
+                    open_ = True
+                    rest += max(0.0, want - got) * px if want > 0 else 0.0
+            tol = 0.5 * min(o["qty"] * o["px"] for o in self._sent)
+            aside, free = abs(cash - (cash0 - moved - rest)), abs(cash - (cash0 - moved))
+            if not foreign and min(aside, free) <= tol:
+                ok, self._resting = True, rest
+                self._unreserved = rest if free < aside else 0.0
+                if _t.time() - self._sent_at > RESTING_MAX_S:         # expired or cancelled by hand
+                    open_, self._resting, self._unreserved = False, 0.0, 0.0
+        if not ok and _t.time() - self._sent_at >= SETTLE_MAX_S:
+            log("account_unsettled", orders=[o["sym"] for o in self._sent],
+                effect=f"cash and positions still do not add up {SETTLE_MAX_S} s after the order (a trade or deposit by "
+                       "hand?): this reading is used")
+            ok, open_, self._resting, self._unreserved = True, False, 0.0, 0.0
+        self._settled = ok
+        if ok and not open_:
+            self._sent, self._base = [], None
+
+    def equity(self, prices):
+        """Cash + positions + the money of buys that are not filled yet (r157)."""
+        return super().equity(prices) + self._resting
 
     def cash(self):
         sources = [self._pf]
@@ -1176,34 +1269,27 @@ class RobinhoodBroker(Broker):
             for d in _walk(src()):
                 v = _num(d, CASH_KEYS)
                 if v is not None:
-                    return v
+                    return v - self._unreserved          # money of a resting buy is not free
         raise RuntimeError("Couldn't find cash / buying power in Robinhood's response")
 
     def _positions_data(self):
-        """Holdings from get_equity_positions (the portfolio tool only has totals), cached like the
-        portfolio: at most every 30 s, and fresh right after an order."""
-        import time as _t
+        """Holdings from get_equity_positions (the portfolio tool only has totals), read together with the cash."""
         if "get_equity_positions" not in self.schemas:
             return self._pf()
-        if self._pos_cache is not None and _t.time() - self._pos_time < self.portfolio_ttl and self._pf_time:
-            return self._pos_cache
-        try:
-            pages, cursor = [], None
-            for _ in range(20):                          # Robinhood returns positions in pages
-                page = self.rh_tool("get_equity_positions", cursor=cursor) if cursor else self.rh_tool("get_equity_positions")
-                pages.append(page)
-                nxt = next((_get(d, ["next_cursor", "cursor", "next"]) for d in _walk(page)
-                            if _get(d, ["next_cursor", "cursor", "next"])), None)
-                if not nxt or nxt == cursor:
-                    break
-                cursor = str(nxt)
-            self._pos_cache = {"pages": pages}
-            self._pos_time = _t.time()
-            self._pf_time = self._pf_time or _t.time()
-        except Throttled:
-            if self._pos_cache is None:
-                raise
+        self._read_account()
         return self._pos_cache
+
+    def _read_positions(self) -> dict:
+        pages, cursor = [], None
+        for _ in range(20):                              # Robinhood returns positions in pages
+            page = self.rh_tool("get_equity_positions", cursor=cursor) if cursor else self.rh_tool("get_equity_positions")
+            pages.append(page)
+            nxt = next((_get(d, ["next_cursor", "cursor", "next"]) for d in _walk(page)
+                        if _get(d, ["next_cursor", "cursor", "next"])), None)
+            if not nxt or nxt == cursor:
+                break
+            cursor = str(nxt)
+        return {"pages": pages}
 
     def positions(self):
         out = {}
@@ -1215,12 +1301,17 @@ class RobinhoodBroker(Broker):
         return out
 
     def place_order(self, t, side, qty, limit, session="regular"):
+        import time as _t
+        if not self._sent:                             # the account as it was before this order (None: not known)
+            known = self._portfolio is not None and self._pf_time > 0 and self._raw_cash() is not None
+            self._base = (self._raw_cash(), self._held()) if known else None
         try:
             data = self._rh(*self._args("order", symbol=t, side=side, qty=qty, limit=limit,
                                         session=session))
         except Throttled as e:
             return Result(False, message=f"throttled, will retry: {e}")
         except Exception as e:
+            self._pf_time = 0.0                        # (r157) it may have reached Robinhood: read the account again
             return Result(False, message=str(e))
         self._pf_time = 0.0                            # re-read positions on the next loop
         oid = None
@@ -1230,4 +1321,7 @@ class RobinhoodBroker(Broker):
                 if isinstance(v, str) and len(v) >= 8:
                     oid = v
                     break
+        self._sent.append({"sym": t.upper(), "side": side, "qty": float(qty), "px": float(limit), "id": oid,
+                           "cancelled": False})
+        self._sent_at, self._settled = _t.time(), False
         return Result(True, None, "submitted: " + json.dumps(data, default=str)[:150], oid)
