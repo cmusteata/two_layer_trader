@@ -26,8 +26,17 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
   Never reword, split or restructure a command to get past a deny rule, even if the intent is harmless. I decide
   whether to adjust the rule.
 
+- (User, 2026-12-22) RULES.md is the reference for every live rule. A build that changes a live rule updates RULES.md in
+  the same commit. No test's expected value is changed without naming the rule (RULES.md ID) that justifies it. RULES.md
+  is public: no account numbers, balances or trade amounts.
+- (User, 2026-12-22) Rules audit: the log-analyst recalculates each trading day from RULES.md. For each confirmed
+  contradiction report: the root cause and why tests and audit missed it; the fix (live code differs from the tested rule:
+  fix the code; the rule itself should change: propose it and wait for the user); a test from the tester whose expected
+  value comes from RULES.md, never from the code's output; one process improvement for the whole kind of mistake
+  (propose it, the user decides).
+
 ## Build routine (every change)
-1. Make the change; add or update self-tests in trader/selftest.py for it.
+1. Make the change; add or update self-tests in trader/selftest.py for it. Live rule changed: update its RULES.md row too.
 2. Run the related tests while working, then the full suite once:
    `python -m trader test --price 25` - all checks must pass.
 3. Bump `__version__` in trader/__init__.py (format `YYYY.MM.DD-rNN`, NN = previous + 1).

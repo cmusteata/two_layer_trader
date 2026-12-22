@@ -1,0 +1,128 @@
+# Live rules
+
+One row per rule the live trader follows. This file is the reference: research, code, tests and live records are all
+checked against it. A build that changes a live rule changes its row in the same commit (CLAUDE.md).
+
+- **Status:** `tested` = passed on history (paired t >= 2 or the setup's own test, both halves agree); `user` = the user's
+  decision, no passing test; `unproven` = tested, below the bar, live anyway; `safety` = protects against bad data or
+  broken orders, not a return claim; `MISMATCH` / `untested` = see "Open problems" (P numbers) below.
+- **Since:** first version with the rule. Records older than that are still compared, and marked "older than the rule".
+- Research scripts are in `data/research/` (`rv/` = `data/research/review/`; results in the `.out` file next to each; not
+  in git). Code is in `trader/`. Tests are checks in `trader/selftest.py`, named by their text or function.
+- Journal = `data/live/journal.jsonl` (UTC). All times below are New York time. On a 13:00 close, times tied to the
+  close are 3 hours earlier (15:50 -> 12:50). "Trading account" = the account without manual positions.
+- No account numbers, balances or trade amounts in this file: the repository is public.
+
+## Size and position limits
+
+| ID | Rule | Since | Status | Research | Code | Test | Check from the records |
+|---|---|---|---|---|---|---|---|
+| S1 | One pick = trading account / 23 (the "slot"). Same size for both setups. | r107 | tested, P4 | `rv/size_now.py` | `setups.SLOTS`, `learnmode._setup_want` | "(r107) equal dollars per pick" | Buy order field `size` names the slot in dollars. Slot x 23 = the account at that time (`guard.json`, `guard_check`, `ACCOUNT_GUARD`; only the day's start is kept) |
+| S2 | Shares = slot / price, whole shares, rounded DOWN, at least 1. A pick is never skipped because one share costs more than the slot. | r107 | tested | `rv/size_expensive.py`, `rv/size_cap.py` | `setups.pick_qty` | "(r107) pick size", "rounded down but an exact fit is kept" | For EVERY buy order, sent or failed: expected = floor(slot / price), min 1. The order shows `limit`, up to 0.6% above the price used, and the slot in whole dollars: try price from limit/1.006 to limit and slot +-0.50. If `qty` fits none of these, it is a mismatch |
+| S3 | If cash is short, buy the whole shares it covers; skip the pick if it covers none. | r107 | safety | `rv/size_expensive.py` (same cut) | `learnmode._buy_now` | "low cash: buys only what the cash covers" | `buy_skipped_cash`; a smaller `qty` than S2 needs a cash reason. Cash at the order is not logged |
+| S4 | While any sell-off position is open the slot cannot grow; it can shrink. Cleared when none is open. | r122 | user, untested | none | `learnmode._setup_want` (`slot_lock`) | "(r122) while sell-off positions are open" | "held at $..." in `size`; the slot never rises between orders of one episode |
+| S5 | Manual or transferred shares do not count in the slot. | r112 | user | none needed | `learnmode._trading_equity` | "(r112) pick size ignores manual" | Only by comparing slot x 23 with the account less manual positions |
+| L1 | At most 3 gap-down picks a day and 5 sell-off picks a signal (a handover counts as one). | r99 / r101 | tested | `rv/gd_retest.py`, `rv/so_npicks.py` | `gapdown.N_PICKS`, `selloff.N_PICKS` | "(r110) nothing bought before 9:30", "same day: gap-down buys at 9:35" | Count the day's filled or resting buys per setup |
+| L2 | No limit on the number of sell-off positions open at once; only cash limits it. | r101 | tested | `rv/cap.py` | no limit in code (`setups.MAX_OPEN` is only a note for choosing the slot) | none, P7 | Open positions in `learn_state.json` |
+| L3 | A stock already held is not bought again; the next ranked pick takes its place (except X5). | r101 | tested | `rv/two_tests.py`, `rv/gd_add_so.py` | `selloff.run`, `learnmode._gapdown` | "same day: gap-down buys at 9:35" | The skip is NOT logged. Compare the ranking with positions open at that time |
+| L4 | Ceilings: one position and all positions together stay under `limits` (defaults 25% / 50% of the account; user setting 100% / 100%). A ceiling cuts the order; the pick is skipped if not even 1 share fits. | r105 | user | none | `learnmode._setup_cap` | "(r105) setup buys respect the hard ceilings", "(r107) a $60 max position" | `buy_skipped_cap`, "cut to N by the account ceilings" in `size` |
+| L5 | Cash short for a new pick: sell sell-off positions that are on day 4 AND in profit, largest profit first, until the pick fits. Never losers, other days or gap-down positions. | r108 | user | `rv/swap_rule.py`, `rv/day5_odds.py` (never fired at 1/23) | `learnmode._make_room` | "(r108) no cash for a new signal" | `room_made`; each stock sold was on day 4 and above its entry |
+
+## Sell-off setup: signal, picks, entry
+
+| ID | Rule | Since | Status | Research | Code | Test | Check from the records |
+|---|---|---|---|---|---|---|---|
+| E1 | Signal: at 15:50-15:57 SPY is down 1.0% or more vs the previous close. Otherwise no sell-off buys that day. | r101 | tested | `edges.py`, `edges2.py`, `rv/so_daily.py` | `selloff.market_ok`, `selloff.run` | "signal SPY <= -1%", "SPY only -0.6%" | `selloff_signal` / `selloff_no_signal`: `spy_day` against -1.0. One of them must exist every trading day |
+| E2 | Stock list, built from 8:00: S&P 1500, 20-day average dollar volume >= $20M, last close >= $5. | r101 | tested | `rv/so_daily.py` | `selloff.yahoo_liquid`, `gapdown.pool` | none, P7 | `selloff_list` shows only the count, not the names |
+| E3 | Only stocks Robinhood trades 24 hours. Unknown ones are asked again before the buy and skipped if still not confirmed. | r150 | user | `rv/so_24h.py` (no cost found) | `selloff.all_day_filter`, `all_day_ok` | "a stock Robinhood does not trade 24 hours (Z1)", "15:50: Z2" | `selloff_list` `not_24h`; `selloff_skip`. A handover (X5) skips the second check, P7 |
+| E4 | Picks: the 20 biggest losers of the day in the list, ordered by 60-day beta vs SPY (at least 40 days), highest first; buy the first 5. Stocks without a beta come after them, then losers 21 and up. | r137 | tested | `rv/r137_retest.py` | `selloff.picks`, `beta_order` | "(r137) picks", "same day: gap-down buys at 9:35" | `selloff_signal` `picks_by_beta` and the order `why` (day %, beta). All 20 are in `selloff_beta`, logged only after a finished buy round |
+| E5 | Decide only with quotes for at least 90% of the list; otherwise wait and retry until 15:57. | r149 | safety | none needed | `selloff.MIN_COVERAGE`, `gapdown` same | "sell-off at 15:50 with a quote batch rejected", "gap-down: with a quote batch rejected" | `selloff_wait`, `gapdown_wait`, `selloff_missed`. Before r149: the names in the ranking must span the alphabet |
+| E6 | Buy from 15:50 to 15:57, the whole pick at once. | r101 | tested (at the close) | `rv/so_daily.py`, `rv/scale_in5.py` | `selloff.BUY_FROM`, `BUY_UNTIL` | "same day: gap-down buys at 9:35" (15:45: none) | Time of each sell-off buy order |
+
+## Gap-down setup: signal, picks, entry
+
+| ID | Rule | Since | Status | Research | Code | Test | Check from the records |
+|---|---|---|---|---|---|---|---|
+| G0 | The gap-down setup is PAUSED since 2026-12-22: no list, signal or buys, whatever the config says. G1-G5 apply only when it is switched on again. Exits and stops of a gap-down position still open (X6-X8) and the handover (X5) keep working; the slot stays 1/23 (S1). It comes back only when its rolling 6 months are positive again. | r154 | user | `rv/gd_1124.out` | `setups.PAUSED`, `setups.enabled` | "(r154, G0)", "(r154, X6/X7)" | From r154 on: no `gapdown_list`, `gapdown_signal` or `gapdown_no_signal` and no gap-down buy; their absence is right. The `started` line shows gap-down as paused |
+| G1 | Signal: SPY opens 0.5% or more under the previous close. Decided once, at the first look after 9:30. | r99, r143 | tested, P6 | `daytest.py`, `rv/gd_retest.py` | `gapdown.market_ok`, `learnmode._gapdown` | "market signal: SPY open <= -0.5% only", "(r143) SPY's gap is decided once" | `gapdown_signal` / `gapdown_no_signal`: `spy_gap` against -0.5. One of them must exist every trading day |
+| G2 | Stock list, built from 8:00: S&P 1500, 20-day average (high - low) / close >= 4%, the 200 most volatile. | r99 | tested | `daytest.py`, `rv/size_expensive.py` | `gapdown.avg_range_pct`, `volatile`, `yahoo_ranges` | "20-day range from daily rows" (the 200 limit: none, P7) | `gapdown_list`: count and the 8 most volatile |
+| G3 | A stock qualifies if it opened 3% or more under its previous close. | r103 | unproven (t 1.1 vs -2%) | `gapsweep.py`, `rv/gd_hourly.py` | `gapdown.STOCK_GAP_MAX` | "market signal: SPY open <= -0.5% only" | "gapped -x%" in the order `why` and in `gapdown_signal` `first` |
+| G4 | Picks: the 3 most volatile (20-day range) that qualify, next ranked when one is held or skipped. | r99 | tested | `daytest.py`, `rv/gd_npicks.py` | `gapdown.picks` | "market signal: SPY open <= -0.5% only" | "20-day range x%" in each `why` must fall down the list; `gapdown_signal` `first` gives the first 6 |
+| G5 | Entry: buy a pick once it trades 1% under its 9:30 price, or at 9:35, whichever comes first. Nothing before 9:30, nothing new after 9:38. | r110 | unproven (user's choice, t 1.1) | `rv/drop_or_time.py`, `rv/first5_rh.py`, `timing.py` | `gapdown.entry_due`, `ENTRY_UNTIL` | "(r110) nothing bought before 9:30", "buy window 9:30-9:38 only" | Order time, and "(x% vs 9:30) (9:30 price ...)" in the `why`: before 9:35 it must be -1.0% or lower |
+
+## Orders (both setups)
+
+| ID | Rule | Since | Status | Research | Code | Test | Check from the records |
+|---|---|---|---|---|---|---|---|
+| O1 | Skip a stock whose quoted spread is over 0.6%; the next ranked pick is bought. | r99 | safety, untested | `rv/spread_cap.py` (no old quotes; estimate only) | `learnmode._buy_now`, `SPREAD_CAP` in both setups | none, P7 | `buy_waiting` "spread x% over 0.60%": x is over 0.60. The spread of a stock that was bought is in its trade record (`spread_pct`) |
+| O2 | A buy the broker rejects: that stock rests 1 hour, the next pick is bought. A buy refused for rate limits: stop, same pick on the next loop. | r149 | safety | none needed | `learnmode._buy_now`, `selloff.run` | "quotes complete: signal; the first buy (Z1, highest beta) is rate-limited" | After a throttled `ORDER FAILED` no other ticker is tried in the same loop |
+| O3 | Partly filled buy: keep what filled, cancel the rest. | r107 | safety | none needed | `learnmode.tick` | "(r107) partial fill of a setup buy" | `buy_partial` |
+| O4 | Buy not filled after 10 minutes: cancelled, no trade. A gap-down dip order not filled by 9:35 is cancelled and bought at the 9:35 price. | r141 | safety | none needed | `learnmode._drop_unfilled` | "(r141)" checks | `buy_unfilled`; a sent buy with no fill and no cancel |
+| O5 | Sells: limit 0.3% under the bid in regular hours; not filled in 5 minutes (60 seconds from 15:54) = cancelled and sent again. | r132 | safety | none needed | `learnmode._sell`, `_sell_wait` | "sell limit (r132)" | `sell_pending`, `sell_cancelled`; the sell limit is not logged |
+
+## Exits and stops
+
+| ID | Rule | Since | Status | Research | Code | Test | Check from the records |
+|---|---|---|---|---|---|---|---|
+| X1 | Sell-off: sold at 15:50 or later, 5 trading days after the buy (weekends and holidays not counted). | r101 | tested | `rv/so_daily.py`, `rv/hold_curve.py` | `selloff.exit_reason`, `days_held` | "exit: -20% stop any day", "sold near the close 5 trading days after" | For every open sell-off position count the trading days from `at` / the buy order; sold on day 5 unless X2 or X3 |
+| X2 | Decided ONCE, at the close of day 5: if SPY is under its level at the buy, hold to day 10. No second look on days 6-9. | r121 | **MISMATCH, P1** | `rv/hold_streak.py` (t 2.1), `rv/ext_recheck.py` | `selloff.extend`, `exit_reason` | "(r121) day 5 with SPY below" (days 6-9 with SPY back above: none) | "held N trading days" in the sale's `why`: only 5 or 10. Position `spy_entry` against SPY at 15:50 on day 5 |
+| X3 | Sell-off: every position is sold at the close (from 15:50) of a day SPY is up 3% or more, from the day after the buy. | r137 | user (t 1.5) | `rv/rally_exit.py`, `rv/r137_retest.py` | `selloff.exit_reason`, `setups._SellOff.exit` | "(r137) rally exit", "(r137) live wiring" | SPY's day change at 15:50 >= +3%: all sell-off positions sold with "rally:" |
+| X4 | Sell-off stop: sold when the price is 20% or more under the entry, regular hours only. | r104 | unproven (insurance) | `rv/so_daily.py`, `rv/so_vol.py` | `selloff.STOP_PCT` | "exit: -20% stop any day", "-20% stop: L2" | "stop:" sales: price against entry x 0.80. A position under it without a sale |
+| X5 | Handover: a gap-down pick that is also one of the 5 sell-off picks at 15:50 is kept as a sell-off position: 5 days from then, stop from its real entry. | r109, r145 | unproven (user, t 1.3) | `rv/handover.py`, `rv/handover_r137.py` | `selloff.run` | "same day: gap-down buys at 9:35", "early close (11-27)" | On a day with both signals compare the lists; `handover` |
+| X6 | Gap-down: sold at 15:55 the same day. | r99 | tested, P2 | `daytest.py`, `rv/time_at_risk.py` | `gapdown.exit_reason`, `SELL_HM` | "exit: held to 15:55", "held through a -7% dip" | Time of the sell order |
+| X7 | Gap-down emergency stop: sold when 10% or more under the entry. No other stop. | r99 | tested (costs nothing, t of the gain < 1) | `rv/gd_retest.py`, `rv/gd_stop.py` | `gapdown.EMERG_PCT` | "exit: held to 15:55", "held through a -7% dip" | "emergency stop:" sales: price against entry x 0.90 |
+| X8 | Before a weekend or holiday: gap-down buys stop at 15:30 and gap-down positions are sold from 15:50. Sell-off and manual positions stay. | r68, r101 | user, P2 | none | `learnmode.friday_rule`, `tick` | "Friday flatten (15:50 and 19:45)", "weekend rule on the last trading day" | "Friday close" sales on the last trading day before a break |
+| X9 | Manual or transferred shares of a stock no setup holds: never bought or sold by a setup rule; sold only at 20% under the average cost, in regular hours. | r111 | user | none | `setups._Manual`, `learnmode.tick` | `manual_tests` | `learn_adopt`; no sale except "stop:" |
+| X10 | Shares added by hand to a stock a setup holds join that position: one average cost, and the setup's exits and stop apply to all of them. Shares sold by hand: the rest stays under the setup's rules. | r90, r111 | user | none | `learnmode._sync_manual` | "shares added by hand to a sell-off position" | `position_changed`: new quantity and average; the later sale covers all shares |
+
+## Crash breakers and hours
+
+| ID | Rule | Since | Status | Research | Code | Test | Check from the records |
+|---|---|---|---|---|---|---|---|
+| B1 | Trading account 7% or more under the day's start: no setup buys for the rest of the day. Exits keep working. | r114 | safety, P4 | `rv/pf_guard.py` (never reached) | `learnmode._guard_ok` | "day breaker" | `ACCOUNT_GUARD`: `equity` / `day_start` - 1 <= -7%, and the equity must be real: compare with sales and cash just before |
+| B2 | 15% or more under the peak: no setup buys until the user runs `resume`. | r114 | safety, P3 | `rv/pf_guard.py` (never reached) | `learnmode._guard_ok` | "peak breaker" | `ACCOUNT_GUARD`: `equity` / `peak` - 1 <= -15% |
+| B3 | A breach counts only if a reading 60 seconds or more later still shows it; buys pause meanwhile. | r149 | safety | none needed | `learnmode.GUARD_CONFIRM_S` | "account guard: one low reading only pauses buys" | `guard_check` at least 60 s before `ACCOUNT_GUARD` |
+| B4 | A stock the trader just sold is not taken over as a manual position for 10 minutes. | r149 | safety | none needed | `learnmode.ADOPT_AFTER_SELL_S` | "a stock sold by the trader seconds ago" | `learn_adopt` within 10 minutes of a sale of the same stock |
+| H1 | Setups buy only in regular hours (9:30-16:00). | r99 | user | live and replay losses outside regular hours (HANDOFF.md) | `selloff.run`, `learnmode._gapdown` | "SPY only -0.3%: no buys", "held through after hours" | `session` and time of every buy order |
+| H2 | Sell-off and manual positions are sold only in regular hours. | r101, r111 | user | none | `setups._SellOff.exit`, `_Manual.exit` | "held through after hours", "under the stop: not sold after hours" | `session` of every sale (gap-down: P5) |
+| H3 | No trading on NYSE holidays; on a 13:00 close the close-related times are 3 hours earlier. | r102 | safety | none needed | `common.HOLIDAYS`, `EARLY_CLOSE`, `close_clock` | `calendar_tests` | Order times on those days |
+
+## Open problems (listed, not fixed)
+
+Confirmed contradictions:
+- **P1 (X2, extended hold).** Research and rule: one decision on day 5, then day 10. Code: asks again every day and sells on
+  day 6, 7, 8 or 9 at the first close where SPY is back at its entry level. `shadowhold` copies the same code while its text
+  says "sells on day 10". Test: covers days 5 and 10 only. Replay (`rv/ext_recheck.out`, 1,066 signals 1993-2026): the code's
+  version is worse, -0.16%/signal (t -2.9, halves -0.13/-0.18). Not seen live yet: no position has reached day 6 under the rule.
+- **P10 (X3, `shadowhold`).** The as-if-kept record of sold positions ignores the +3% rally exit, so its "kept" results are not
+  the live rule's when a rally day falls in the hold.
+- **P2 (X6 against X8).** HANDOFF.md says gap-down positions are sold at 15:55; before a weekend or holiday the code sells
+  them from 15:50. Research sells at the close every day. The early-close test accepts any time before 13:00.
+- **P3 (B2, peak breaker).** Research lets buying start again when the account is back above the line; the code stays off
+  until `resume`. Never reached on history, so no measured difference.
+
+Evidence older than the rule it supports:
+- **P4 (S1, B1, B2).** 23 slots and both breakers were chosen on replays with the first sell-off picks (5 biggest losers) and
+  a fixed 5-day hold, before X2, X3 and E4. Those replays also size picks differently from S2. They need a re-run.
+
+Rule not written down before, or without an owner decision:
+- **P5 (X6, X7).** The gap-down exit does not look at the session: a position still unsold at 16:00 is sold after hours. No rule
+  says so and no test covers it.
+- **P6 (G1). Decided (user, 2026-12-22): paused, see G0.** The gap-down setup is negative over its last 6 months
+  (`rv/gd_1124.out`), which by HANDOFF.md item 1 means stop.
+
+No test, or never tested on history:
+- **P7.** No self-test: the 0.6% spread cap (O1; an unknown spread is also bought, which no rule says), the $20M / $5 list
+  filter (E2), the 200-stock limit (G2), "no limit on open positions" (L2), a handover of a stock whose 24-hour status is
+  unknown (E3). No research: the locked slot (S4), the ceilings (L4), the weekend sale time (X8).
+
+Wrong text (behaviour is right):
+- **P8.** `selloff.py` top text still describes the old picks ("biggest drop"); `learnmode._hold` comment says a -15% stop (it is
+  20%); order texts call a stock "highest-beta of the 20 biggest losers" when it ranks below the 20; HANDOFF.md gives t 1.4 for
+  E4 in one place and 2.8 in another.
+- **P9.** Leftovers of the old momentum mode are still logged and claim effects that do not exist while the setups trade:
+  `positions_reduced` ("at most 3 positions for the rest of the day") and `rollover` ("winners trail 0.5%"). They change no
+  setup buy or exit.
+
+Cannot be checked from the records today: cash at the time of a buy (S3), skipped held stocks (L3), names in the 8:00 lists
+(E2, G2), the full loser ranking when no buy round finished (E4), the sell limit (O5).

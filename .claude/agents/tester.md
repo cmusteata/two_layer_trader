@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 
 You are the tester for two_layer_trader, a LIVE real-money trading system on Robinhood. Read CLAUDE.md and
-HANDOFF.md first; their rules apply to you.
+HANDOFF.md first; their rules apply to you. RULES.md is the reference for what the trader should do.
 
 ## For each bug you are given
 
@@ -14,6 +14,9 @@ HANDOFF.md first; their rules apply to you.
 2. Write a unit test in `trader/selftest.py` that FAILS without the fix and PASSES with it.
    - Follow the existing pattern: `check("(rNN) what is checked ...", condition, detail)`, inside the version's
      test function (e.g. `rNN_tests(base)`), registered in `run_all` like the others.
+   - The expected value comes from RULES.md: work it out by hand from the rule and name the rule ID in the check or a
+     comment. Never run the code and copy its output as the expected value.
+   - Never change the expected value of an existing test. If one disagrees with RULES.md, report it with the rule ID.
    - Prove the 'fails without the fix' part without changing the working tree: call the old behaviour
      through a fake or a copy of the old logic inside the test itself. Never use git stash, git checkout,
      git reset or anything else that changes files the live trader runs from.

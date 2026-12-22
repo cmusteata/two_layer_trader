@@ -103,12 +103,22 @@ BY_EKIND = {**{s.EKIND: s for s in SETUPS.values()}, _Manual.EKIND: _Manual}
 POLICY = {s.EKIND: s.POLICY for s in SETUPS.values()}
 
 
+# (r154, user 2026-12-22, RULES.md G0) Paused setups never buy, whatever the config says. Exits and stops of a position
+# they still hold keep working (BY_EKIND). SLOTS stays as it is.
+PAUSED = {"gapdown"}
+PAUSED_SINCE = {"gapdown": "2026-12-22"}
+
+
 def enabled(cfg) -> list[str]:
     m = (cfg or {}).get("management") or {}
     if m.get("entry_mode") == "playbook":
         return []
     names = m.get("setups") or DEFAULT
-    return [n for n in names if n in SETUPS]
+    return [n for n in names if n in SETUPS and n not in PAUSED]
+
+
+def paused_text(n: str) -> str:
+    return f"PAUSED since {PAUSED_SINCE.get(n, '?')}: no buys; exits and stops of an open position keep working"
 
 
 def slots(cfg) -> int:

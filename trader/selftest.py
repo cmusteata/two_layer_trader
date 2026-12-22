@@ -2860,6 +2860,20 @@ def guard_tests(base):
     LM.GUARD_FILE().unlink(missing_ok=True)
 
 
+def _gapdown_on(fn):
+    """(r154) The gap-down setup is paused live (RULES.md G0); its own tests run with the pause switched off."""
+    def run(base):
+        from . import setups as SU
+        saved = set(SU.PAUSED)
+        SU.PAUSED.clear()
+        try:
+            return fn(base)
+        finally:
+            SU.PAUSED.update(saved)
+    return run
+
+
+@_gapdown_on
 def gapdown_tests(base):
     """(r99) Market gap-down setup: list, signal, picks, buy window, regular hours only, hold to the close."""
     from . import learnmode as LM, learnshadow as LS, gapdown as GD
@@ -3109,6 +3123,7 @@ def gapdown_tests(base):
         f.unlink(missing_ok=True)
 
 
+@_gapdown_on
 def calendar_tests(base):
     """(r102) NYSE calendar: holidays (no trading), 13:00 early closes (close-relative rules move 3 hours earlier)."""
     from . import common as C, learnmode as LM, learnshadow as LS, selloff as SO
@@ -3200,6 +3215,7 @@ def calendar_tests(base):
           and pos["V1"]["ekind"] == "selloff", str((gd, mid, so, gd_sold, CB.orders)))
 
 
+@_gapdown_on
 def selloff_tests(base):
     """(r101) Sell-off reversal setup running beside the gap-down setup."""
     from . import learnmode as LM, learnshadow as LS, selloff as SO, setups as SU
@@ -4784,6 +4800,114 @@ def r150_tests(base):
           str((bought, asked[1:], skips[-1:])))
 
 
+def r154_tests(base):
+    """(r154, user 2026-12-22) RULES.md G0: gap-down is paused; sell-off trades on; an open gap-down position is still sold."""
+    import contextlib
+    import io
+    from . import __main__ as MN, learnmode as LM, learnshadow as LS, setups as SU
+    from .common import JOURNAL as _J
+    print(chr(10) + "Gap-down paused (r154):")
+    ny = _ZoneInfo("America/New_York")
+    clock, when = {"t": 0.0}, {"t": None}
+
+    def at(d, h, m):
+        when["t"] = dt.datetime(2026, 12, d, h, m, tzinfo=ny)          # 12-15 is a Tuesday
+        clock["t"] = when["t"].timestamp()
+
+    def clean():
+        for f in (LM.STATE_FILE, LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+            f.unlink(missing_ok=True)
+
+    cfg = copy.deepcopy(base)
+    cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
+    cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown",
+                         "setups": ["gapdown", "selloff"]}             # the config asks for both
+    cfg["limits"] = {**cfg["limits"], "max_position_usd": 1e9, "max_total_usd": 1e9}
+    vol = {"V1": 8.0, "V2": 7.0, "V3": 6.0, "V4": 5.0}
+    liquid = ["L1", "L2", "L3", "L4", "L5", "L6", "L7"]
+
+    class B(PaperBroker):
+        orders = []
+
+        def prev_close(self, t):
+            return 600.0 if t == "SPY" else 20.0
+
+        def spread_pct(self, t):
+            return 0.001
+
+        def place_order(self, t, side, qty, limit, session="regular"):
+            B.orders.append((t, side, when["t"].strftime("%H:%M")))
+            return super().place_order(t, side, qty, limit, session)
+
+    def trader(px):
+        clean()
+        B.orders = []
+        b_ = B(5000.0, Prices(px))
+        t = LM.LearnTrader(cfg, b_, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                           clock=lambda: clock["t"], et_now=lambda: when["t"])
+        t.gd_ranges_loader = lambda syms: vol
+        t.so_liquid_loader = lambda syms: liquid
+        t.so_beta_loader = lambda syms: {x: 1.0 + i_ / 10 for i_, x in enumerate(liquid)}
+        t.overnight_reader = lambda: None
+        t.gd_pool_fetch = lambda: fetched.append(1) or []
+        return b_, t
+
+    fetched = []
+    check("(r154, G0) enabled setups: sell-off only, also when the config names gap-down; the slot stays 1/23 of the account",
+          SU.enabled(cfg) == ["selloff"] and SU.enabled({}) == ["selloff"]
+          and SU.enabled({"management": {"setups": ["gapdown"]}}) == [] and SU.SLOTS == 23, str(SU.enabled(cfg)))
+    n0 = len(_J.read_text().splitlines()) if _J.exists() else 0
+    b, t_ = trader({"SPY": 600.0, **{x: 20.0 for x in list(vol) + liquid}})
+    at(15, 8, 5)
+    t_.tick("premarket", [])
+    b.prices.px.update({"SPY": 591.0, "V1": 19.0, "V2": 19.0, "V3": 19.0, "V4": 19.0})     # SPY opens -1.5%, stocks -5%
+    for m in range(30, 40):
+        at(15, 9, m)
+        t_.tick("regular", [])
+    morning = list(B.orders)
+    ev = [json.loads(x).get("event") for x in _J.read_text().splitlines()[n0:]]
+    check("(r154, G0) SPY opens -1.5% and 4 volatile stocks gap -5%: no gap-down order, list or signal from 9:30 to 9:39",
+          not morning and not [e for e in ev if str(e).startswith("gapdown")], str((morning, ev[-5:])))
+    b.prices.px.update({x: 18.0 + i_ / 10 for i_, x in enumerate(liquid)})
+    at(15, 15, 50)
+    t_.tick("regular", [])
+    # by hand from E4: all 7 are among the 20 biggest losers, so the 5 highest betas: L7, L6, L5, L4, L3
+    check("(r154, E4) the same day at 15:50 the sell-off setup still buys its 5 picks (highest beta first)",
+          B.orders == [(x, "buy", "15:50") for x in ("L7", "L6", "L5", "L4", "L3")], str(B.orders))
+    at(15, 16, 31)
+    t_.tick("afterhours", [])
+    check("(r154) the daily member list, which the sell-off list needs, is still refreshed after 16:30", len(fetched) == 1,
+          str(fetched))
+    held = {}
+    for lab, px_, hm in (("time", 20.5, (15, 55)), ("stop", 17.9, (11, 0))):
+        b, t_ = trader({"SPY": 600.0, "V1": 20.0, **{x: 20.0 for x in liquid}})
+        at(15, 9, 36)
+        b.quotes(["V1"])                                               # the paper broker fills only at a quote it has read
+        assert b.place_order("V1", "buy", 10, 20.0).ok and b.positions()["V1"].qty == 10       # the shares are held
+        t_.state["positions"]["V1"] = {"entry": 20.0, "at": clock["t"], "kind": "gap-down", "qty": 10, "filled": True,
+                                       "cost_confirmed": True, "entry_context": {"features": {}, "levels": {}},
+                                       "last_assess": 0, "id": "V1-1", "ekind": "gapdown", "policy": "gd_close"}
+        B.orders = []
+        at(15, 10, 0)
+        t_.tick("regular", [])
+        early = list(B.orders)
+        b.prices.px["V1"] = px_
+        at(15, *hm)
+        t_.tick("regular", [])
+        held[lab] = (early, list(B.orders))
+    check("(r154, X6/X7) a gap-down position open when the setup is paused is still sold: at 15:55, and at once at -10.5%",
+          held == {"time": ([], [("V1", "sell", "15:55")]), "stop": ([], [("V1", "sell", "11:00")])}, str(held))
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        MN._playbook_banner(cfg, 5000.0)
+    et, bn = MN.entries_text(cfg, True, True), [x for x in buf.getvalue().splitlines() if "gap-down day (" in x]
+    check("(r154) banner and `started` line: sell-off live, gap-down shown as paused since 2026-12-22",
+          len(bn) == 1 and "PAUSED since 2026-12-22" in bn[0] and et.startswith("setups selloff:")
+          and "gapdown PAUSED since 2026-12-22" in et, str((bn, et)))
+    clean()
+
+
+@_gapdown_on
 def r149_tests(base):
     """(r149) 12-10: rejected/throttled quote batches, throttled buys, a false account guard, a sold stock adopted back."""
     import asyncio
@@ -5283,6 +5407,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     from . import gapdown as _gd_mod                   # (r151) the setups' 8:00 lists: never Yahoo in self-tests
     _gd_mod.yahoo_ranges = lambda syms: {}             # (they downloaded ~1,500 stocks per tick: 4 of 5 minutes)
     _so_mod.yahoo_liquid = lambda syms: []
+    _gd_mod.wikipedia_pool = lambda: []                # (r154) the daily member list: never Wikipedia in self-tests
     import yfinance as _yf                             # (r151) any other Yahoo download is recorded, not made
     _yf_calls = []
     import traceback as _tb
@@ -5338,6 +5463,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     r150_tests(base)
     r152_tests(base)
     r153_tests(base)
+    r154_tests(base)
     rally_tests()
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")

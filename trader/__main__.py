@@ -622,8 +622,7 @@ def cmd_go(code: bool = True, restart: bool = True):
     say(4, "Starting live autopilot in the background...")
     os.environ["TRADER_MODE"] = "live"
     cmd_start(True, code=code, auto=True, learn=True)
-    from . import setups as _SU
-    print("\nLive setups:\n" + "\n".join(f"  - {v}" for v in _SU.LABEL.values()))
+    print("\nLive setups:\n" + setup_lines())
     print("  python -m trader        status")
     print("  python -m trader stop   stop")
     print("  python -m trader restart  restart (after a new build)")
@@ -1096,7 +1095,9 @@ def cmd_dashboard():
             _tr = [json.loads(x) for x in open(_lm.TRADES_FILE) if x.strip()]
         except OSError:
             pass
-        for _n in _en:
+        for _n in _en + sorted(_su.PAUSED):
+            if _n in _su.PAUSED:
+                print(f"  {_n:8} {_su.paused_text(_n)}")
             _k = _su.SETUPS[_n].EKIND
             _t = [x for x in _tr if x.get("ekind") == _k]
             _o = [s_ for s_, p_ in _pos.items() if p_.get("ekind") == _k]
@@ -1285,10 +1286,11 @@ def entries_text(cfg, learn, auto) -> str:
     if learn:
         m = (cfg or {}).get("management") or {}
         from . import setups as SU
-        if m.get("exit_mode", "policy") == "policy" and m.get("entry_mode", "gapdown") != "playbook" and SU.enabled(cfg):
+        if m.get("exit_mode", "policy") == "policy" and m.get("entry_mode", "gapdown") != "playbook" and (SU.enabled(cfg) or SU.PAUSED):
             # (r153) the tested setups trade (learnmode tick -> _run_setups): their size rule, not the momentum one
-            return (f"setups {', '.join(SU.enabled(cfg))}: 1/{SU.slots(cfg)} of the account per pick, "
-                    f"whole shares rounded down, at least 1")
+            return (f"setups {', '.join(SU.enabled(cfg)) or 'none'}: 1/{SU.slots(cfg)} of the account per pick, "
+                    f"whole shares rounded down, at least 1"
+                    + "".join(f"; {n} {SU.paused_text(n)}" for n in sorted(SU.PAUSED)))
         from .learnmode import allowed_stocks, shares_per_position
         k = shares_per_position()[0]
         return f"learning mode ({k} share{'s' if k > 1 else ''} per new position, up to {allowed_stocks(cfg)} stocks)"
@@ -1324,14 +1326,20 @@ def _connect(cfg, live, attempts=3):
             time.sleep(wait)
 
 
+def setup_lines() -> str:
+    """The setups that trade, then the paused ones (r154)."""
+    from . import setups as SU
+    live = [f"  - {SU.LABEL[n]}" for n in SU.LABEL if n not in SU.PAUSED]
+    return "\n".join(live + [f"  - {SU.paused_text(n)} - {SU.LABEL[n]}" for n in SU.LABEL if n in SU.PAUSED])
+
+
 def _playbook_banner(cfg, eq):
     """(r115) Feed header in playbook mode: only the rules that trade now."""
     from . import setups as SU, learnmode as LM
     print(f"Account ${eq:,.2f}" if eq else "Account value: not read yet")
     print(f"Live buys (regular hours only), each 1/{SU.slots(cfg)} of the trading account, whole shares rounded down, "
           f"at least 1:")
-    for n in SU.LABEL:
-        print(f"  - {SU.LABEL[n]}")
+    print(setup_lines())
     print("Stops: gap-down -10% (sold at 15:55 anyway); sell-off and manual/transferred positions -20% of the average cost.")
     print(f"Crash breakers: no setup buys after -{LM.GUARD_DAY_PCT:.0f}% in a day, or {LM.GUARD_PEAK_PCT:.0f}% under the "
           "peak (until `python -m trader resume`). Stops and exits always run.")

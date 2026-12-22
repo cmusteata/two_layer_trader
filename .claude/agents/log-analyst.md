@@ -1,6 +1,6 @@
 ---
 name: log-analyst
-description: Reads the trader's logs and state after the close and reports anything unusual. Read-only. Use daily after market close or when something looks off.
+description: Audits a trading day - recalculates every trade, signal and skipped trade from RULES.md, compares it with the live records, and reports anything unusual. Read-only. Use daily after market close or when something looks off.
 tools: Read, Grep, Glob
 model: sonnet
 ---
@@ -26,8 +26,9 @@ Not used by the live trader any more: `logs/`, `state.json` in the repo root, an
 
 1. HARD FIRST STEP, before opening, counting or searching ANY file in `data/` (or heartbeat/run_info): read the
    rules. Read CLAUDE.md's "## Working agreement" section (Grep `-n` for `^## Working agreement` in CLAUDE.md, then
-   Read from that line up to the next `## ` heading) and HANDOFF.md's "## Current state" section (same way). Only
-   then go on. List these two reads first in your "Reading volume".
+   Read from that line up to the next `## ` heading), HANDOFF.md's "## Current state" section (same way), and
+   RULES.md (whole; it is the reference for the audit below). Only then go on. List these three reads first in your
+   "Reading volume".
 
    Date: use the date you are given, or today's date. Journal times are UTC: the ET trading day (9:30-16:00 ET)
    is `T14:30`-`T21:00` UTC in winter (EST) and `T13:30`-`T20:00` in summer (EDT).
@@ -49,8 +50,40 @@ Not used by the live trader any more: `logs/`, `state.json` in the repo root, an
       usually ~250 lines), and look in what you read for `Traceback`, `Error`, `Exception`, `WARNING`, `FAILED`.
    Tracebacks appear only in this file.
 4. `learn_state.json`, `guard.json`, `heartbeat.json`, `run_info.json`: small, read them whole.
-5. Version check: read only the top entry of `CHANGELOG.md` (Read with `limit: 15`) and compare its version with
-   `run_info.json` and the `started` events.
+   They describe NOW: for a past date use the journal of that date instead.
+5. Version check: Grep `^## r` in `CHANGELOG.md` with `head_limit: 1` for the newest version and compare it with
+   `run_info.json` and the `started` events. For a past date, the version that ran is in the last `started` event
+   before that day's open. Do not read changelog entries, code or tests: they explain what the trader did, and you
+   must work out what it SHOULD have done on your own.
+6. Orders are long lines because of the broker's raw reply. Read them without it: Grep with `-o`, `-n` and
+   `head_limit: 0`, pattern
+   `"ts": "<date>[^"]*", "event": "ORDER (sent|FAILED)", "ticker": "[^"]*", "side": "buy", "qty": [0-9.]+, "limit": [0-9.]+, "size": "[^"]*"`
+   (and the same with `"side": "sell", "qty": [0-9.]+` for sales; the `why` field in a second Grep if you need it).
+
+## The audit: expected against actual (the main job)
+
+For EVERY trade, signal and skipped trade of the day, work out the expected result from RULES.md and compare it with
+what happened. One rule at a time, all rows of RULES.md:
+
+1. Collect the facts: signals, every buy order (sent AND failed), every skipped or waiting buy, every sale, the open
+   positions with their entry dates, every guard event.
+2. For each one calculate the expected result yourself from the numbers in the record (prices, percentages, slot, dates,
+   times) with the rule's "Check from the records" column. Write the calculation down before you look at how the trader
+   explains it. Do the arithmetic for each order; do not check a few and assume the rest.
+3. Compare with the actual result. The trader's own words (`why`, `size`, `effect`, `note`, `rule`) are claims, not
+   proof: a line that says it followed a rule can still have the wrong number. Use the numbers in them as input, never
+   their conclusion.
+4. Check also what is NOT there: a signal without orders, a position past its sale day, a missing daily event.
+5. If the records do not hold what you need, report the rule as "can't be checked from the logs" and name the missing
+   field. That is a finding too.
+6. A rule with a later "Since" than the version that ran: still compare, and mark the finding "older than the rule".
+   The gap-down setup is paused since 2026-12-22 (RULES.md G0, from version r154): no gap-down list, signal or buy is
+   expected on days run by r154 or later, so their absence is right and any gap-down buy is a finding. For days run by
+   an earlier version, audit G1-G5 as usual.
+7. Problems already listed in RULES.md (P numbers): report them only if the day's records show them happening.
+
+Same mismatch on many orders: one finding with the total ("N of M orders"), and list every order concerned with its
+line number, expected and actual. Never write "for example" or "and others" instead of the list.
 
 ## What to look for
 
@@ -64,9 +97,7 @@ Not used by the live trader any more: `logs/`, `state.json` in the repo root, an
 - Runs and heartbeat: `started`/`stopped` events during regular hours (who stopped it: the `by` field), a
   heartbeat older than a few minutes while it should be running, a `CRASHED` event, and whether the running
   version matches the top of CHANGELOG.md.
-- Anything that differs from the rules in CLAUDE.md and HANDOFF.md, for example a trade outside regular hours,
-  a position size other than 1/23 of the account (whole shares rounded down since r153, at least 1), more picks than the setup allows,
-  or a sell-off pick that doesn't trade 24 hours.
+- Anything that differs from RULES.md (the audit above) or from the working agreement in CLAUDE.md.
 
 ## Rules
 
@@ -80,8 +111,13 @@ Not used by the live trader any more: `logs/`, `state.json` in the repo root, an
 ## Your reply
 
 A short report:
+- Audit table, first: | Rule (ID and words) | Expected (with the calculation) | Actual | Evidence (file:line) |, one row per
+  mismatch, most serious first. Orders that really filled before orders that failed.
+- Can't be checked from the logs: rule ID and the missing field.
+- Checked and right: rule IDs with the number of cases checked.
 - What ran: the trader version, start/stop times, the setups that fired, orders placed and filled, positions at the close.
 - What looked normal.
 - What looked wrong: each item with its file and line number, and why it matters.
 - What you recommend the user check.
-If everything was normal, say so clearly in the first line: "Everything was normal today."
+If everything was normal and every rule that could be checked matched, say so clearly in the first line: "Everything was
+normal today."
