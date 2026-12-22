@@ -1,10 +1,12 @@
 """(r101) Market sell-off reversal setup (multi-day; buys in regular hours only).
 
-On a day SPY is down <= SPY_DAY_MAX vs the previous close near the close, buy at 15:50-15:57 the N_PICKS liquid
-S&P 1500 stocks (20-day average dollar volume >= MIN_DOLLAR_VOL, price >= MIN_PRICE) with the biggest drop on the
-day; sell them at the close HOLD_DAYS trading days later. Stop at -STOP_PCT (crash protection).
+On a day SPY is down <= SPY_DAY_MAX vs the previous close near the close: of the TOP_LOSERS liquid S&P 1500 stocks (20-day
+average dollar volume >= MIN_DOLLAR_VOL, price >= MIN_PRICE, traded 24 hours at Robinhood) with the biggest drop on the day,
+buy at 15:50-15:57 the N_PICKS with the highest beta. Sell at the close HOLD_DAYS trading days later, or on day EXT_DAYS if
+SPY is then under its level at the buy; all at the close of a day SPY is up RALLY_SELL_PCT or more. Stop at -STOP_PCT.
+RULES.md (S, L, E, X) is the reference.
 
-Evidence (data/research/edges.py, edges2.py; 3 years of daily bars, S&P 1500, per signal day, 0.2% costs):
+Evidence for the first version, the 5 biggest losers without beta (data/research/edges.py, edges2.py; 3 years of daily bars, S&P 1500, per signal day, 0.2% costs):
 SPY <= -1.0%: 69 days +2.68%/signal (t=3.1), halves +2.34/+3.00, every year positive (2024 +2.8, 2025 +2.3,
 2026 +3.1); vs all liquid stocks over the same 5 days +2.0%. SPY <= -1.5%: +4.1%; <= -2%: +5.3%. Large caps only
 (>= $100M/day): +3.3% (t=2.9). First day of each sell-off only (20 episodes): +2.75% (t=1.9).
@@ -32,14 +34,14 @@ EXT_DAYS = 10                # (r121) hold to day 10 if SPY is below its entry l
 SELL_FROM = 15 * 60 + 50     # sold near the close of the last day
 STOP_PCT = 20.0             # (r104, was 15) replay: none +2.68%, -20% +2.70% (worst day -11.6%), -15% +2.44%, -10% +2.00%
 SPREAD_CAP = 0.006
-# (r137, user's exception to the t >= 2 rule; data/research/review/user_beta_tp.out, rally_exit.out)
+# (r137) data/research/review/r137_retest.out, 1993-2026, 1,066 signals; the rally exit is the user's exception (t 1.5)
 TOP_LOSERS = 20             # picks: the N_PICKS highest-beta stocks among the TOP_LOSERS biggest liquid losers
-                            # (pooled 224 signals: +0.58%/signal vs the 5 biggest losers, t 1.4, both sets positive)
+                            # (+0.53%/signal vs the 5 biggest losers, t 2.9, all four periods positive)
 MIN_COVERAGE = 0.9           # (r149) decide only with fresh quotes for >= 90% of the liquid list
 QUOTE_KEEP_S = 90            # (r155) a quote of the list is used for the ranking at most this long after it was read
 FRESH_S = 10                 # (r155) a buy needs a price read at most this long ago; older: read again first
 RALLY_SELL_PCT = 3.0        # sell every sell-off position at the close when SPY is up >= 3% on the day
-                            # (+0.53%/signal, t 1.6, both halves positive; selling on +1..2% days lost, t -1.6..-2.2)
+                            # (+0.22%/signal given the beta picks, t 1.5; selling on +1..2% days lost, t -1.6..-2.2)
 
 
 def market_ok(spy_day: float | None) -> bool:
@@ -250,7 +252,7 @@ def beta_record(t, order: list, chg: dict, spy_day: float, bought: list, px: dic
         log("selloff_beta", spy_day=round(spy_day, 2), bought=list(bought), high_beta_alt=alt,
             alt_px={s_: px.get(s_) for s_ in alt},
             top20=[{"s": r[0], "day": r[1], "beta": r[2], "own": r[3]} for r in rows],
-            source=src, note="r137: the picks are the highest-beta of the top 20 losers (user's choice)")
+            source=src, note="r137: the picks are the highest-beta of the top 20 losers")
     except Exception as e:
         log("selloff_beta_error", error=repr(e)[:160])
 
@@ -341,7 +343,7 @@ def _fresh_price(t, keep: dict, s: str, following: list) -> tuple[float | None, 
 
 def run(t, session) -> None:
     """Entry step, called every loop by LearnTrader (t)."""
-    from .common import log
+    from .common import log, record
     from . import gapdown as GD
     from .common import close_clock
     from .learnmode import cycle_of
@@ -369,6 +371,7 @@ def run(t, session) -> None:
         log("selloff_list", stocks=len(liq), betas=len(betas), not_24h=len(dropped), not_24h_unknown=len(unknown),
             rule=f"bought at 15:50 only if SPY is down <= {SPY_DAY_MAX}% on the day: the {N_PICKS} highest-beta "
                  f"of the {TOP_LOSERS} biggest losers")
+        record("selloff_list", names=liq, betas=betas, not_24h=dropped, unknown_24h=unknown)      # (r160) for the audit
         t._save()
     if session != "regular" or st.get("done") or not (BUY_FROM <= hm_c < BUY_UNTIL):
         return
@@ -417,6 +420,8 @@ def run(t, session) -> None:
             log("selloff_error", error=("betas at 15:50: " + repr(e))[:160])
     order = beta_order(losers, betas)
     st["order"], st["chg"] = order, {s: round(chg[s], 4) for s in order}
+    record("selloff_ranking", spy_day=round(spy_day, 3), quotes=have, of=len(syms), buy_order=order[:TOP_LOSERS + 5],
+           losers=[[s, round(chg[s], 3), betas.get(s)] for s in losers])         # (r160) also when no buy round finishes
     if not st.get("signal_logged"):
         log("selloff_signal", spy_day=round(spy_day, 2), first=[f"{s} {chg[s]:+.1f}%" for s in losers[:8]],
             picks_by_beta=[f"{s} beta {betas[s]:.2f} {chg[s]:+.1f}%" for s in order[:N_PICKS] if s in betas])
@@ -453,6 +458,9 @@ def _buy_picks(t, session, st, q, spy_day, hm_c, keep) -> None:
                 bought.append(s)
                 log("handover", ticker=s, to=EKIND, day_pct=round(chg[s], 2), entry=held.get("entry"),
                     effect=f"kept {HOLD_DAYS} trading days as a sell-off pick; not sold at 15:55")
+            elif s not in st.setdefault("held_logged", []):
+                st["held_logged"].append(s)            # (r160) for the audit of rule L3
+                log("selloff_skip", ticker=s, reason=f"already held ({held.get('ekind')})", effect="the next pick is bought instead")
             continue                                   # otherwise held: take the next pick
         if not all_day_ok(t, s):
             continue                                   # (r150) not tradable 24 hours: the next pick
@@ -471,7 +479,9 @@ def _buy_picks(t, session, st, q, spy_day, hm_c, keep) -> None:
         t._buy_throttled = t._buys_held = False
         if t._buy_now(s, px, session, EKIND,
                       f"market sell-off day (SPY {spy_day:+.2f}%): {s} {chg[s]:+.2f}% today"
-                      + (f", beta {betas[s]:.2f} (highest-beta of the {TOP_LOSERS} biggest losers)" if s in betas else "")
+                      + (f", beta {betas[s]:.2f}" if s in betas else "")
+                      + (f" (highest-beta of the {TOP_LOSERS} biggest losers)" if s in betas and i_ < TOP_LOSERS
+                         else "" if i_ < TOP_LOSERS else f" (not among the {TOP_LOSERS} biggest losers: next in line)")
                       + f", hold {HOLD_DAYS} days",
                       None, SPREAD_CAP):
             if s in t.state["positions"]:

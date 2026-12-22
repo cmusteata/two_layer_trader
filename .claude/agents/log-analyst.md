@@ -16,6 +16,7 @@ You are the log analyst for two_layer_trader, a LIVE real-money trading system o
 | `data/live/learn_state.json` | Live state: open positions, today's picks, sell-off (`so`) and gap-down (`gd`) state, `rally_day`, `login_warned` | ~60 KB |
 | `data/live/guard.json` | Account guard for the day: `day`, `start` equity, `day_halted`, `peak` | tiny |
 | `data/live/learn_trades.jsonl` | One record per trade (open/closed, entry, exit, qty, why) | ~0.5 MB |
+| `data/live/lists.jsonl` | Since r160: `selloff_list` (names, betas), `gapdown_list` (names, ranges), `selloff_ranking` (every loser with day % and beta, the buy order); one long JSON line each, `ts` in UTC. Grep the date and the list name first | large lines |
 | `heartbeat.json` (repo root) | Last heartbeat: `ts` (epoch seconds), `pid`, start time | tiny |
 | `run_info.json` (repo root) | Running version, start time, mode | tiny |
 
@@ -36,8 +37,8 @@ Not used by the live trader any more: `logs/`, `state.json` in the repo root, an
    (a normal day is ~300 lines, ~50 KB). Then Grep for the problems first (with `-n`), each limited to that date:
    - errors: `"event": "(error|CRASHED|setup_error|gapdown_error|rally_error|guard_error|bars_error|macro_error|overnight_error|review_error|explain_error|analyst_error|context_error)"`
    - orders and fills: `"event": "(ORDER sent|ORDER FAILED|TRADE closed|fill_cost|buy_partial|buy_unfilled|buy_skipped|buy_blocked|sell_skipped|sell_cancelled|sell_pending|exit_price_estimated)"`
-   - risk triggers: `"event": "(ACCOUNT_GUARD|CLOSE_ALL|close_all_done|buys_stopped|buys_limited|buy_paused|stop_moved|stop_hardened|rally_day|positions_reduced)"`
-   - signals: `"event": "(selloff_signal|selloff_no_signal|gapdown_signal|gapdown_no_signal|selloff_list|gapdown_list)"`
+   - risk triggers: `"event": "(ACCOUNT_GUARD|CLOSE_ALL|close_all_done|buys_stopped|buys_limited|buy_paused|stop_moved|stop_hardened|rally_day)"`
+   - signals: `"event": "(selloff_signal|selloff_no_signal|selloff_skip|gapdown_signal|gapdown_no_signal|gapdown_skip|selloff_list|gapdown_list)"`
    - data and connection: `"event": "(stale_quote|price_missing_at_start|symbol_no_data|connection_lost|reconnect_failed|reconnected|throttled|login_expiring|login_needed)"`
    - runs: `"event": "(started|stopped|startup|session|new_day)"`
    Then read only the lines you need with Read `offset`/`limit` (at most 300 lines per call).

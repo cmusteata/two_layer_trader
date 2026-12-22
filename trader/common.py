@@ -247,6 +247,16 @@ def write_json(path: Path, data) -> None:
             pass
 
 
+def record(kind: str, **fields) -> None:
+    """(r160) Long daily lists for the audit (names in the 8:00 lists, the full loser ranking): data/<mode>/lists.jsonl, not
+    printed. Never stops anything: an error is dropped."""
+    try:
+        with open(JOURNAL.with_name("lists.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": now().isoformat(timespec="seconds"), "list": kind, **fields}, default=str) + "\n")
+    except Exception:
+        pass
+
+
 def log(event: str, **fields) -> None:
     """One line per decision/order in logs/journal.jsonl, also printed."""
     JOURNAL.parent.mkdir(parents=True, exist_ok=True)

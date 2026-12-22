@@ -1,5 +1,8 @@
 # Changelog
 
+## r160 (2026-12-22)
+Texts and records only, no trading rule changed (P8, P9 of RULES.md, user). Texts: the description at the top of `selloff.py` names the current picks and exits; the evidence for the beta picks is one number everywhere (+0.53%/signal, t 2.9, 1,066 signals); an order for loser number 21 or later no longer says "of the 20 biggest losers". No longer logged while only the setups trade: `rollover` and `positions_reduced` (old momentum mode, no effect on setups). New records for the daily audit: `cash` on buy orders (S3), `limit` and `bid` on sell orders (O5), `selloff_skip` / `gapdown_skip` "already held" (L3), and the new file `data/<mode>/lists.jsonl` with the names of the 8:00 lists (E2, G2) and the full loser ranking, also when no buy goes through (E4). RULES.md: results of the P4 and P7 research (no number changes); both breakers have been reached on the longer history (B1 twice, B2 10 times, 1994-2026); P14 added (deposits). Tests: 10 new.
+
 ## r159 (2026-12-22)
 Open problems of RULES.md (user decisions 12-22). S4/P13: the slot is locked when the first pick of a signal is bought (or handed over); before, after a signal that bought one stock it could still grow. O1: spread unknown = the quote is read once more, still unknown = next pick; it used to be bought. A rate limit on that reading: same pick on the next loop, now also in the gap-down setup (O2). E3/X5: a gap-down pick whose 24-hour status is not confirmed is not handed over but sold that day. Written down and tested, code unchanged: X2 (SPY's price or entry level unknown on day 5: sold, P12) and X6/X7 (unsold at 16:00: sold after hours, P5). The new tests fail on r158.
 

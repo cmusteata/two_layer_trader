@@ -5897,6 +5897,55 @@ def worked_example_tests(base):
         w = World(); w.losers(["L1"]); w.spy(594.0).morning("11-27").at("11-27", "12:49"); got = [w.orders("buy")]; w.at("11-27", "12:50")
         ex("H3", "Thanksgiving: market closed; the 13:00 close after it: bought at 12:50, not at 12:49",
            [current_session(dt.datetime(2026, 11, 26, 11, 0, tzinfo=ny))] + got + [w.orders("buy")], [None, [], [("L1", 10, "11-27 12:50")]])
+
+        # ---- (r160) what the audit reads: records only, no rule
+        from .common import JOURNAL as _J
+        lists = _J.with_name("lists.jsonl")
+
+        def recs(f, **want):
+            rows = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines()] if f.exists() else []
+            return [r_ for r_ in rows if all(r_.get(k_) == v_ for k_, v_ in want.items())]
+
+        def fresh():
+            _J.unlink(missing_ok=True); lists.unlink(missing_ok=True)
+            return World()
+        w = fresh(); w.hold("L2", 10, 100.0, "12-07"); w.signal("12-08", five); w.at("12-08", "15:50:20")
+        buys = recs(_J, event="ORDER sent", side="buy")                             # 10 shares at $100 = 1,000 less each time
+        check("(r160, S3) every buy order names the cash before it: 23,000, 22,000, 21,000, 20,000",
+              [b_.get("cash") for b_ in buys] == [23000.0, 22000.0, 21000.0, 20000.0], str([b_.get("cash") for b_ in buys]))
+        sk = recs(_J, event="selloff_skip", ticker="L2")
+        check("(r160, L3) a pick already held: one selloff_skip line, not one per loop",
+              len(sk) == 1 and "already held" in sk[0]["reason"], str(sk))
+        got = recs(lists, list="selloff_list")
+        check("(r160, E2) the names of the 8:00 sell-off list are kept", [r_["names"] for r_ in got] == [five], str(got)[:200])
+        w = fresh(); w.b.reject = {s_: "not allowed" for s_ in many}; w.signal("12-08", many)
+        got = recs(lists, list="selloff_ranking")
+        check("(r160, E4) the full ranking (all 25 losers, day %, beta) is kept although no buy went through",
+              len(got) == 1 and sorted(r_[0] for r_ in got[0]["losers"]) == sorted(many) and got[0]["losers"][0][1] == -10.0
+              and not w.bought(), str(got)[:300])
+        why = {r_["ticker"]: r_["why"] for r_ in recs(_J, event="ORDER FAILED")}
+        check("(r160, P8) the order text says 'of the 20 biggest losers' only for the 20; number 21 is 'next in line'",
+              "highest-beta of the 20" in why.get("L1", "") and "highest-beta" not in why.get("L21", "highest-beta")
+              and "next in line" in why.get("L21", ""), str([why.get("L1"), why.get("L21")]))
+        w = fresh(); w.gappers(five); w.hold("L1", 10, 100.0, "12-07"); w.spy(594.0).morning("12-08").at("12-08", "9:35", "9:36")
+        check("(r160, G2/L3) gap-down: the names of the 8:00 list and the skipped held stock are kept",
+              [sorted(r_["ranges"]) for r_ in recs(lists, list="gapdown_list")] == [five]
+              and len(recs(_J, event="gapdown_skip", ticker="L1")) == 1, str(recs(_J, event="gapdown_skip")))
+        w = fresh().hold("L1", 10, 100.0, "12-07"); w.spy(618.0).at("12-08", "15:50")       # SPY +3%: sold; 100 x 0.997 = 99.70
+        got = recs(_J, event="ORDER sent", side="sell")
+        check("(r160, O5) the sell limit is logged: 99.70 at a price of 100, the same as sent to the broker",
+              [r_.get("limit") for r_ in got] == [99.7] and w.b.sent[-1][4] == 99.7, str(got)[:300])
+        for mode in ("gapdown", "playbook"):
+            w = fresh().hold("L1", 10, 100.0, "12-07"); w.t.cfg["management"]["entry_mode"] = mode
+            for q_, p_, tm in ((500.0, 100.0, "10:00"), (520.0, 120.0, "10:30"), (505.0, 101.0, "11:00")):   # +200, then +10
+                w.b.px.update(QQQ=q_, L1=p_); w.at("12-08", tm)
+            got = [len(recs(_J, event=e_)) for e_ in ("rollover", "positions_reduced")]
+            check(f"(r160, P9) QQQ falls back and the day's gain is given back, mode {mode}: "
+                  + ("neither old momentum line is logged" if mode == "gapdown" else "both are still logged"),
+                  got == ([0, 0] if mode == "gapdown" else [1, 1]) and w.t.state["roll"]["on"], str(got))
+        lists.unlink(missing_ok=True); lists.mkdir()                                 # cannot be written
+        w = World(); w.signal("12-08", five); lists.rmdir()
+        check("(r160) the list file cannot be written: the five picks are bought all the same", list(w.bought()) == five, str(w.bought()))
     finally:
         SU.ON_HOLD.clear(); SU.ON_HOLD.update(held)
         for f in (LM.STATE_FILE, LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE):

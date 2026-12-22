@@ -19,7 +19,7 @@ import json
 import math
 import time
 
-from .common import DATA, current_session, log, now, read_json, round_px, write_json
+from .common import DATA, current_session, log, now, read_json, record, round_px, write_json
 from . import playbook as PB
 from . import gapdown as GD
 from . import selloff as SO
@@ -652,10 +652,11 @@ class LearnTrader:
                                         self.clock(), session == "regular", cycle_of(self.clock()))
         if changed:
             st = self.state["roll"]
-            log("rollover" if on else "rollover_over", qqq=(self._px or {}).get("QQQ"), qqq_high=st.get("hi"),
-                qqq_open=st.get("open"),
-                effect=(f"winners up >= {PB.ROLL_MIN_GAIN_PCT}% trail {PB.ROLL_TRAIL_PCT}% under the price; new "
-                        "momentum entries use fast exits") if on else "QQQ made a new high: normal exits")
+            if self._entry_mode() == "playbook":              # (r160) the setups do not use it: not reported
+                log("rollover" if on else "rollover_over", qqq=(self._px or {}).get("QQQ"), qqq_high=st.get("hi"),
+                    qqq_open=st.get("open"),
+                    effect=(f"winners up >= {PB.ROLL_MIN_GAIN_PCT}% trail {PB.ROLL_TRAIL_PCT}% under the price; new "
+                            "momentum entries use fast exits") if on else "QQQ made a new high: normal exits")
             self._save()
         return on
 
@@ -975,7 +976,7 @@ class LearnTrader:
         qty = max(1, min(want, int(cash_now // (px * 1.003))))
         r = self.broker.place_order(sym, "buy", qty, limit, session or "regular")
         log("ORDER " + ("sent" if r.ok else "FAILED"), ticker=sym, side="buy", qty=qty, limit=limit, size=why_q,
-            session=session, why=f"playbook: {why}", note=(r.message or "")[:100])
+            cash=round(cash_now, 2), session=session, why=f"playbook: {why}", note=(r.message or "")[:100])
         if not r.ok:
             if "throttl" in (r.message or "").lower() or "rate limit" in (r.message or "").lower():
                 self._buy_throttled = True             # (r149) not rejected, only rate-limited: no 1-hour backoff
@@ -1862,6 +1863,7 @@ class LearnTrader:
             st_.update({"cycle": cyc, "ranges": {s_: round(ranges[s_], 2) for s_ in vol}, "done": False, "bought": []})
             log("gapdown_list", stocks=len(vol), of=len(ranges), most_volatile=vol[:8],
                 rule=f"20-day range >= {GD.MIN_RANGE_PCT}%; bought only if SPY opens <= {GD.SPY_GAP_MAX}%")
+            record("gapdown_list", ranges=st_["ranges"])         # (r160) the names, for the audit
             self._save()
         if session != "regular" or st_.get("done") or not (GD.ENTRY_FROM <= hm < GD.ENTRY_UNTIL):
             return
@@ -1923,6 +1925,10 @@ class LearnTrader:
                 else:
                     continue
             if s_ in bought or s_ in self.state["positions"]:
+                if s_ not in bought and s_ not in st_.setdefault("held_logged", []):
+                    st_["held_logged"].append(s_)      # (r160) for the audit of rule L3
+                    log("gapdown_skip", ticker=s_, reason=f"already held ({self.state['positions'][s_].get('ekind')})",
+                        effect="the next pick is bought instead")
                 continue
             p_ = px.get(s_)
             if not p_:
@@ -2017,10 +2023,11 @@ class LearnTrader:
         gb = float((self.cfg.get("management") or {}).get("learn_protect_giveback", PROTECT_GIVEBACK))
         if not d.get("stopped") and d["best"] >= mn and total <= d["best"] * (1 - gb):
             d["stopped"] = f"best ${d['best']:+.2f}, now ${total:+.2f}: gave back {gb:.0%}"
-            log("buys_stopped" if not self._playbook() else "positions_reduced",
-                why=f"protecting the day's gains ({d['stopped']})",
-                effect=("no new buys until the next trading day; open positions still managed" if not self._playbook()
-                        else "at most 3 positions for the rest of the day; trading continues"))
+            if not self._playbook() or self._entry_mode() == "playbook":      # (r160) the setups do not use it: not reported
+                log("buys_stopped" if not self._playbook() else "positions_reduced",
+                    why=f"protecting the day's gains ({d['stopped']})",
+                    effect=("no new buys until the next trading day; open positions still managed" if not self._playbook()
+                            else "at most 3 positions for the rest of the day; trading continues"))
         self.state["day"] = d
         return bool(d.get("stopped"))
 
@@ -2228,7 +2235,7 @@ class LearnTrader:
         p["high"] = max(p.get("high", p["entry"]), px)
         if self._playbook() and p.get("ekind") in SU.BY_EKIND:
             # (r99/r101) setup trades exit by their setup's own rule (gap-down: 15:55 + emergency stop;
-            # sell-off: 5 trading days + -15% stop)
+            # sell-off: day 5 or 10, rally exit, -20% stop)
             why = SU.BY_EKIND[p["ekind"]].exit(self, p, px, session)
             if why:
                 self._sell(sym, px, why, session, protective=True)
@@ -2399,8 +2406,8 @@ class LearnTrader:
         else:
             limit = round_px(bid if bid and sp is not None else px * 0.998)   # extended hours: at the bid
         r = self.broker.place_order(sym, "sell", qty, limit, session or "regular")
-        log("ORDER " + ("sent" if r.ok else "FAILED"), ticker=sym, side="sell", qty=qty, session=session,
-            why=why, note=(r.message or "")[:200])
+        log("ORDER " + ("sent" if r.ok else "FAILED"), ticker=sym, side="sell", qty=qty, limit=limit, bid=bid,
+            session=session, why=why, note=(r.message or "")[:200])
         if not r.ok:
             pos_["retry_sell_at"] = self.clock() + 300
             self._save()
