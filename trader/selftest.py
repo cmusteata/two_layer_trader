@@ -2861,15 +2861,15 @@ def guard_tests(base):
 
 
 def _gapdown_on(fn):
-    """(r154) The gap-down setup is paused live (RULES.md G0); its own tests run with the pause switched off."""
+    """(r154) The gap-down setup is on hold live (RULES.md G0); its own tests run with the hold switched off."""
     def run(base):
         from . import setups as SU
-        saved = set(SU.PAUSED)
-        SU.PAUSED.clear()
+        saved = set(SU.ON_HOLD)
+        SU.ON_HOLD.clear()
         try:
             return fn(base)
         finally:
-            SU.PAUSED.update(saved)
+            SU.ON_HOLD.update(saved)
     return run
 
 
@@ -4801,12 +4801,12 @@ def r150_tests(base):
 
 
 def r154_tests(base):
-    """(r154, user 2026-12-22) RULES.md G0: gap-down is paused; sell-off trades on; an open gap-down position is still sold."""
+    """(r154, user 2026-12-22) RULES.md G0: gap-down is on hold; sell-off trades on; an open gap-down position is still sold."""
     import contextlib
     import io
     from . import __main__ as MN, learnmode as LM, learnshadow as LS, setups as SU
     from .common import JOURNAL as _J
-    print(chr(10) + "Gap-down paused (r154):")
+    print(chr(10) + "Gap-down on hold (r154):")
     ny = _ZoneInfo("America/New_York")
     clock, when = {"t": 0.0}, {"t": None}
 
@@ -4895,15 +4895,15 @@ def r154_tests(base):
         at(15, *hm)
         t_.tick("regular", [])
         held[lab] = (early, list(B.orders))
-    check("(r154, X6/X7) a gap-down position open when the setup is paused is still sold: at 15:55, and at once at -10.5%",
+    check("(r154, X6/X7) a gap-down position open when the setup is on hold is still sold: at 15:55, and at once at -10.5%",
           held == {"time": ([], [("V1", "sell", "15:55")]), "stop": ([], [("V1", "sell", "11:00")])}, str(held))
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         MN._playbook_banner(cfg, 5000.0)
     et, bn = MN.entries_text(cfg, True, True), [x for x in buf.getvalue().splitlines() if "gap-down day (" in x]
-    check("(r154) banner and `started` line: sell-off live, gap-down shown as paused since 2026-12-22",
-          len(bn) == 1 and "PAUSED since 2026-12-22" in bn[0] and et.startswith("setups selloff:")
-          and "gapdown PAUSED since 2026-12-22" in et, str((bn, et)))
+    check("(r154) banner and `started` line: sell-off live, gap-down shown as on hold since 2026-12-22",
+          len(bn) == 1 and "ON HOLD since 2026-12-22" in bn[0] and et.startswith("setups selloff:")
+          and "gapdown ON HOLD since 2026-12-22" in et, str((bn, et)))
     clean()
 
 
@@ -5518,6 +5518,362 @@ def r157_tests(base):
         clean()
 
 
+def worked_example_tests(base):
+    """(r158, user) One worked example per rule of RULES.md, through the trader's own loop with a pretend broker. Every
+    expected number is calculated by hand from the rule's text (the sum stands next to it), never taken from the code."""
+    import contextlib
+    import io
+    import re
+    from pathlib import Path as _P
+    from . import gapdown as GD, learnmode as LM, learnshadow as LS, selloff as SO, setups as SU
+    from .brokers import Broker, Position, Result
+    from .common import current_session, read_json, write_json
+    print(chr(10) + "Worked examples, one per rule of RULES.md (r158):")
+    ny = _ZoneInfo("America/New_York")
+    done = set()
+
+    def ex(rule, text, got, want):
+        done.add(rule)
+        check(f"(example {rule}) {text}", got == want, f"by hand {want}, trader {got}")
+
+    class W(Broker):
+        """The pretend broker and market. Fills at the price unless told otherwise."""
+        def __init__(self, cash):
+            self.money, self.pos, self.px, self.prev, self.sent, self.n = float(cash), {}, {"SPY": 600.0, "QQQ": 500.0}, {}, [], 0
+            self.spread, self.quote_info, self.reject, self.part, self.rest = {}, {}, {}, None, False
+            self.cancels, self.ready, self.blind, self.now = [], True, set(), None
+
+        def quotes(self, syms): return {s: self.px[s] for s in syms if s in self.px and s not in self.blind}
+        def prev_close(self, s): return self.prev.get(s, 600.0 if s == "SPY" else 100.0)
+        def spread_pct(self, s): return self.spread.get(s)
+        def cash(self): return self.money
+        def positions(self): return {s: Position(q, c) for s, (q, c) in self.pos.items() if q}
+        def account_ok(self): return self.ready
+        def cancel_order(self, oid): self.cancels.append(oid); return True
+
+        def place_order(self, s, side, qty, limit, session="regular"):
+            if s in self.reject:
+                return Result(False, message=self.reject[s])
+            self.n += 1
+            self.sent.append((side, s, qty, self.now.strftime("%m-%d %H:%M"), limit))
+            if self.rest:
+                return Result(True, None, "resting", f"order-{self.n}")
+            got = min(qty, self.part) if self.part and side == "buy" else qty
+            q, c = self.pos.get(s, (0, 0.0))
+            if side == "buy":
+                self.pos[s] = (q + got, (q * c + got * self.px[s]) / (q + got))
+            else:
+                self.pos[s] = (q - got, c)
+            self.money += (-1 if side == "buy" else 1) * got * self.px[s]
+            return Result(True, None if got < qty else self.px[s], "filled", f"order-{self.n}")
+
+    class World:
+        def __init__(self, cash=23000.0, max_pos=1e9, max_total=1e9):
+            for f in (LM.STATE_FILE, LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE):
+                f.unlink(missing_ok=True)
+            cfg = copy.deepcopy(base)
+            cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
+            cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown",
+                                 "setups": ["gapdown", "selloff"]}
+            cfg["limits"] = {**cfg["limits"], "max_position_usd": max_pos, "max_total_usd": max_total}
+            self.b, self.liquid, self.betas, self.ranges, self.allday = W(cash), [], {}, {}, {}
+            self.b.now = dt.datetime(2026, 12, 7, 8, 0, tzinfo=ny)
+            t = self.t = LM.LearnTrader(cfg, self.b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                                        clock=lambda: self.b.now.timestamp(), et_now=lambda: self.b.now)
+            t.overnight_reader, t.gd_pool_fetch = (lambda: None), (lambda: [])
+            t.so_liquid_loader, t.so_beta_loader = (lambda syms: list(self.liquid)), (lambda syms: dict(self.betas))
+            t.gd_ranges_loader = lambda syms: dict(self.ranges)
+            t.so_allday_loader = lambda syms: {s_: {"overnight": self.allday.get(s_, True)} for s_ in syms}
+            t.spy_close_loader = lambda day: None
+
+        def losers(self, names, px=100.0, pct=10.0):
+            """names = today's biggest losers and highest betas, in that order."""
+            for i_, s_ in enumerate(names):
+                self.b.px[s_], self.b.prev[s_], self.betas[s_] = px, px / (1 - pct / 100), 9.0 - i_ / 10
+            self.liquid = list(names)
+
+        def gappers(self, names, px=95.0, prev=100.0):
+            """names = stocks that opened at px against prev, most volatile first."""
+            for i_, s_ in enumerate(names):
+                self.b.px[s_], self.b.prev[s_], self.ranges[s_] = px, prev, 9.0 - i_ / 10
+
+        def at(self, day, *times, session="regular"):
+            """Runs the loop at these times ('9:30', '15:50:20') of month-day `day`."""
+            for x in times:
+                h_, m_, *s_ = map(int, x.split(":"))
+                self.b.now = dt.datetime(2026, *map(int, day.split("-")), h_, m_, *s_, tzinfo=ny)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.t.tick(session, [])
+            return self
+
+        def morning(self, day): return self.at(day, "8:05", session="premarket")
+        def spy(self, px, prev=600.0): self.b.px["SPY"], self.b.prev["SPY"] = px, prev; return self
+        def orders(self, side): return [(s_, q, at_) for sd, s_, q, at_, _l in self.b.sent if sd == side]
+        def bought(self): return {s_: q for s_, q, _a in self.orders("buy")}
+        def sold(self): return [(s_, at_) for s_, _q, at_ in self.orders("sell")]
+
+        def hold(self, s_, qty, entry, day, ekind="selloff", spy=594.0):
+            """A position bought at 15:50 (gap-down: 9:35) of `day`."""
+            h_, m_ = (9, 35) if ekind == "gapdown" else (15, 50)
+            at_ = dt.datetime(2026, *map(int, day.split("-")), h_, m_, tzinfo=ny).timestamp()
+            self.b.pos[s_] = (qty, entry)
+            self.b.px.setdefault(s_, entry)
+            self.t.state["positions"][s_] = {
+                "entry": entry, "at": at_, "kind": ekind, "ekind": ekind, "policy": SU.BY_EKIND[ekind].POLICY, "qty": qty,
+                "filled": True, "cost_confirmed": True, "pstate": {}, "spy_entry": spy, "last_assess": 0, "id": f"{s_}-1",
+                "entry_context": {"features": {}, "levels": {}}}
+            return self
+
+        def signal(self, day, names, px=100.0, spy=594.0):
+            """A sell-off day: SPY 594 against 600 = -1.0%."""
+            self.losers(names, px)
+            return self.spy(spy).morning(day).at(day, "15:50")
+
+    five = [f"L{i_}" for i_ in range(1, 6)]
+    many = [f"L{i_}" for i_ in range(1, 26)]
+    held = set(SU.ON_HOLD)
+    try:
+        # ---- G0 first, with gap-down on hold as it is live
+        w = World(); w.gappers(five); w.spy(588.0).morning("12-08").at("12-08", "9:30", "9:32", "9:35", "9:37")      # SPY -2%
+        ex("G0", "gap-down on hold: SPY opens 2% down, five stocks 5% down: no buy", w.orders("buy"), [])
+        SU.ON_HOLD.clear()
+
+        # ---- size and limits
+        w = World(); w.gappers(["G1"]); w.spy(594.0).morning("12-08").at("12-08", "9:35")
+        v = World(); v.signal("12-08", ["L1"], px=95.0)
+        ex("S1", "account 23,000 / 23 = 1,000 a pick; at $95 that is 10 shares (950) in both setups", [w.bought(), v.bought()],
+           [{"G1": 10}, {"L1": 10}])
+        w = World(); w.losers(five)
+        for s_, p_ in zip(five, (300.0, 1500.0, 125.0, 51.0, 700.0)):               # 3.33 / 0.67 / 8 / 19.6 / 1.43
+            w.b.px[s_], w.b.prev[s_] = p_, p_ / 0.9
+        w.spy(594.0).morning("12-08").at("12-08", "15:50")
+        ex("S2", "1,000 a pick at $300, $1,500, $125, $51, $700: 3, 1, 8, 19, 1 shares", w.bought(),
+           {"L1": 3, "L2": 1, "L3": 8, "L4": 19, "L5": 1})
+        w = World(cash=1500.0); w.hold("H", 215, 100.0, "12-07")                    # 1,500 + 21,500 = 23,000
+        w.losers(five[:4])
+        for s_, p_ in zip(five, (300.0, 250.0, 120.0, 90.0)):                       # 3 = 900; 600 left: 2 = 500; 100 left: none; 1
+            w.b.px[s_], w.b.prev[s_] = p_, p_ / 0.9
+        w.spy(594.0).morning("12-08").at("12-08", "15:50")
+        ex("S3", "1,500 cash, picks at $300, $250, $120, $90: 3 shares, then 2 (600 left), none (100 left), 1", w.bought(),
+           {"L1": 3, "L2": 2, "L4": 1})
+        # two picks on the first day: with only one the slot is not locked yet (RULES.md P13)
+        w = World(); w.signal("12-08", ["L1", "L2"]); w.b.money += 2300.0           # 25,300 / 23 = 1,100: 11 shares without S4
+        w.signal("12-09", ["L3"]); w.b.money -= 3450.0                              # 21,850 / 23 = 950 (13.6% under the peak: B2 is quiet)
+        w.signal("12-10", ["L4"])
+        ex("S4", "positions open, picks at $100: account 23,000 -> 25,300: still 1,000 (10 shares, not 11); 21,850: 950 (9 shares)",
+           w.bought(), {"L1": 10, "L2": 10, "L3": 10, "L4": 9})
+        w = World(); w.b.pos["MAN"], w.b.px["MAN"] = (100, 100.0), 100.0            # 10,000 by hand on top of 23,000
+        w.signal("12-08", ["L1"])
+        ex("S5", "10,000 of shares bought by hand do not count: 23,000 / 23 / $100 = 10 shares (not 14)", w.bought(), {"L1": 10})
+        w = World(); w.losers(five); w.spy(594.0).morning("12-08")
+        real_place = w.b.place_order
+        w.b.place_order = lambda *a, **k: (real_place(*a, **k), setattr(w.b, "ready", False))[0]    # the order is not visible yet
+        w.at("12-08", "15:50"); n1 = len(w.b.sent)
+        peak1 = (read_json(LM.GUARD_FILE()) or {}).get("peak")
+        w.b.money += 1000.0; w.at("12-08", "15:50:10")                              # cash still as before the buy: 24,000
+        n2, peak2 = len(w.b.sent), (read_json(LM.GUARD_FILE()) or {}).get("peak")
+        w.b.money -= 1000.0; w.b.ready, w.b.place_order = True, real_place; w.at("12-08", "15:50:20")
+        ex("S6", "after the first buy cash and positions do not show it yet: no second buy, no new peak; all five once they do",
+           [n1, n2, peak1, peak2, len(w.b.sent)], [1, 1, 23000.0, 23000.0, 5])
+        w = World(); w.signal("12-08", many[:8])
+        v = World(); v.gappers(many[:6]); v.spy(594.0).morning("12-08").at("12-08", "9:35", "9:36")
+        ex("L1", "8 losers on a sell-off day: 5 bought; 6 gap-downs on a gap-down day: 3 bought", [len(w.bought()), len(v.bought())], [5, 3])
+        w = World()
+        for i_, day in enumerate(("12-07", "12-08", "12-09", "12-10")):
+            w.signal(day, many[5 * i_:5 * i_ + 5])
+        ex("L2", "four sell-off days in a row: 4 x 5 = 20 positions open at once", len(w.t.state["positions"]), 20)
+        w = World(); w.hold("L2", 10, 100.0, "12-07").signal("12-08", many[:7])
+        ex("L3", "the second-ranked pick is already held: ranks 1, 3, 4, 5, 6 are bought", list(w.bought()), ["L1", "L3", "L4", "L5", "L6"])
+        w = World(max_pos=500.0, max_total=1250.0); w.signal("12-08", five)
+        ex("L4", "ceilings 500 a position and 1,250 in all, picks at $100: 5, 5, 2 shares, then no room for one more",
+           w.bought(), {"L1": 5, "L2": 5, "L3": 2})
+        w = World(cash=500.0)                                                       # account 23,000: 500 + 22,500 of shares
+        for s_, q, e_, p_, day in (("A", 10, 100.0, 105.0, "12-02"), ("B", 10, 100.0, 110.0, "12-02"), ("C", 10, 100.0, 95.0, "12-02"),
+                                   ("D", 194, 90.0, 100.0, "12-03")):
+            w.hold(s_, q, e_, day); w.b.px[s_] = p_                                 # 1,050 + 1,100 + 950 + 19,400 = 22,500
+        w.signal("12-08", ["L1", "L2"])                                             # 12-02 -> 12-08 = day 4, 12-03 = day 3
+        ex("L5", "cash short: the day-4 winners go, +10% before +5%; the day-4 loser and the day-3 winner stay; both picks bought",
+           [[s_ for s_, _ in w.sold()], w.bought()], [["B", "A"], {"L1": 10, "L2": 10}])
+
+        # ---- sell-off entry
+        got = []
+        for spy in (594.0, 594.06):                                                 # 594 / 600 = -1.00%; 594.06 = -0.99%
+            w = World(); w.signal("12-08", five, spy=spy); got.append(len(w.bought()))
+        ex("E1", "SPY 600 -> 594.00 is -1.00%: signal; 594.06 is -0.99%: none", got, [5, 0])
+        import pandas as pd
+        import yfinance as yf
+        idx = pd.bdate_range(end=pd.Timestamp.now().normalize() - pd.Timedelta(days=1), periods=20)
+        rows = {"IN": (5.0, 4e6), "THIN": (5.0, 3.9e6), "CHEAP": (4.99, 9e6)}       # 5 x 4.0M = 20M; 19.5M; $4.99
+        frame = pd.concat({s_: pd.DataFrame({"Close": c, "Volume": v_}, index=idx) for s_, (c, v_) in rows.items()}, axis=1)
+        keep_dl, yf.download = yf.download, lambda *a, **k: frame
+        try:
+            got = SO.yahoo_liquid_real(list(rows))
+        finally:
+            yf.download = keep_dl
+        ex("E2", "$5.00 with 20M a day is in the list; 19.5M a day or a $4.99 price is not", list(got), ["IN"])
+        w = World(); w.allday = {"L1": False, "L3": None}; w.signal("12-08", many[:8])
+        ex("E3", "rank 1 is not traded 24 hours, rank 3 is unknown twice: 2, 4, 5, 6, 7 are bought", list(w.bought()),
+           ["L2", "L4", "L5", "L6", "L7"])
+        w = World(); w.losers(many[:22])
+        for i_, s_ in enumerate(many[:22]):                                         # losses 32%, 31% ... 11%
+            w.b.px[s_], w.b.prev[s_], w.betas[s_] = 100.0, 100.0 / (1 - (32 - i_) / 100), 1.0
+        w.betas.update({"L20": 3.0, "L7": 2.9, "L15": 2.8, "L2": 2.7, "L11": 2.6, "L21": 5.0, "L22": 4.0})
+        w.spy(594.0).morning("12-08").at("12-08", "15:50")
+        ex("E4", "betas 3.0 to 2.6 inside the 20 biggest losers are bought in that order; losers 21 and 22 with beta 5 and 4 are not",
+           list(w.bought()), ["L20", "L7", "L15", "L2", "L11"])
+        w = World(); w.losers(many[:20]); w.spy(594.0).morning("12-08")
+        w.b.blind = {"L18", "L19", "L20"}; w.at("12-08", "15:50"); got = [len(w.bought())]      # 17 of 20 = 85%
+        w.b.blind = {"L19", "L20"}; w.at("12-08", "15:51"); got.append(len(w.bought()))         # 18 of 20 = 90%
+        w2 = World(); w2.losers(many[:20]); w2.spy(594.0).morning("12-08")
+        w2.b.blind = {"L18", "L19", "L20"}; w2.at("12-08", "15:50")
+        w2.b.blind = {"L1", "L2", "L3"}; w2.at("12-08", "15:51:31"); got.append(len(w2.bought()))  # those three are 91 s old: 85%
+        ex("E5", "quotes for 17 of 20 (85%): no buy; 18 of 20 (90%): 5 buys; 3 of 20 only 91 s old: no buy", got, [0, 5, 0])
+        w = World(); w.losers(["L1"]); w.spy(594.0).morning("12-08").at("12-08", "15:49"); got = [w.orders("buy")]
+        w.b.reject = {"L1": "Request was throttled."}; w.at("12-08", "15:50")
+        w.b.reject, w.b.px["L1"] = {}, 50.0; w.at("12-08", "15:51")                 # 1,000 / 50 = 20 at the new price
+        late = World(); late.losers(["L1"]); late.spy(594.0).morning("12-08").at("12-08", "15:58")
+        got += [w.orders("buy"), late.orders("buy")]
+        ex("E6", "nothing at 15:49 or 15:58; first try at 15:50 refused, price then $100 -> $50: 20 shares at 15:51", got,
+           [[], [("L1", 20, "12-08 15:51")], []])
+
+        # ---- gap-down (rules G1-G5 with the hold switched off)
+        got = []
+        for spy in (597.0, 597.06):                                                 # 597 / 600 = -0.50%; 597.06 = -0.49%
+            w = World(); w.gappers(["G1"]); w.spy(spy).morning("12-08").at("12-08", "9:30")
+            w.spy(590.0).at("12-08", "9:35"); got.append(len(w.bought()))           # falling later does not matter
+        ex("G1", "SPY opens 600 -> 597.00 = -0.50%: signal; 597.06 = -0.49%: none, also when it falls later", got, [1, 0])
+        w = World(); w.ranges = {f"R{i_:03d}": 4.0 + i_ / 100 for i_ in range(203)} | {"CALM": 3.99}    # R000 = 4.00% ... R202 = 6.02%
+        w.morning("12-08"); lst = w.t.state["gd"]["ranges"]
+        ex("G2", "a day of 9.75-10.25 at 10 = 5% range; of 203 stocks at 4.00% or more the 200 most volatile, not the 3.99% one",
+           [round(GD.avg_range_pct([(10, 10.25, 9.75, 10, 1)] * 20), 6), len(lst), min(lst), "CALM" in lst], [5.0, 200, "R003", False])
+        w = World(); w.gappers(["G1", "G2"]); w.b.px.update(G1=97.1, G2=97.0)       # -2.9%, -3.0%
+        w.spy(594.0).morning("12-08").at("12-08", "9:35")
+        ex("G3", "opened 100 -> 97.10 (-2.9%): not bought; 97.00 (-3.0%): bought", list(w.bought()), ["G2"])
+        w = World(); w.gappers(five); w.ranges = {"L1": 5.0, "L2": 9.0, "L3": 7.0, "L4": 8.0, "L5": 6.0}
+        w.b.pos["L4"] = (1, 95.0)                                                   # held already
+        w.spy(594.0).morning("12-08").at("12-08", "9:35", "9:36")
+        ex("G4", "ranges 9, 8, 7, 6, 5% and the 8% one is held: 9, 7, 6% are bought", list(w.bought()), ["L2", "L3", "L5"])
+        w = World(); w.gappers(["G1", "G2"], px=100.0, prev=110.0)
+        w.spy(594.0).morning("12-08").at("12-08", "9:29", session="premarket").at("12-08", "9:30"); w.b.px["G1"] = 99.01
+        w.at("12-08", "9:31"); w.b.px["G1"] = 99.0; w.at("12-08", "9:32", "9:34", "9:35")
+        v = World(); v.gappers(["G1"]); v.spy(594.0).morning("12-08").at("12-08", "9:39")
+        ex("G5", "9:30 price $100: at 99.01 no buy, at 99.00 (-1%) bought at 9:32; the other at 9:35; first look at 9:39: none",
+           [[(s_, a_) for s_, _q, a_ in w.orders("buy")], v.orders("buy")], [[("G1", "12-08 09:32"), ("G2", "12-08 09:35")], []])
+
+        # ---- orders
+        w = World(); w.b.spread = {"L1": 0.0061, "L2": 0.0060}; w.signal("12-08", many[:6])
+        ex("O1", "spreads 0.61% and 0.60%: the first is skipped, the second bought, rank 6 moves up", list(w.bought()), many[1:6])
+        w = World(); w.b.reject = {"L1": "not allowed"}; w.signal("12-08", many[:3]); got = [list(w.bought())]
+        w.b.reject = {}; w.at("12-08", "15:55"); got.append("L1" in w.bought())      # 5 minutes later: still resting
+        w = World(); w.b.reject = {"L1": "Request was throttled."}; w.signal("12-08", many[:3]); got.append(list(w.bought()))
+        w.b.reject = {}; w.at("12-08", "15:51"); got.append(list(w.bought()))
+        ex("O2", "rank 1 rejected: 2 and 3 are bought, 1 rests an hour; rank 1 rate-limited: nothing else, next loop 1, 2, 3", got,
+           [["L2", "L3"], False, [], ["L1", "L2", "L3"]])
+        w = World(); w.b.part = 4; w.signal("12-08", ["L1"]).at("12-08", "15:51")
+        ex("O3", "10 ordered, 4 filled: 4 kept, the rest cancelled", [w.t.state["positions"]["L1"]["qty"], w.b.cancels], [4, ["order-1"]])
+        w = World(); w.b.rest = True; w.signal("12-08", ["L1"]).at("12-08", "15:59"); got = [w.b.cancels[:], "L1" in w.t.state["positions"]]
+        w.at("12-08", "16:01", "16:02", "16:03", "16:04", session="afterhours")
+        got += [w.b.cancels, "L1" in w.t.state["positions"], LM.TRADES_FILE.exists()]
+        v = World(); v.b.rest = True; v.gappers(["G1"], px=100.0, prev=110.0); v.spy(594.0).morning("12-08").at("12-08", "9:30")
+        v.b.px["G1"] = 99.0; v.at("12-08", "9:31"); v.b.rest = False; v.b.px["G1"] = 101.0; v.at("12-08", "9:35")
+        got += [v.b.cancels, [(q, a_) for _s, q, a_ in v.orders("buy")]]             # 1,000 / 99 = 10; 1,000 / 101 = 9
+        ex("O4", "not filled after 9 minutes: kept; after 10: cancelled, no trade. Dip order open at 9:35: cancelled, bought again", got,
+           [[], True, ["order-1"], False, False, ["order-1"], [(10, "12-08 09:31"), (9, "12-08 09:35")]])
+        w = World(); w.hold("L1", 10, 100.0, "12-01"); w.b.quote_info["L1"], w.b.spread["L1"] = {"bid": 100.0, "ask": 100.1}, 0.001
+        w.spy(600.0); w.b.rest = True; w.at("12-08", "15:50", "15:54", "15:55", "15:55:30", "15:56:10", "15:56:40")
+        ex("O5", "bid $100: limit 99.70 (0.3% under). Sent 15:50, not filled: from 15:54 cancelled after 60 s and sent again",
+           [w.b.sent[0][4], [a_ for _s, a_ in w.sold()][:2], w.b.cancels[0]], [99.7, ["12-08 15:50", "12-08 15:54"], "order-1"])
+
+        # ---- exits. Buy on Monday 12-07: day 5 = Monday 12-14, day 10 = Monday 12-21
+        near = ("15:49", "15:50", "15:57")
+        week1, week2 = ["12-08", "12-09", "12-10", "12-11", "12-14"], ["12-15", "12-16", "12-17", "12-18", "12-21"]
+
+        def walk(spy, px=100.0):
+            w_ = World().hold("L1", 10, 100.0, "12-07"); w_.b.px["L1"] = px
+            for d_ in week1 + week2:
+                v_ = spy.get(d_, spy["else"])
+                w_.spy(v_, prev=spy.get("prev", v_)).at(d_, *near)
+            return w_.sold()
+        ex("X1", "bought Monday 12-07 with SPY at 594, SPY at 600 after: sold Monday 12-14 at 15:50", walk({"else": 600.0}), [("L1", "12-14 15:50")])
+        ex("X2", "SPY 590 on day 5 (under 594), 600 on days 6-10: decided once, sold on day 10, 12-21", walk({"else": 600.0, "12-14": 590.0}),
+           [("L1", "12-21 15:50")])
+        ex("X3", "SPY 600 -> 618 (+3.0%) on day 2: sold 12-09 at 15:50; 617.9 (+2.98%): kept to day 5",
+           [walk({"else": 600.0, "prev": 600.0, "12-09": 618.0}), walk({"else": 600.0, "prev": 600.0, "12-09": 617.9})],
+           [[("L1", "12-09 15:50")], [("L1", "12-14 15:50")]])
+        w = World().hold("L1", 10, 100.0, "12-07"); w.b.px["L1"] = 80.01; w.at("12-08", "10:00"); w.b.px["L1"] = 80.0; w.at("12-08", "10:05")
+        ex("X4", "bought at $100: kept at 80.01, sold at 80.00 (-20%)", w.sold(), [("L1", "12-08 10:05")])
+        w = World(); w.gappers(["G1"]); w.losers(["G1", "L2"], px=95.0); w.b.prev.update(G1=100.0, L2=100.0)
+        w.spy(594.0).morning("12-07").at("12-07", "9:35", "15:50", "15:55"); got = [list(w.bought()), w.sold()]
+        w.spy(600.0)
+        for d_ in week1:
+            w.b.px["G1"] = 76.01 if d_ == "12-10" else 95.0                         # stop: 95 x 0.80 = 76.00
+            w.at(d_, *near)
+        ex("X5", "gap-down pick at $95 is also a 15:50 pick: not sold at 15:55, stop 76.00 (not hit at 76.01), sold on day 5",
+           got + [w.sold()[0]], [["G1", "L2"], [], ("G1", "12-14 15:50")])
+        w = World().hold("G1", 10, 100.0, "12-08", "gapdown"); w.at("12-08", "15:50", "15:54", "15:55")
+        ex("X6", "gap-down position on a Tuesday: sold at 15:55", w.sold(), [("G1", "12-08 15:55")])
+        w = World().hold("G1", 10, 100.0, "12-08", "gapdown"); w.b.px["G1"] = 90.01; w.at("12-08", "11:00"); w.b.px["G1"] = 90.0
+        w.at("12-08", "11:05")
+        ex("X7", "gap-down bought at $100: kept at 90.01, sold at 90.00 (-10%)", w.sold(), [("G1", "12-08 11:05")])
+        w = World().hold("G1", 10, 100.0, "12-11", "gapdown").hold("L1", 10, 100.0, "12-10"); w.b.pos["MAN"], w.b.px["MAN"] = (5, 50.0), 50.0
+        w.at("12-11", "15:49", "15:50", "15:55")
+        ex("X8", "Friday: the gap-down position goes at 15:50, the sell-off and the hand-bought one stay", w.sold(), [("G1", "12-11 15:50")])
+        w = World(); w.b.pos["MAN"], w.b.px["MAN"] = (5, 50.0), 50.0; w.spy(618.0)
+        for d_ in week1 + week2:
+            w.at(d_, *near)
+        w.b.px["MAN"] = 40.01; w.at("12-22", "10:00"); w.b.px["MAN"] = 40.0; w.at("12-22", "10:05")
+        ex("X9", "hand-bought at $50: no day-5, day-10 or +3% sale; kept at 40.01, sold at 40.00 (-20%)", w.sold(), [("MAN", "12-22 10:05")])
+        w = World().hold("L1", 10, 100.0, "12-07"); w.b.pos["L1"] = (20, 90.0); w.b.px["L1"] = 79.0     # 10 more at $80
+        w.at("12-08", "10:00"); got = [w.sold()]; w.b.px["L1"] = 72.0; w.at("12-08", "10:05")
+        ex("X10", "10 at $100 plus 10 by hand at $80 = 20 at $90: kept at 79, all 20 sold at 72.00 (90 x 0.80)",
+           got + [w.orders("sell")], [[], [("L1", 20, "12-08 10:05")]])
+
+        # ---- crash breakers
+        def guard(value, *times, start=23000.0):
+            w_ = World(cash=value); write_json(LM.GUARD_FILE(), {"day": "2026-12-08", "start": start, "peak": 23000.0, "day_halted": False})
+            w_.losers(["L1"]); w_.spy(594.0).morning("12-08").at("12-08", *times)
+            return w_
+        ex("B1", "day start 23,000, line 21,390 (-7%): no buy at 21,390, one at 21,391",
+           [len(guard(v_, "15:50").bought()) for v_ in (21390.0, 21391.0)], [0, 1])
+        w = guard(19550.0, "9:31", "9:33", start=19550.0); w.b.money = 23000.0; w.at("12-08", "15:50"); got = [len(w.bought())]
+        g_ = read_json(LM.GUARD_FILE()); g_.pop("halted", None); write_json(LM.GUARD_FILE(), g_); w.at("12-08", "15:51")
+        ex("B2", "peak 23,000, line 19,550 (-15%): at 19,550 no buys, back at 23,000 still none; one after `resume`", got + [len(w.bought())], [0, 1])
+        w = guard(23000.0, "15:49"); w.b.money = 21000.0; w.at("12-08", "15:50")    # -8.7%
+        got = [len(w.bought()), bool(read_json(LM.GUARD_FILE()).get("day_halted"))]
+        w.b.money = 23000.0; w.at("12-08", "15:51"); got.append(len(w.bought()))
+        v = guard(23000.0, "15:49"); v.b.money = 21000.0; v.at("12-08", "15:50", "15:50:59"); got.append(bool(read_json(LM.GUARD_FILE()).get("day_halted")))
+        v.at("12-08", "15:51:00"); got.append(bool(read_json(LM.GUARD_FILE()).get("day_halted")))
+        ex("B3", "one low reading: no buy, but no stop for the day, the next good one buys; low after 59 s: no stop yet, after 60 s: stop",
+           got, [0, False, 1, False, True])
+        w = World().hold("L1", 10, 100.0, "12-07"); w.b.px["L1"] = 80.0; w.at("12-08", "10:00"); w.b.pos["L1"] = (10, 100.0)     # list lags
+        w.b.px["L1"] = 95.0                                                         # back over its stop, so X9 does not sell it at 10:11
+        w.at("12-08", "10:09"); got = ["L1" in w.t.state["positions"]]; w.at("12-08", "10:11")
+        ex("B4", "sold at 10:00 but still in the account list: not taken over at 10:09, taken over at 10:11", got + ["L1" in w.t.state["positions"]],
+           [False, True])
+
+        # ---- hours
+        w = World(); w.gappers(["G1"]); w.losers(five); w.spy(590.0).morning("12-08")
+        for ses, tm in (("premarket", "9:29"), ("afterhours", "16:05"), ("afterhours", "19:00"), ("overnight", "21:00")):
+            w.at("12-08", tm, session=ses)
+        ex("H1", "SPY down 1.7% before 9:30, after 16:00 and overnight: no buys", w.orders("buy"), [])
+        w = World().hold("L1", 10, 100.0, "12-07"); w.b.pos["MAN"], w.b.px["MAN"] = (5, 50.0), 50.0; w.at("12-08", "10:00")
+        w.b.px.update(L1=70.0, MAN=30.0); w.at("12-08", "16:05", session="afterhours").at("12-08", "21:00", session="overnight")
+        got = [w.sold()]; w.at("12-09", "9:30")
+        ex("H2", "both under their stops after 16:00: sold at 9:30 the next day, not before", got + [sorted(w.sold())],
+           [[], [("L1", "12-09 09:30"), ("MAN", "12-09 09:30")]])
+        w = World(); w.losers(["L1"]); w.spy(594.0).morning("11-27").at("11-27", "12:49"); got = [w.orders("buy")]; w.at("11-27", "12:50")
+        ex("H3", "Thanksgiving: market closed; the 13:00 close after it: bought at 12:50, not at 12:49",
+           [current_session(dt.datetime(2026, 11, 26, 11, 0, tzinfo=ny))] + got + [w.orders("buy")], [None, [], [("L1", 10, "11-27 12:50")]])
+    finally:
+        SU.ON_HOLD.clear(); SU.ON_HOLD.update(held)
+        for f in (LM.STATE_FILE, LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE):
+            f.unlink(missing_ok=True)
+    rules = _P(__file__).resolve().parent.parent / "RULES.md"
+    ids = re.findall(r"^\| ([A-Z]\d+) \|", rules.read_text(encoding="utf-8"), re.M) if rules.exists() else []
+    check("every rule in RULES.md has a worked example, and every example a rule", len(ids) > 40 and set(ids) == done,
+          f"without example: {sorted(set(ids) - done)}; without rule: {sorted(done - set(ids))}")
+
+
 @_gapdown_on
 def r149_tests(base):
     """(r149) 12-10: rejected/throttled quote batches, throttled buys, a false account guard, a sold stock adopted back."""
@@ -6017,6 +6373,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     _rl_mod.yahoo_news = lambda: []
     from . import gapdown as _gd_mod                   # (r151) the setups' 8:00 lists: never Yahoo in self-tests
     _gd_mod.yahoo_ranges = lambda syms: {}             # (they downloaded ~1,500 stocks per tick: 4 of 5 minutes)
+    _so_mod.yahoo_liquid_real = getattr(_so_mod, "yahoo_liquid_real", _so_mod.yahoo_liquid)    # for its own example (E2)
     _so_mod.yahoo_liquid = lambda syms: []
     _gd_mod.wikipedia_pool = lambda: []                # (r154) the daily member list: never Wikipedia in self-tests
     import yfinance as _yf                             # (r151) any other Yahoo download is recorded, not made
@@ -6079,6 +6436,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     x2_tests(base)
     r156_tests(base)
     r157_tests(base)
+    worked_example_tests(base)
     rally_tests()
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")

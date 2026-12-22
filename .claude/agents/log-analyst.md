@@ -77,7 +77,7 @@ what happened. One rule at a time, all rows of RULES.md:
 5. If the records do not hold what you need, report the rule as "can't be checked from the logs" and name the missing
    field. That is a finding too.
 6. A rule with a later "Since" than the version that ran: still compare, and mark the finding "older than the rule".
-   The gap-down setup is paused since 2026-12-22 (RULES.md G0, from version r154): no gap-down list, signal or buy is
+   The gap-down setup is on hold since 2026-12-22 (RULES.md G0, from version r154): no gap-down list, signal or buy is
    expected on days run by r154 or later, so their absence is right and any gap-down buy is a finding. For days run by
    an earlier version, audit G1-G5 as usual.
 7. Problems already listed in RULES.md (P numbers): report them only if the day's records show them happening.

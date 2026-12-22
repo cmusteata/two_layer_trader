@@ -1095,9 +1095,9 @@ def cmd_dashboard():
             _tr = [json.loads(x) for x in open(_lm.TRADES_FILE) if x.strip()]
         except OSError:
             pass
-        for _n in _en + sorted(_su.PAUSED):
-            if _n in _su.PAUSED:
-                print(f"  {_n:8} {_su.paused_text(_n)}")
+        for _n in _en + sorted(_su.ON_HOLD):
+            if _n in _su.ON_HOLD:
+                print(f"  {_n:8} {_su.on_hold_text(_n)}")
             _k = _su.SETUPS[_n].EKIND
             _t = [x for x in _tr if x.get("ekind") == _k]
             _o = [s_ for s_, p_ in _pos.items() if p_.get("ekind") == _k]
@@ -1286,11 +1286,11 @@ def entries_text(cfg, learn, auto) -> str:
     if learn:
         m = (cfg or {}).get("management") or {}
         from . import setups as SU
-        if m.get("exit_mode", "policy") == "policy" and m.get("entry_mode", "gapdown") != "playbook" and (SU.enabled(cfg) or SU.PAUSED):
+        if m.get("exit_mode", "policy") == "policy" and m.get("entry_mode", "gapdown") != "playbook" and (SU.enabled(cfg) or SU.ON_HOLD):
             # (r153) the tested setups trade (learnmode tick -> _run_setups): their size rule, not the momentum one
             return (f"setups {', '.join(SU.enabled(cfg)) or 'none'}: 1/{SU.slots(cfg)} of the account per pick, "
                     f"whole shares rounded down, at least 1"
-                    + "".join(f"; {n} {SU.paused_text(n)}" for n in sorted(SU.PAUSED)))
+                    + "".join(f"; {n} {SU.on_hold_text(n)}" for n in sorted(SU.ON_HOLD)))
         from .learnmode import allowed_stocks, shares_per_position
         k = shares_per_position()[0]
         return f"learning mode ({k} share{'s' if k > 1 else ''} per new position, up to {allowed_stocks(cfg)} stocks)"
@@ -1327,10 +1327,10 @@ def _connect(cfg, live, attempts=3):
 
 
 def setup_lines() -> str:
-    """The setups that trade, then the paused ones (r154)."""
+    """The setups that trade, then the ones on hold (r154)."""
     from . import setups as SU
-    live = [f"  - {SU.LABEL[n]}" for n in SU.LABEL if n not in SU.PAUSED]
-    return "\n".join(live + [f"  - {SU.paused_text(n)} - {SU.LABEL[n]}" for n in SU.LABEL if n in SU.PAUSED])
+    live = [f"  - {SU.LABEL[n]}" for n in SU.LABEL if n not in SU.ON_HOLD]
+    return "\n".join(live + [f"  - {SU.on_hold_text(n)} - {SU.LABEL[n]}" for n in SU.LABEL if n in SU.ON_HOLD])
 
 
 def _playbook_banner(cfg, eq):

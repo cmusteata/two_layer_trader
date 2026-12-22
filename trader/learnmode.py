@@ -1793,7 +1793,7 @@ class LearnTrader:
             RL.daily(self)
         except Exception as e:
             log("rally_error", error=repr(e)[:160])
-        if "gapdown" in SU.PAUSED:
+        if "gapdown" in SU.ON_HOLD:
             self._gapdown_housekeeping()              # (r154) the sell-off list needs the daily member-list refresh
         for name in SU.enabled(self.cfg):
             su = SU.SETUPS[name]

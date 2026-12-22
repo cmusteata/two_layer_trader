@@ -1,5 +1,8 @@
 # Changelog
 
+## r158 (2026-12-22)
+No trading rule changed. Self-tests: one worked example per rule of RULES.md (`worked_example_tests`, 46 rules), calculated by hand from the rule's text and run through the trader's own loop with a pretend broker; a rule without an example fails the suite. First tests of the 0.6% spread cap (O1), the $20M / $5 list filter (E2), the 200-stock limit (G2) and "no limit on open positions" (L2). Found: the slot is locked only from the second pick on (S4), so after a signal that bought one stock it can still grow; not fixed, RULES.md P13. The setting that keeps a setup from buying is now `setups.ON_HOLD` (user), so it no longer shares its name with the control file; status, banner and `started` line say "ON HOLD since".
+
 ## r157 (2026-12-22)
 P11, old cash after an order (user). Cash and positions shared one timer, so after an order one of them could be up to 30 seconds old: the next pick was sized on an account one pick too low, the next loop read it one pick too high (and could record that as the guard's peak), and right after sales it read too low by everything sold. Now both are read together after every order, and until both show it there is no new setup buy, no guard decision and no new peak; after 30 seconds the newest reading is used and logged (`account_unsettled`). Money of a buy not filled yet is not free cash but counts in the account. An order that ends in an error also forces a new reading. RULES.md: S6 added, P11 closed. December 10 and normal-day replays 5 of 5, now all picks on the same slot; with cash arriving 2.5 seconds late, the five buys take until 15:50:34 (normal) and 15:51:22 (December 10 limit). Tests: 15 new, 569/569.
 
