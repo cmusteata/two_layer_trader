@@ -35,7 +35,7 @@ checked against it. A build that changes a live rule changes its row in the same
 
 | ID | Rule | Since | Status | Research | Code | Test | Check from the records |
 |---|---|---|---|---|---|---|---|
-| E1 | Signal: at 15:50-15:57 SPY is down 1.0% or more vs the previous close. Otherwise no sell-off buys that day. | r101 | tested | `edges.py`, `edges2.py`, `rv/so_daily.py` | `selloff.market_ok`, `selloff.run` | "signal SPY <= -1%", "SPY only -0.6%" | `selloff_signal` / `selloff_no_signal`: `spy_day` against -1.0. One of them must exist every trading day |
+| E1 | Signal: from 15:50 SPY is down 1.0% or more vs the previous close. Decided once: the signal is given at the first reading with SPY at -1.0% or lower and enough of the list read (E5); after that SPY's change is not tested again that day and the buys go on until 5 are bought or it is 15:57 (E6), also after a restart. SPY above -1.0% at any look before that: no sell-off buys that day. A signal is never used on another day. | r101, r161 | tested; decided once: user (2026-12-22) | `edges.py`, `edges2.py`, `rv/so_daily.py` | `selloff.market_ok`, `selloff.run` | "signal SPY <= -1%", "SPY only -0.6%", "(r161, E1)" | `selloff_signal` / `selloff_no_signal`: `spy_day` against -1.0. One of them must exist every trading day, never both (before r161 a `selloff_no_signal` could follow the signal and end the buys). The SPY % in a later order's `why` may be above -1.0 |
 | E2 | Stock list, built from 8:00: S&P 1500, 20-day average dollar volume >= $20M, last close >= $5. | r101 | tested | `rv/so_daily.py` | `selloff.yahoo_liquid`, `gapdown.pool` | "(example E2)" | `selloff_list`: count; the names and betas in Lists (since r160) |
 | E3 | Only stocks Robinhood trades 24 hours. Unknown ones are asked again before the buy and skipped if still not confirmed. The same before a handover (X5): not confirmed = not handed over, sold that day (X6). | r150, r159 | user | `rv/so_24h.py` (no cost found) | `selloff.all_day_filter`, `all_day_ok` | "a stock Robinhood does not trade 24 hours (Z1)", "15:50: Z2", "(r159, E3/X5)" | `selloff_list` `not_24h`; `selloff_skip`. Handovers before r159 skipped the second check |
 | E4 | Picks: the 20 biggest losers of the day in the list, ordered by 60-day beta vs SPY (at least 40 days), highest first; buy the first 5. Stocks without a beta come after them, then losers 21 and up. | r137 | tested | `rv/r137_retest.py` | `selloff.picks`, `beta_order` | "(r137) picks", "same day: gap-down buys at 9:35" | `selloff_signal` `picks_by_beta` and the order `why` (day %, beta). All losers: `selloff_ranking` in Lists (since r160); before: 20 in `selloff_beta`, only after a finished buy round |
@@ -109,6 +109,12 @@ Open:
 - **P14 (S1, S4, B1, B2, deposits).** The trader cannot tell a deposit or withdrawal from a gain or a loss. A deposit raises the peak
   and can hide a loss from both breakers, a withdrawal can set them off, and `report` counts a deposit as profit. Until fixed: tell
   the audit about every deposit or withdrawal of the day.
+- **P15 (O2, L1, X1, S6).** An order whose reply times out counts as rejected: the stock rests 1 hour and the next pick is bought. If
+  the order did reach Robinhood there are 6 positions, and that stock is taken over as a manual one, without the 5-day exit; if not,
+  a lower-ranked stock is bought. Decided (user, 2026-12-22), to be built: after a timeout, first check at Robinhood whether the
+  order went through, then buy the next stock.
+- **P16 (S1, S2).** An account reply without the cash figure counts as $0: a pick can be bought with 1 share. Decided (user,
+  2026-12-22), to be built after P15: such a reply is an unknown reading; wait and read again, never size from it.
 
 Results of P4 and P7 (`rv/p4_run.out`, `rv/p7_weekend.out`; today's sell-off picks, exits and rounding, 1994-2026, 1,074 signals;
 difference in % of the account per month against the live rule, first half / second half):

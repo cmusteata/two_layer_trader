@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.12.22-r160)
+# Two-Layer Trader: Handoff (version 2026.12.22-r161)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -105,7 +105,8 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-12-22; r160 pushed, live once the user restarts)
+## Current state (2026-12-22; r161 pushed, live once the user restarts)
+- r161: the sell-off signal is decided once (E1); SPY back above -1.0% during the buys no longer ends them. Open, to be built next, in this order: P15 (order timeout counted as rejected), P16 (account reply without cash). Deposits (P14) become r162.
 - r160: texts and records only. New for the audit: cash on buys, limit on sells, held stocks skipped, `data/live/lists.jsonl` (names of the 8:00 lists, full loser ranking). Research P4 and P7 done: no number changes (table in RULES.md). Open: P14, deposits look like gains.
 - r159: slot locked at the first pick (S4), unknown spread read again and then skipped (O1), no handover without confirmed 24-hour trading (E3); X2 and X6 completed in RULES.md. P5, P12, P13 closed.
 - r158: no trading change. 46 worked examples, one per rule of RULES.md, calculated by hand (`worked_example_tests`; a rule without one fails the suite). They found P13 (S4), fixed in r159. Normal work on the setups no longer uses the control file's name (`setups.ON_HOLD`).

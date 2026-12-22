@@ -381,7 +381,7 @@ def run(t, session) -> None:
     spy_day = GD.gap_pct(q.get("SPY"), t.broker.prev_close("SPY"))
     if spy_day is None:
         return
-    if not market_ok(spy_day):
+    if not market_ok(spy_day) and not st.get("order"):    # (r161, E1) once the picks are ranked the signal stands
         log("selloff_no_signal", spy_day=round(spy_day, 2), needs=SPY_DAY_MAX, effect="no sell-off buys today")
         st["done"] = True
         t._save()

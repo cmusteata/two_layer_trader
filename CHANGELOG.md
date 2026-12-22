@@ -1,5 +1,8 @@
 # Changelog
 
+## r161 (2026-12-22)
+Sell-off signal decided once (E1, user). SPY was tested again on every loop, also after the picks were ranked: back above -1.0% between two buys ended the buying (`selloff_no_signal`). Since r157 every buy waits until the account shows the one before, so 5 picks can take 30 seconds or more instead of 5 (replay of 12-10 with SPY recovering: 1 or 2 of 5 bought; now 5). One condition in `selloff.run`; tests for the recovery, no signal at -0.95%, yesterday's signal and a restart at 15:52. RULES.md: E1, new open problems P15 (order timeout) and P16 (account reply without cash), found by the review of r153-r160.
+
 ## r160 (2026-12-22)
 Texts and records only, no trading rule changed (P8, P9 of RULES.md, user). Texts: the description at the top of `selloff.py` names the current picks and exits; the evidence for the beta picks is one number everywhere (+0.53%/signal, t 2.9, 1,066 signals); an order for loser number 21 or later no longer says "of the 20 biggest losers". No longer logged while only the setups trade: `rollover` and `positions_reduced` (old momentum mode, no effect on setups). New records for the daily audit: `cash` on buy orders (S3), `limit` and `bid` on sell orders (O5), `selloff_skip` / `gapdown_skip` "already held" (L3), and the new file `data/<mode>/lists.jsonl` with the names of the 8:00 lists (E2, G2) and the full loser ranking, also when no buy goes through (E4). RULES.md: results of the P4 and P7 research (no number changes); both breakers have been reached on the longer history (B1 twice, B2 10 times, 1994-2026); P14 added (deposits). Tests: 10 new.
 

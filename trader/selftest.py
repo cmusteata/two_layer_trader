@@ -5898,6 +5898,42 @@ def worked_example_tests(base):
         ex("H3", "Thanksgiving: market closed; the 13:00 close after it: bought at 12:50, not at 12:49",
            [current_session(dt.datetime(2026, 11, 26, 11, 0, tzinfo=ny))] + got + [w.orders("buy")], [None, [], [("L1", 10, "11-27 12:50")]])
 
+        # ---- (r161, E1) the signal is decided once
+        def one_buy(w, day):
+            """One pick is bought at 15:50, then the account does not show the order yet (S6): the other picks must wait."""
+            real_ = w.b.place_order
+            w.b.place_order = lambda *a, **k: (real_(*a, **k), setattr(w.b, "ready", False))[0]
+            w.at(day, "15:50"); w.b.place_order = real_
+            return len(w.b.sent)
+
+        def restart(w):
+            old = w.t
+            t = w.t = LM.LearnTrader(old.cfg, w.b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                                     clock=old.clock, et_now=old.et_now)
+            for a_ in ("overnight_reader", "gd_pool_fetch", "so_liquid_loader", "so_beta_loader", "gd_ranges_loader",
+                       "so_allday_loader", "spy_close_loader"):
+                setattr(t, a_, getattr(old, a_))
+        w = World(); w.losers(five); w.spy(593.94).morning("12-08"); n1 = one_buy(w, "12-08")       # 593.94 / 600 = -1.01%
+        w.b.ready = True; w.spy(594.6).at("12-08", "15:50:10")                                      # 594.6 / 600 = -0.90%
+        check("(r161, E1) signal at -1.01%, one pick bought, SPY then -0.90%: the other four are bought too, 5 of 5",
+              [n1, [s_ for s_, _q, _a in w.orders("buy")]] == [1, five], str([n1, w.orders("buy")]))
+        w = World(); w.losers(five); w.spy(594.3).morning("12-08").at("12-08", "15:50"); w.spy(590.0).at("12-08", "15:51")
+        check("(r161, E1) SPY -0.95% at 15:50: nothing is bought, also not when it falls to -1.67% at 15:51",
+              w.orders("buy") == [], str(w.orders("buy")))
+        for how in ("the 8:00 list built as usual", "the trader started at 15:50"):
+            w = World(); w.losers(five); w.spy(593.94).morning("12-08"); n1 = one_buy(w, "12-08")   # stopped after one buy
+            left = bool(read_json(LM.STATE_FILE)["so"].get("order"))                               # the unfinished signal is saved
+            restart(w); w.b.ready = True; w.spy(594.6)
+            if how.startswith("the 8:00"):
+                w.morning("12-09")
+            w.at("12-09", "15:50", "15:51")
+            check(f"(r161, E1) an unfinished signal from yesterday is not used today at SPY -0.90% ({how})",
+                  [n1, left, len(w.orders("buy"))] == [1, True, 1], str([n1, left, w.orders("buy")]))
+        w = World(); w.losers(five); w.spy(593.94).morning("12-08"); n1 = one_buy(w, "12-08")
+        restart(w); w.b.ready = True; w.spy(594.6).at("12-08", "15:52", "15:52:10")
+        check("(r161, E1) restart at 15:52 with one pick bought and SPY at -0.90%: the other four are bought, none twice",
+              [n1, [s_ for s_, _q, _a in w.orders("buy")]] == [1, five], str([n1, w.orders("buy")]))
+
         # ---- (r160) what the audit reads: records only, no rule
         from .common import JOURNAL as _J
         lists = _J.with_name("lists.jsonl")
