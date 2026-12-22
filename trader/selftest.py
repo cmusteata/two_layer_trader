@@ -4907,6 +4907,184 @@ def r154_tests(base):
     clean()
 
 
+def r155_tests(base):
+    """(r155) RULES.md E5/E6: quotes kept for 90 s, only the missing ones asked for, ranked once, every buy at a price just
+    read. Through the real Robinhood adapter with a fake server that limits requests as on 12-10."""
+    import contextlib
+    import io
+    import time as _time
+    from . import learnmode as LM, learnshadow as LS, robinhood as RH
+    from .common import ADVANCED_DEFAULTS, JOURNAL as _J
+    print(chr(10) + "Sell-off quotes under a rate limit (r155):")
+    ny = _ZoneInfo("America/New_York")
+    vt = {"t": 0.0}
+
+    def ts(h, m, s=0):
+        return dt.datetime(2026, 12, 15, h, m, s, tzinfo=ny).timestamp()          # a Tuesday
+
+    def hms(t):
+        return dt.datetime.fromtimestamp(t, ny).strftime("%H:%M:%S")
+
+    stocks = [f"S{i_:03d}" for i_ in range(820)]                                  # 17 requests of 50
+    down = {f"S{i_:03d}": 10.0 for i_ in range(40, 820, 40)}                      # 20 losers of -10%, all over the list
+    betas = {s_: 1.0 + i_ / 10 for i_, s_ in enumerate(down)}                     # the highest betas are at its end
+    top5 = list(down)[::-1][:5]                                                   # by hand from E4
+
+    class Server:
+        """capacity = requests at once, refill = requests per second after that; blind = stocks without a quote."""
+        def __init__(self, capacity, refill):
+            self.cap, self.refill, self.tok, self.at = capacity, refill, capacity, vt["t"]
+            self.cash, self.pos, self.buys, self.asked = 5000.0, {}, [], []
+            self.px = {**{s_: 20.0 for s_ in stocks}, **{s_: 18.0 for s_ in down}, "SPY": 590.0, "QQQ": 600.0}
+            self.read, self.blind, self.down = {}, set(), False
+
+        def list_tools(self):
+            st = {"type": "string"}
+            acct = {"account_number": st}
+            order = {**acct, "symbol": st, "side": st, "quantity": st, "type": st, "limit_price": st, "time_in_force": st}
+            return [types.SimpleNamespace(name=n, input_schema={"type": "object", "properties": p, "required": list(p)})
+                    for n, p in (("get_accounts", {}), ("get_portfolio", acct), ("get_equity_positions", acct),
+                                 ("get_equity_quotes", {"symbols": {"type": "array", "items": st}}),
+                                 ("place_equity_order", order))]
+
+        def call(self, name, args):
+            if name == "get_accounts":
+                return {"accounts": [{"account_number": "900000001", "agentic_allowed": True}]}
+            self.tok = min(self.cap, self.tok + (vt["t"] - self.at) * self.refill)
+            self.at = vt["t"]
+            vt["t"] += 0.2
+            if self.tok < 1 or self.down:
+                raise RuntimeError(f"{name}: Request was throttled.")
+            self.tok -= 1
+            if name == "get_equity_quotes":
+                self.asked.append((vt["t"], list(args["symbols"])))
+                self.read.update({s_: (vt["t"], self.px[s_]) for s_ in args["symbols"] if s_ not in self.blind})
+                return {"results": [{"symbol": s_, "last_trade_price": str(self.px[s_]), "bid_price": str(self.px[s_] * 0.9995),
+                                     "ask_price": str(self.px[s_] * 1.0005), "state": "active",
+                                     "adjusted_previous_close": "600" if s_ in ("SPY", "QQQ") else "20"}
+                                    for s_ in args["symbols"] if s_ not in self.blind]}
+            if name == "get_portfolio":
+                return {"buying_power": str(self.cash)}
+            if name == "get_equity_positions":
+                return {"positions": [{"symbol": s_, "quantity": str(q), "average_buy_price": str(p)}
+                                      for s_, (q, p) in self.pos.items()]}
+            s_, q = args["symbol"], float(args["quantity"])
+            self.buys.append((s_, vt["t"], vt["t"] - self.read[s_][0], self.read[s_][1] == self.px[s_], float(args["limit_price"])))
+            self.cash -= q * self.px[s_]
+            self.pos[s_] = (q, self.px[s_])
+            return {"id": "order-0001", "state": "queued"}
+
+    def clean():
+        for f in (LM.STATE_FILE, LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, RH.ACCOUNT_FILE):
+            f.unlink(missing_ok=True)
+
+    cfg = copy.deepcopy(base)
+    cfg["advanced"] = dict(ADVANCED_DEFAULTS)
+    cfg["sessions"] = ["premarket", "regular"]
+    cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown", "setups": ["selloff"]}
+    cfg["limits"] = {**cfg["limits"], "max_position_usd": 1e9, "max_total_usd": 1e9}
+
+    def start(capacity, refill):
+        clean()
+        vt["t"] = ts(8, 5)
+        srv = Server(capacity, refill)
+        with contextlib.redirect_stdout(io.StringIO()):
+            b = RH.RobinhoodBroker(cfg, conn=srv)
+        t = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: vt["t"],
+                           et_now=lambda: dt.datetime.fromtimestamp(vt["t"], ny))
+        t.overnight_reader = lambda: None
+        t.gd_pool_fetch = lambda: []
+        t.so_liquid_loader = lambda syms: list(stocks)
+        t.so_beta_loader = lambda syms: betas
+        t.so_allday_loader = lambda syms: {s_: {"overnight": True} for s_ in syms}
+        t.tick("premarket", [])
+        vt["t"] = ts(15, 50)
+        return srv, t
+
+    def loops(t, until):
+        while vt["t"] < until:
+            t.tick("regular", [])
+            vt["t"] += 5
+
+    def events(name, n0):
+        return [json.loads(x) for x in _J.read_text().splitlines()[n0:] if f'"{name}"' in x]
+
+    lines = lambda: len(_J.read_text().splitlines()) if _J.exists() else 0
+    real_time, real_sleep = _time.time, _time.sleep
+    _time.time, _time.sleep = (lambda: vt["t"]), (lambda s_: vt.__setitem__("t", vt["t"] + s_))
+    try:
+        srv, t = start(15, 0.6)                                   # the limit that reproduces the 12-10 journal
+        loops(t, ts(15, 58))
+        check("(r155, E5/E6) with the 12-10 rate limit (15 requests, then 0.6 a second) all 5 picks are bought before 15:58, "
+              "highest beta first (r154: none)", [b_[0] for b_ in srv.buys] == top5 and srv.buys[-1][1] < ts(15, 58),
+              str([(b_[0], hms(b_[1])) for b_ in srv.buys]))
+        check("(r155, E6) every one of these buys used a price read at most 10 s before the order",
+              len(srv.buys) == 5 and all(b_[2] <= 10 for b_ in srv.buys), str([round(b_[2], 1) for b_ in srv.buys]))
+
+        srv, t = start(1e9, 1)                                    # a normal day
+        t.tick("regular", [])
+        n_q = sum(len(a_[1]) for a_ in srv.asked if a_[0] > ts(15, 50))
+        check("(r155, E4/E6) a normal day: the same 5 picks, all in the first loop at 15:50, no extra quote requests",
+              [b_[0] for b_ in srv.buys] == top5 and srv.buys[-1][1] < ts(15, 50, 30) and n_q <= 820 + 3,
+              str(([(b_[0], hms(b_[1])) for b_ in srv.buys], n_q)))
+
+        n0 = lines()
+        srv, t = start(1e9, 1)
+        srv.blind = set(stocks[600:])                             # 73% of the list quoted at 15:50
+        t.tick("regular", [])
+        few = (list(srv.buys), events("selloff_signal", n0), t.state["so"].get("order"))
+        loops(t, ts(15, 58, 10))
+        check("(r155, E5) quotes for 600 of 820 stocks (73%, under 90%): no ranking and no buy up to 15:58, then `selloff_missed`",
+              few == ([], [], None) and not srv.buys and len(events("selloff_missed", n0)) == 1, str((few, srv.buys)))
+
+        srv, t = start(1e9, 1)
+        srv.blind = set(stocks[600:])
+        t.tick("regular", [])                                     # 15:50: the first 600 read at -10% / 0%
+        srv.blind = set(stocks[:200])                             # these cannot be read again; the rest can
+        srv.px.update({s_: 20.0 for s_ in stocks[200:600]})
+        vt["t"] = ts(15, 51, 45)                                  # more than 90 s later
+        t.tick("regular", [])
+        check("(r155, E5) quotes older than 90 s do not count: 200 of 820 stocks last read 100 s ago -> 620 fresh (76%), no buy",
+              not srv.buys and not t.state["so"].get("order"), str(srv.buys))
+
+        srv, t = start(1e9, 1)
+        srv.blind = set(stocks[600:])
+        t.tick("regular", [])
+        srv.blind = set()
+        srv.asked = []
+        vt["t"] = ts(15, 51)                                      # 60 s later: the first 600 are still good
+        t.tick("regular", [])
+        listq = [s_ for a_ in srv.asked for s_ in a_[1]]
+        check("(r155, E5) 60 s later: ranked and bought, and a stock already read is asked again only as a buy candidate",
+              [b_[0] for b_ in srv.buys] == top5 and all(b_[2] <= 10 for b_ in srv.buys), str((srv.buys, len(listq))))
+
+        srv, t = start(1e9, 1)
+        real_place = t.broker.place_order
+        t.broker.place_order = lambda *a, **k: (setattr(srv, "down", True), real_place(*a, **k))[1]      # limit hits at buy 1
+        t.tick("regular", [])
+        ranked, none = list(t.state["so"].get("order") or [])[:5], list(srv.buys)
+        t.broker.place_order = real_place
+        srv.px.update({s_: 17.0 for s_ in down})                  # the price moves meanwhile
+        vt["t"] += 5
+        t.tick("regular", [])                                     # still limited: nothing can be read
+        still = list(srv.buys)
+        srv.down = False
+        srv.blind = {top5[1]}                                     # one pick has no quote any more
+        vt["t"] += 16
+        t.tick("regular", [])
+        want = [top5[0], *top5[2:], list(down)[::-1][5]]
+        check("(r155, E5) rate limit at the first buy: ranked once, no order while no price can be read",
+              ranked == top5 and not none and not still, str((ranked, none, still)))
+        check("(r155, E6) after it every order has the new price (17.00, not the 18.00 of the ranking); the pick without a fresh "
+              "price is skipped for the next one", [b_[0] for b_ in srv.buys] == want and all(b_[3] and b_[4] < 17.2 for b_ in srv.buys),
+              str((want, srv.buys)))
+        check("(r155) the ranking is dropped from the saved state once the 5 picks are bought",
+              t.state["so"].get("done") is True and "order" not in t.state["so"], str(list(t.state["so"])))
+    finally:
+        _time.time, _time.sleep = real_time, real_sleep
+        clean()
+
+
 @_gapdown_on
 def r149_tests(base):
     """(r149) 12-10: rejected/throttled quote batches, throttled buys, a false account guard, a sold stock adopted back."""
@@ -5464,6 +5642,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     r152_tests(base)
     r153_tests(base)
     r154_tests(base)
+    r155_tests(base)
     rally_tests()
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")

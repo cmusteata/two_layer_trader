@@ -912,8 +912,10 @@ class LearnTrader:
                 if self.clock() - getattr(self, "_guard_logged", 0) > 1800:
                     log("buy_blocked", ticker=sym, why="account guard (r114): see ACCOUNT_GUARD", setup=ekind)
                     self._guard_logged = self.clock()
+                self._buys_held = True                 # (r155) no other pick can be bought now either
                 return False
             if self.clock() < getattr(self, "_room_wait", 0):
+                self._buys_held = True
                 return False                           # (r108) sells that make room are filling: buy on the next loop
             need_ = self._setup_want(px)[0] * px * 1.003
             short_ = need_ - self.broker.cash()

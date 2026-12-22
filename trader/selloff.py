@@ -36,6 +36,8 @@ SPREAD_CAP = 0.006
 TOP_LOSERS = 20             # picks: the N_PICKS highest-beta stocks among the TOP_LOSERS biggest liquid losers
                             # (pooled 224 signals: +0.58%/signal vs the 5 biggest losers, t 1.4, both sets positive)
 MIN_COVERAGE = 0.9           # (r149) decide only with fresh quotes for >= 90% of the liquid list
+QUOTE_KEEP_S = 90            # (r155) a quote of the list is used for the ranking at most this long after it was read
+FRESH_S = 10                 # (r155) a buy needs a price read at most this long ago; older: read again first
 RALLY_SELL_PCT = 3.0        # sell every sell-off position at the close when SPY is up >= 3% on the day
                             # (+0.53%/signal, t 1.6, both halves positive; selling on +1..2% days lost, t -1.6..-2.2)
 
@@ -282,6 +284,51 @@ def all_day_ok(t, s: str) -> bool:
     return seen[s] is True
 
 
+def _rate_limited(t) -> bool:
+    import time
+    return time.time() < (getattr(t.broker, "throttled_until", 0) or 0)
+
+
+def _read_missing(t, keep: dict, syms: list) -> list:
+    """(r155) Quote the stocks without a quote of the last QUOTE_KEEP_S seconds, 50 per request. A rate limit ends the
+    round; what was read is kept, so the next loop asks only for the rest. (12-10 replay: starting over after every
+    rate limit never reached 90% of the list.) Returns the errors."""
+    errs = []
+    want = [s for s in syms if s not in keep or t.clock() - keep[s][1] > QUOTE_KEEP_S]
+    for k in range(0, len(want), 50):
+        ch = want[k:k + 50]
+        try:
+            got = t.broker.quotes(ch) or {}
+        except Exception as e:                       # (r149) one bad batch must not end the whole check
+            errs.append(repr(e)[:120])
+            continue
+        if not got and _rate_limited(t):
+            break
+        keep.update({s: (p_, t.clock()) for s, p_ in got.items() if p_})      # not in the reply: asked again next loop
+    return errs
+
+
+def _fresh_price(t, keep: dict, s: str, following: list) -> tuple[float | None, bool]:
+    """(r155) (price of s read at most FRESH_S seconds ago or None, stop): an older price is never used for an order.
+    Reads the next candidates in the same request. None = not readable, take the next pick; stop = rate limit or
+    connection trouble, nothing can be read now: same pick next loop."""
+    if s in keep and t.clock() - keep[s][1] <= FRESH_S:
+        return keep[s][0], False
+    for ch in ([s] + [x for x in following if x != s][:49], [s]):      # one bad symbol must not block the others
+        try:
+            got = t.broker.quotes(ch) or {}
+        except Exception:
+            if _rate_limited(t):
+                return None, True
+            continue
+        if not got and _rate_limited(t):
+            return None, True
+        keep.update({x: (got.get(x), t.clock()) for x in ch})
+        return keep[s][0], False
+    t._so_read_errors = getattr(t, "_so_read_errors", 0) + 1
+    return None, t._so_read_errors >= 3
+
+
 def run(t, session) -> None:
     """Entry step, called every loop by LearnTrader (t)."""
     from .common import log
@@ -327,12 +374,12 @@ def run(t, session) -> None:
         t._save()
         return
     syms = st["liquid"]
-    px, errs = {}, []
-    for k in range(0, len(syms), 50):
-        try:
-            px.update(t.broker.quotes(syms[k:k + 50]) or {})
-        except Exception as e:                       # (r149) one bad batch must not end the whole check
-            errs.append(repr(e)[:120])
+    keep = t.__dict__.setdefault("_so_quotes", {})      # {stock: (price or None, time read)}
+    if st.get("order"):
+        _buy_picks(t, session, st, q, spy_day, hm_c, keep)      # (r155) ranked once: only the buys are left
+        return
+    errs = _read_missing(t, keep, syms)
+    px = {s: keep[s][0] for s in syms if s in keep and keep[s][0] and t.clock() - keep[s][1] <= QUOTE_KEEP_S}
     t._px = {**(getattr(t, "_px", {}) or {}), **px}
     chg = {s: GD.gap_pct(px.get(s), t.broker.prev_close(s)) for s in syms}
     have = sum(1 for s in syms if chg.get(s) is not None)
@@ -359,12 +406,21 @@ def run(t, session) -> None:
         except Exception as e:
             log("selloff_error", error=("betas at 15:50: " + repr(e))[:160])
     order = beta_order(losers, betas)
-    bought = st.setdefault("bought", [])
+    st["order"], st["chg"] = order, {s: round(chg[s], 4) for s in order}
     if not st.get("signal_logged"):
         log("selloff_signal", spy_day=round(spy_day, 2), first=[f"{s} {chg[s]:+.1f}%" for s in losers[:8]],
             picks_by_beta=[f"{s} beta {betas[s]:.2f} {chg[s]:+.1f}%" for s in order[:N_PICKS] if s in betas])
         st["signal_logged"] = True
-    for s in order:
+    _buy_picks(t, session, st, q, spy_day, hm_c, keep)
+
+
+def _buy_picks(t, session, st, q, spy_day, hm_c, keep) -> None:
+    """The buys, in the order ranked once at the signal (r155), each at a price just read."""
+    from .common import log
+    order, chg, betas = st["order"], st["chg"], st.setdefault("betas", {})
+    bought = st.setdefault("bought", [])
+    t._so_read_errors = 0
+    for i_, s in enumerate(order):
         if len(bought) >= N_PICKS:
             break
         if s in bought:
@@ -386,8 +442,20 @@ def run(t, session) -> None:
             continue                                   # otherwise held: take the next pick
         if not all_day_ok(t, s):
             continue                                   # (r150) not tradable 24 hours: the next pick
-        t._buy_throttled = False
-        if t._buy_now(s, px[s], session, EKIND,
+        if t.clock() < (t.state.get("backoff") or {}).get(s, 0):
+            continue                                   # rejected within the last hour: the next pick
+        px, stop = _fresh_price(t, keep, s, [x for x in order[i_ + 1:i_ + 80] if x not in bought
+                                             and x not in t.state["positions"]])
+        if stop:
+            break
+        if px is None:
+            if t.clock() - st.setdefault("no_price", {}).get(s, -1e18) > 600:
+                st["no_price"][s] = t.clock()
+                log("selloff_skip", ticker=s, reason="no fresh price", effect="the next pick is bought instead")
+            continue
+        t._px = {**(getattr(t, "_px", {}) or {}), s: px}
+        t._buy_throttled = t._buys_held = False
+        if t._buy_now(s, px, session, EKIND,
                       f"market sell-off day (SPY {spy_day:+.2f}%): {s} {chg[s]:+.2f}% today"
                       + (f", beta {betas[s]:.2f} (highest-beta of the {TOP_LOSERS} biggest losers)" if s in betas else "")
                       + f", hold {HOLD_DAYS} days",
@@ -395,11 +463,16 @@ def run(t, session) -> None:
             if s in t.state["positions"]:
                 t.state["positions"][s]["spy_entry"] = q.get("SPY")      # (r121) for the extended hold
             bought.append(s)
-        elif getattr(t, "_buy_throttled", False):
+        elif getattr(t, "_buy_throttled", False) or getattr(t, "_buys_held", False):
             break                                      # (r149) Robinhood rate limit: same pick next loop, not the next one
+                                                       # (r155) account guard / waiting for cash: no pick can be bought now
     if len(bought) >= N_PICKS or hm_c >= BUY_UNTIL - 1:
         st["done"] = True
         if bought and not st.get("beta_logged"):
             st["beta_logged"] = True
-            beta_record(t, losers, chg, spy_day, bought, px, known=betas)
+            beta_record(t, sorted(order, key=lambda x: chg[x]), chg, spy_day, bought,
+                        {x: v[0] for x, v in keep.items()}, known=betas)
+    if st.get("done"):
+        st.pop("order", None)
+        st.pop("chg", None)
     t._save()

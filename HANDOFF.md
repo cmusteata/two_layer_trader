@@ -1,9 +1,9 @@
-# Two-Layer Trader: Handoff (version 2026.12.22-r154)
+# Two-Layer Trader: Handoff (version 2026.12.22-r155)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
 ## Working agreement
-See CLAUDE.md: short replies; improve the trader autonomously (analyse, decide, build, test, ship without asking; standing instruction 2026-11-10); since r99 trade only setups with a tested edge, regular hours only (user, 2026-11-12); batched builds; tests before every commit; never place/cancel orders; never start/stop/restart/pause/resume/close the trader or touch its control files: the user runs `! python -m trader restart` after a build (deny rules in .claude/settings.json, 2026-12-21; subagents in .claude/agents/: tester, log-analyst). RULES.md (2026-12-22): one row per live rule with its research, code, test and check from the records, plus the open problems P1-P10; the log-analyst audits each day against it.
+See CLAUDE.md: short replies; improve the trader autonomously (analyse, decide, build, test, ship without asking; standing instruction 2026-11-10); since r99 trade only setups with a tested edge, regular hours only (user, 2026-11-12); batched builds; tests before every commit; never place/cancel orders; never start/stop/restart/pause/resume/close the trader or touch its control files: the user runs `! python -m trader restart` after a build (deny rules in .claude/settings.json, 2026-12-21; subagents in .claude/agents/: tester, log-analyst). RULES.md (2026-12-22): one row per live rule with its research, code, test and check from the records, plus the open problems P1-P11; the log-analyst audits each day against it.
 Updating: Claude Code edits the repository in place; the trader is restarted with:
 `python -m trader restart` (r76; `go` was renamed: `start`, `restart`, `stop`).
 
@@ -40,7 +40,7 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 
 ### Sell-off reversal (r101, `trader/selloff.py`)
 - 8:00: liquid list (S&P 1500, 20-day avg $ volume >= $20M, price >= $5; `so_liquid_loader` injectable; event `selloff_list`; ~1,330 stocks) and (r137) the 60-day beta vs SPY of every listed stock (Yahoo, `so_beta_loader` injectable; Robinhood once at 15:50 if missing). (r150, user 12-10) Only stocks Robinhood trades 24 hours (`all_day_tradability`, `broker.tradability`, `so_allday_loader` injectable): the others are dropped from the list at 8:00 (`selloff_list` `not_24h`); unknown ones are asked again before their buy and skipped if still not eligible (`selloff_skip`). User's rule. Replay with today's eligibility (12-14, `so_24h.py/.out`, 845 of 1,501 S&P 1500 stocks eligible; 1,015 signals): +1.69%/signal vs +1.65% on all stocks (diff +0.04, t 0.5; 2007-26 +0.15, t 1.1; SPY <= -2.5% days +3.10 vs +2.81): no cost found. 12-14 the live list kept 828 of 1,301.
-- 15:50-15:57: SPY <= -1% vs previous close -> (r137, user's exception: t 1.4) buy the 5 highest-beta of the 20 biggest losers of the day (`SO.beta_order`; next ranked when held or skipped; no betas -> biggest losers) (spread <= 0.6%; events `selloff_signal` with `picks_by_beta`, `selloff_no_signal`).
+- 15:50-15:57: SPY <= -1% vs previous close -> (r137, user's exception: t 1.4) buy the 5 highest-beta of the 20 biggest losers of the day (`SO.beta_order`; next ranked when held or skipped; no betas -> biggest losers) (spread <= 0.6%; events `selloff_signal` with `picks_by_beta`, `selloff_no_signal`). (r155) Quotes already read are kept for 90 s and only the missing ones are asked for after a rate limit; ranked once with >= 90% of the list; each buy at a price read <= 10 s before (no price: next pick; rate limit: same pick next loop).
 - Exit: near the close (>= 15:50) 5 trading days later; (r121) if SPY is then below its price at the entry (`spy_entry`, set at the buy; older positions: that day's Yahoo close), held to day 10 (`SO.EXT_DAYS`) (exchange holidays skipped, r102); (r137, user's exception: t 1.6) all sold at the close on any day from day 1 when SPY is up >= 3% vs the previous close (`RALLY_SELL_PCT`, reason "rally: ..."); -20% stop (r104; -15% cost 0.26%/signal on the replay, pick filters tested 11-16 all worse); regular hours only. Policy `so_5d`.
 - Evidence: 3 years daily, per signal: SPY <= -1% 69 days +2.68% (t=3.1), every year positive; first day of each sell-off only +2.75% (t=1.9). Survivorship bias strongest here; no crash in the sample.
 
@@ -99,18 +99,19 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - `get_equity_historicals`: `bounds` options are listed only in the description (`regular`, `extended`, `trading`, `24_5`, `24_7`, `hyper_trading`); up to 10 symbols per call.
 - r75: a failed reconnect logs `network` (PC offline / DNS / Robinhood not answering / login failed).
 - Rate limits (429 "throttled ... available in N seconds") are honored; portfolio/positions cached 30 s.
-- (r149) Tool replies may break their own declared output schema (12-10: `not_found` in `get_equity_quotes`); the strict MCP-client check is switched off (`lenient_results`). The 15:50 quote burst (~27 batches of 50) hits the rate limit; buys during a throttle fail with "throttled": the sell-off loop now waits instead of moving down the list.
+- (r149) Tool replies may break their own declared output schema (12-10: `not_found` in `get_equity_quotes`); the strict MCP-client check is switched off (`lenient_results`). The 15:50 quote burst (~27 batches of 50) hits the rate limit; buys during a throttle fail with "throttled": the sell-off loop waits instead of moving down the list. (r155) The 12-10 limit, estimated by replaying r148 until it gave the same picks and failed orders as the journal: about 15 requests at once, then 0.6 per second. 11-16..12-07 had no rate limit at signal time (~45 requests in 12 s); which limit applies now is unknown until the next signal.
 - (r149) Right after a sell fills, the position list and cash lag for a few seconds (sold stock still listed, cash not credited).
 - The MCP session can die silently (every call times out after 30 s). r65 reconnects after 2 dead-session errors in a row (at most once a minute, saved login); events `connection_lost`, `reconnected`, `reconnect_failed`.
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-12-22 premarket; r154 pushed, live once the user restarts; r153 running until then)
+## Current state (2026-12-22 premarket; r155 pushed, live once the user restarts)
+- r155: the sell-off setup buys its picks also under the 12-10 rate limit. Open: P11 (cash up to 30 s old after an order), user decides.
 - r154: gap-down paused, sell-off only. 0 positions open (checked 12-22 premarket).
 - Account $6,136.32, all cash, 0 positions (Robinhood 12-16). Robinhood login expires Thu 12-24 14:59 ET: log in again before then (`python -m trader` shows the expiry).
 - Totals (`python -m trader`): gap-down 16 closed, 8 won, $-17.01 (fill cost vs backtest -0.92%/trade, 12); sell-off 29 closed, 16 won, $+172.49 (+0.15%/trade, 10). All modes: 339 closed, net $+135.84.
 - 12-11..12-16: no signal (SPY gap -0.07/+0.36/+0.57/+0.48%; SPY at 15:50 +0.44/-0.72/-0.92%). The last open sell-off positions (12-04 batch: COHR 1 +$5.00, TTMI +$1.00) were sold by the user by hand on 12-11.
-- 12-10: gap-down (SPY open -0.91%) CLSK, MARA, INTC sold 15:55 (-$13.34). Sell-off signal (SPY -2.73%) bought nothing (Robinhood schema change + rate limits; fixed in r149). Correct picks would have been CIEN, AMAT, WSC, LBRT, MTRN; WSC is not 24-hour tradable -> r150 (user rule).
+- 12-10: gap-down (SPY open -0.91%) CLSK, MARA, INTC sold 15:55 (-$13.34). Sell-off signal (SPY -2.73%) bought nothing (Robinhood schema change + rate limits). r149 fixed the wrong picks, not the missed buys: replayed on 12-22 with the same rate limit, r149-r154 still bought 0 of 5, because the quote list started over after every rate limit; r155 buys 5 of 5 (`data/research/review/dec10_replay.py/.out`). Correct picks would have been CIEN, AMAT, WSC, LBRT, MTRN; WSC is not 24-hour tradable -> r150 (user rule).
 - User's hand sales vs the rule (`python -m trader shadowhold`, 12-16): sold +$145.64 vs kept +$20.91 over 12 batches (selling better by $124.73). 12-04 and 12-07 sell-off batches still followed as if kept until 12-18 / 12-21.
 - 12-21: no signal (SPY open +0.57%, 15:50 +0.54%), no orders. User restarts 12:12, 12:26 (r152) and 13:11 ET (r153); log-analyst found no errors.
 - Signal days: gap-down ~3-4/month, sell-off ~2-3/month; they often coincide. Next early close 12-24 13:00, 12-25 closed.
@@ -199,4 +200,4 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
 `setups.py` setup registry (r101); `gapdown.py` r99 gap-down setup; `selloff.py` r101 sell-off reversal; `shadowhold.py` r123 sold sell-off positions followed as if kept; `sp1500.json` S&P 1500 list;
-`selftest.py` 512 checks (`python -m trader test`, ~40 s; r151: every Yahoo download/screen is answered empty during tests).
+`selftest.py` 521 checks (`python -m trader test`, ~40 s; r151: every Yahoo download/screen is answered empty during tests).
