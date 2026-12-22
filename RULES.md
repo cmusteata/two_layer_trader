@@ -65,13 +65,13 @@ checked against it. A build that changes a live rule changes its row in the same
 | ID | Rule | Since | Status | Research | Code | Test | Check from the records |
 |---|---|---|---|---|---|---|---|
 | X1 | Sell-off: sold at 15:50 or later, 5 trading days after the buy (weekends and holidays not counted). | r101 | tested | `rv/so_daily.py`, `rv/hold_curve.py` | `selloff.exit_reason`, `days_held` | "exit: -20% stop any day", "sold near the close 5 trading days after" | For every open sell-off position count the trading days from `at` / the buy order; sold on day 5 unless X2 or X3 |
-| X2 | Decided ONCE, at the close of day 5: if SPY is under its level at the buy, hold to day 10. No second look on days 6-9. | r121 | **MISMATCH, P1** | `rv/hold_streak.py` (t 2.1), `rv/ext_recheck.py` | `selloff.extend`, `exit_reason` | "(r121) day 5 with SPY below" (days 6-9 with SPY back above: none) | "held N trading days" in the sale's `why`: only 5 or 10. Position `spy_entry` against SPY at 15:50 on day 5 |
-| X3 | Sell-off: every position is sold at the close (from 15:50) of a day SPY is up 3% or more, from the day after the buy. | r137 | user (t 1.5) | `rv/rally_exit.py`, `rv/r137_retest.py` | `selloff.exit_reason`, `setups._SellOff.exit` | "(r137) rally exit", "(r137) live wiring" | SPY's day change at 15:50 >= +3%: all sell-off positions sold with "rally:" |
+| X2 | Decided ONCE, at the close of day 5 (first look from 15:50): if SPY is under its level at the buy, hold to day 10. No second look on days 6-9. Trader off at that close: decided afterwards from SPY's closing price of day 5, and a sale then follows at 15:50 on the first day back; if that price cannot be read by 15:57, sold. | r121, r156 | tested; trader off: user | `rv/hold_streak.py` (t 2.1), `rv/ext_recheck.py` | `selloff.extend`, `exit_reason`, `setups._SellOff.exit`, `shadowhold.replay` | "(r121) day 5 with SPY below", `x2_tests` "(X2)" | "held N trading days" in the sale's `why`: only 5 or 10 (6-9 only when the trader was off at the day-5 close). Position `so_extended` holds the decision; position `spy_entry` against SPY at 15:50 on day 5 |
+| X3 | Sell-off: every position is sold at the close (from 15:50) of a day SPY is up 3% or more, from the day after the buy. | r137 | user (t 1.5) | `rv/rally_exit.py`, `rv/r137_retest.py` | `selloff.exit_reason`, `setups._SellOff.exit`, `shadowhold.replay` | "(r137) rally exit", "(r137) live wiring", `x2_tests` "(X3)" | SPY's day change at 15:50 >= +3%: all sell-off positions sold with "rally:" |
 | X4 | Sell-off stop: sold when the price is 20% or more under the entry, regular hours only. | r104 | unproven (insurance) | `rv/so_daily.py`, `rv/so_vol.py` | `selloff.STOP_PCT` | "exit: -20% stop any day", "-20% stop: L2" | "stop:" sales: price against entry x 0.80. A position under it without a sale |
 | X5 | Handover: a gap-down pick that is also one of the 5 sell-off picks at 15:50 is kept as a sell-off position: 5 days from then, stop from its real entry. | r109, r145 | unproven (user, t 1.3) | `rv/handover.py`, `rv/handover_r137.py` | `selloff.run` | "same day: gap-down buys at 9:35", "early close (11-27)" | On a day with both signals compare the lists; `handover` |
-| X6 | Gap-down: sold at 15:55 the same day. | r99 | tested, P2 | `daytest.py`, `rv/time_at_risk.py` | `gapdown.exit_reason`, `SELL_HM` | "exit: held to 15:55", "held through a -7% dip" | Time of the sell order |
+| X6 | Gap-down: sold at 15:55 the same day (before a weekend or holiday from 15:50, X8). | r99 | tested | `daytest.py`, `rv/time_at_risk.py` | `gapdown.exit_reason`, `SELL_HM` | "exit: held to 15:55", "held through a -7% dip" | Time of the sell order |
 | X7 | Gap-down emergency stop: sold when 10% or more under the entry. No other stop. | r99 | tested (costs nothing, t of the gain < 1) | `rv/gd_retest.py`, `rv/gd_stop.py` | `gapdown.EMERG_PCT` | "exit: held to 15:55", "held through a -7% dip" | "emergency stop:" sales: price against entry x 0.90 |
-| X8 | Before a weekend or holiday: gap-down buys stop at 15:30 and gap-down positions are sold from 15:50. Sell-off and manual positions stay. | r68, r101 | user, P2 | none | `learnmode.friday_rule`, `tick` | "Friday flatten (15:50 and 19:45)", "weekend rule on the last trading day" | "Friday close" sales on the last trading day before a break |
+| X8 | Before a weekend or holiday: gap-down buys stop at 15:30 and gap-down positions are sold from 15:50 instead of 15:55. Sell-off and manual positions stay. | r68, r101 | user (kept 2026-12-22) | none | `learnmode.friday_rule`, `tick` | "Friday flatten (15:50 and 19:45)", "weekend rule on the last trading day", "(X6/X8)" | "Friday close" sales on the last trading day before a break |
 | X9 | Manual or transferred shares of a stock no setup holds: never bought or sold by a setup rule; sold only at 20% under the average cost, in regular hours. | r111 | user | none | `setups._Manual`, `learnmode.tick` | `manual_tests` | `learn_adopt`; no sale except "stop:" |
 | X10 | Shares added by hand to a stock a setup holds join that position: one average cost, and the setup's exits and stop apply to all of them. Shares sold by hand: the rest stays under the setup's rules. | r90, r111 | user | none | `learnmode._sync_manual` | "shares added by hand to a sell-off position" | `position_changed`: new quantity and average; the later sale covers all shares |
 
@@ -80,7 +80,7 @@ checked against it. A build that changes a live rule changes its row in the same
 | ID | Rule | Since | Status | Research | Code | Test | Check from the records |
 |---|---|---|---|---|---|---|---|
 | B1 | Trading account 7% or more under the day's start: no setup buys for the rest of the day. Exits keep working. | r114 | safety, P4 | `rv/pf_guard.py` (never reached) | `learnmode._guard_ok` | "day breaker" | `ACCOUNT_GUARD`: `equity` / `day_start` - 1 <= -7%, and the equity must be real: compare with sales and cash just before |
-| B2 | 15% or more under the peak: no setup buys until the user runs `resume`. | r114 | safety, P3 | `rv/pf_guard.py` (never reached) | `learnmode._guard_ok` | "peak breaker" | `ACCOUNT_GUARD`: `equity` / `peak` - 1 <= -15% |
+| B2 | 15% or more under the peak: no setup buys until the user runs `resume`, also when the account is back above the line. | r114 | safety; user (kept 2026-12-22) | `rv/pf_guard.py` (never reached; it lets buying start again by itself) | `learnmode._guard_ok` | "peak breaker", "(B2)" | `ACCOUNT_GUARD`: `equity` / `peak` - 1 <= -15% |
 | B3 | A breach counts only if a reading 60 seconds or more later still shows it; buys pause meanwhile. | r149 | safety | none needed | `learnmode.GUARD_CONFIRM_S` | "account guard: one low reading only pauses buys" | `guard_check` at least 60 s before `ACCOUNT_GUARD` |
 | B4 | A stock the trader just sold is not taken over as a manual position for 10 minutes. | r149 | safety | none needed | `learnmode.ADOPT_AFTER_SELL_S` | "a stock sold by the trader seconds ago" | `learn_adopt` within 10 minutes of a sale of the same stock |
 | H1 | Setups buy only in regular hours (9:30-16:00). | r99 | user | live and replay losses outside regular hours (HANDOFF.md) | `selloff.run`, `learnmode._gapdown` | "SPY only -0.3%: no buys", "held through after hours" | `session` and time of every buy order |
@@ -89,17 +89,13 @@ checked against it. A build that changes a live rule changes its row in the same
 
 ## Open problems (listed, not fixed)
 
-Confirmed contradictions:
-- **P1 (X2, extended hold).** Research and rule: one decision on day 5, then day 10. Code: asks again every day and sells on
-  day 6, 7, 8 or 9 at the first close where SPY is back at its entry level. `shadowhold` copies the same code while its text
-  says "sells on day 10". Test: covers days 5 and 10 only. Replay (`rv/ext_recheck.out`, 1,066 signals 1993-2026): the code's
-  version is worse, -0.16%/signal (t -2.9, halves -0.13/-0.18). Not seen live yet: no position has reached day 6 under the rule.
-- **P10 (X3, `shadowhold`).** The as-if-kept record of sold positions ignores the +3% rally exit, so its "kept" results are not
-  the live rule's when a rally day falls in the hold.
-- **P2 (X6 against X8).** HANDOFF.md says gap-down positions are sold at 15:55; before a weekend or holiday the code sells
-  them from 15:50. Research sells at the close every day. The early-close test accepts any time before 13:00.
-- **P3 (B2, peak breaker).** Research lets buying start again when the account is back above the line; the code stays off
-  until `resume`. Never reached on history, so no measured difference.
+Closed: P1 (X2: the code asked again on days 6-9; -0.16%/signal, `rv/ext_recheck.out`) and P10 (`shadowhold` without X3), both
+fixed in r156. P2 (X6 against X8) and P3 (B2 against its research): behaviour kept by the user on 2026-12-22, texts corrected,
+a test for each in r156. P6: see G0.
+
+No rule behind it:
+- **P12 (X2).** SPY's price unknown on day 5, or its level at the buy unknown: the code sells. A test expects it; no rule or
+  research says so.
 
 Evidence older than the rule it supports:
 - **P4 (S1, B1, B2).** 23 slots and both breakers were chosen on replays with the first sell-off picks (5 biggest losers) and

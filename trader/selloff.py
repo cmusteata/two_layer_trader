@@ -82,7 +82,8 @@ def extend(spy_now: float | None, spy_entry: float | None) -> bool:
 
 def exit_reason(entry: float, px: float, entry_ts: float, today: dt.date, now_hm: int,
                 spy_now: float | None = None, spy_entry: float | None = None,
-                spy_day: float | None = None) -> str | None:
+                spy_day: float | None = None, extended: bool | None = None) -> str | None:
+    """extended: the day-5 decision of rule X2 once it was made (True = hold to day 10); None = decide from SPY now."""
     if px <= entry * (1 - STOP_PCT / 100):
         return f"stop: {(px / entry - 1) * 100:+.2f}% (sell-off reversal, -{STOP_PCT:.0f}% limit)"
     n = days_held(entry_ts, today)
@@ -90,10 +91,19 @@ def exit_reason(entry: float, px: float, entry_ts: float, today: dt.date, now_hm
         return (f"rally: SPY {spy_day:+.2f}% today (>= +{RALLY_SELL_PCT:.0f}%), sell-off position sold at the close "
                 f"on day {n} ({(px / entry - 1) * 100:+.2f}%)")
     if n >= HOLD_DAYS and now_hm >= SELL_FROM:
-        if n < EXT_DAYS and extend(spy_now, spy_entry):
+        if n < EXT_DAYS and (extend(spy_now, spy_entry) if extended is None else extended):
             return None
         return f"time: sell-off reversal held {n} trading days ({(px / entry - 1) * 100:+.2f}%)"
     return None
+
+
+def nth_day(d: dt.date, n: int) -> dt.date:
+    """The n-th trading day after d."""
+    from .common import trading_day
+    while n:
+        d += dt.timedelta(days=1)
+        n -= trading_day(d)
+    return d
 
 
 def entry_date(entry_ts: float) -> dt.date:

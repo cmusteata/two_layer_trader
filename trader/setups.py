@@ -38,6 +38,7 @@ class _SellOff:
         now_ = t.et_now()
         hm = close_clock(now_)
         spy_now = spy_entry = spy_day = None
+        extended = p.get("so_extended")
         n_held = SO.days_held(p.get("at") or 0, now_.date())
         if hm >= SO.SELL_FROM and n_held >= 1:           # (r137) rally exit: SPY's change today
             try:
@@ -60,7 +61,29 @@ class _SellOff:
                 spy_now = (t.broker.quotes(["SPY"]) or {}).get("SPY")
             except Exception:
                 spy_now = None
-        return SO.exit_reason(p["entry"], px, p.get("at") or 0, now_.date(), hm, spy_now, spy_entry, spy_day)
+            if extended is None and n_held < SO.EXT_DAYS:
+                # (r156, rule X2) hold or sell is decided once, on day 5. Trader off at that close: decided from SPY's
+                # closing price of day 5, at the first look from 15:50 afterwards.
+                late = n_held > SO.HOLD_DAYS
+                ref = _SellOff._day5_close(t, p, now_) if late else spy_now
+                if ref and spy_entry:
+                    extended = p["so_extended"] = SO.extend(ref, spy_entry)
+                    if hasattr(t, "_save"):
+                        t._save()
+                elif late:
+                    extended = hm < SO.BUY_UNTIL - 1       # closing price not readable yet: ask again up to 15:57
+        return SO.exit_reason(p["entry"], px, p.get("at") or 0, now_.date(), hm, spy_now, spy_entry, spy_day, extended)
+
+    @staticmethod
+    def _day5_close(t, p, now_):
+        if now_.timestamp() - p.get("so_close_try", 0) < 60:
+            return None
+        p["so_close_try"] = now_.timestamp()
+        loader = getattr(t, "spy_close_loader", None) or SO.yahoo_spy_close
+        try:
+            return loader(SO.nth_day(SO.entry_date(p.get("at") or 0), SO.HOLD_DAYS))
+        except Exception:
+            return None
 
 
 class _Manual:

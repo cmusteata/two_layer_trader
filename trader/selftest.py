@@ -5085,6 +5085,233 @@ def r155_tests(base):
         clean()
 
 
+def x2_tests(base):
+    """RULES.md X1, X2, X3 (and the X4 stop) where they meet: the sell-off exit walked day by day through the call the
+    live loop makes, with one position dict. Expected days come from RULES.md and the NYSE calendar, not from the code."""
+    from . import setups as SU, shadowhold as SH
+    print(chr(10) + "Sell-off hold (RULES.md X1-X3): day 5 decides once, then day 10; only a +3% SPY day or the stop is earlier:")
+    ny, D = _ZoneInfo("America/New_York"), dt.date
+    # Trading days 1..10 after the buy, by hand (11-26 Thanksgiving closed, 11-27 closes at 13:00: 15:50 -> 12:50).
+    short = D(2026, 11, 27)
+    cal_a = (D(2026, 11, 16), [D(2026, 11, 17), D(2026, 11, 18), D(2026, 11, 19), D(2026, 11, 20), D(2026, 11, 23),
+                               D(2026, 11, 24), D(2026, 11, 25), short, D(2026, 11, 30), D(2026, 12, 1)])
+    cal_b = (D(2026, 11, 19), [D(2026, 11, 20), D(2026, 11, 23), D(2026, 11, 24), D(2026, 11, 25), short,
+                               D(2026, 11, 30), D(2026, 12, 1), D(2026, 12, 2), D(2026, 12, 3), D(2026, 12, 4)])
+    LEVEL, UNDER, OVER = 700.0, 690.0, 705.0                   # SPY at the buy; 1.4% under it; 0.7% over it
+
+    class _Broker:
+        spy = prev = LEVEL
+        def quotes(self, syms): return {"SPY": self.spy}
+        def prev_close(self, sym): return self.prev
+
+    class _Trader:
+        def __init__(self): self.broker, self.now = _Broker(), None
+        def et_now(self): return self.now
+
+    def days(default=UNDER, **by_day):                         # days(d6=OVER): SPY on days 1..10
+        return [by_day.get(f"d{n}", default) for n in range(1, 11)]
+
+    def walk(spy, cal=cal_a, px=None, restart=False):
+        """Every exit reason given on days 1..10, as (day, time, reason); the first one is the sale. A day's SPY is
+        one price, or (before 15:50, at 15:50, at 15:57). px: {day: stock price}, else 95 (bought at 100)."""
+        t, out = _Trader(), []
+        p = {"entry": 100.0, "qty": 1, "filled": True, "ekind": "selloff", "spy_entry": LEVEL,
+             "at": dt.datetime.combine(cal[0], dt.time(15, 51), ny).timestamp()}
+        prev = LEVEL
+        for n, (day, s) in enumerate(zip(cal[1], spy), 1):
+            early, close, late = s if isinstance(s, tuple) else (s, s, s)
+            h = 12 if day == short else 15
+            for hh, mm, v in ((10, 0, early), (h, 49, early), (h, 50, close), (h, 57, late)):
+                t.now, t.broker.spy, t.broker.prev = dt.datetime.combine(day, dt.time(hh, mm), ny), v, prev
+                why = SU.SETUPS["selloff"].exit(t, p, (px or {}).get(n, 95.0), "regular")
+                if why:
+                    out.append((n, f"{hh}:{mm:02d}", str(why)))
+            prev = late
+            if restart:                                        # the state file: the position goes through JSON
+                p = json.loads(json.dumps(p))
+        return out
+
+    def sold(w, day, at, *words):
+        return bool(w) and w[0][:2] == (day, at) and all(x in w[0][2] for x in words)
+
+    over5 = [walk(days(d5=v), c) for v in (OVER, LEVEL) for c in (cal_a, cal_b)]
+    check("(X1) SPY above, or exactly at, its level at the buy on day 5: sold on day 5 from 15:50 (12:50 when day 5 "
+          "closes at 13:00), not before",
+          sold(over5[0], 5, "15:50", "5 trading days") and sold(over5[1], 5, "12:50", "5 trading days")
+          and sold(over5[2], 5, "15:50", "5 trading days") and sold(over5[3], 5, "12:50", "5 trading days"),
+          str([w[:1] for w in over5]))
+    w = walk(days(OVER))
+    check("(X1) SPY above its level on every day: still not sold on days 1-4, sold on day 5",
+          sold(w, 5, "15:50", "5 trading days"), str(w[:1]))
+    ws = [walk(days(), c) for c in (cal_a, cal_b)]
+    check("(X2) SPY under its level on day 5 and after: sold on day 10 at 15:50 (Thanksgiving not counted), not later",
+          all(sold(w, 10, "15:50", "10 trading days") for w in ws), str([w[:1] for w in ws]))
+    for n in range(6, 10):
+        ws = [walk(days(**{f"d{k}": OVER for k in range(n, 11)}), c) for c in (cal_a, cal_b)] \
+            + [walk(days(**{f"d{n}": v}), cal_a) for v in (OVER, LEVEL)]
+        check(f"(X2) under on day 5, SPY back at or above its level on day {n} (for good, or that day only): no second "
+              "look, sold on day 10",
+              all(sold(w, 10, "15:50", "10 trading days") for w in ws), str([w[:1] for w in ws]))
+    ws = [walk(days(d5=(OVER, UNDER, UNDER), d6=OVER)), walk(days(d5=(UNDER, OVER, OVER)))]
+    check("(X2) day 5 is decided at the close: SPY before 15:50 does not count (above, then under: day 10; under, then "
+          "above: day 5)",
+          sold(ws[0], 10, "15:50") and sold(ws[1], 5, "15:50"), str([w[:1] for w in ws]))
+    w = walk(days(d5=(UNDER, UNDER, OVER)))
+    check("(X2) decided once: under at 15:50 on day 5 and above at 15:57: held to day 10", sold(w, 10, "15:50"), str(w[:1]))
+    w = walk(days(d5=(OVER, OVER, UNDER)))
+    check("(X2) decided once: above at 15:50 on day 5, the sell not filled and SPY under at 15:57: still a sale",
+          sold(w, 5, "15:50") and [x[:2] for x in w[:2]] == [(5, "15:50"), (5, "15:57")], str(w[:2]))
+    w = walk(days(d6=OVER, d7=OVER, d8=OVER, d9=OVER), restart=True)
+    check("(X2) the day-5 decision survives a restart (position saved and read back as JSON each day)",
+          sold(w, 10, "15:50"), str(w[:1]))
+
+    # Trader off at the day-5 close (user, 2026-12-22): decided from SPY's closing price of day 5.
+    def off(close5, first_day, spy_then=UNDER, cal=cal_a, spy_entry=LEVEL, px=95.0, fail=0, hours=((10, 0), (15, 49), (15, 50), (15, 57))):
+        t, out, asked = _Trader(), [], []
+
+        def loader(d):
+            asked.append(d)
+            if len(asked) <= fail:
+                raise RuntimeError("no answer")
+            return close5 if d == cal[1][4] else None
+        t.spy_close_loader = loader
+        p = {"entry": 100.0, "qty": 1, "filled": True, "ekind": "selloff", "spy_entry": spy_entry,
+             "at": dt.datetime.combine(cal[0], dt.time(15, 51), ny).timestamp()}
+        for n in range(first_day, 11):
+            for hh, mm in hours:
+                if cal[1][n - 1] == short:
+                    hh -= 3 if hh == 15 else 0
+                t.now, t.broker.spy, t.broker.prev = dt.datetime.combine(cal[1][n - 1], dt.time(hh, mm), ny), spy_then, spy_then
+                why = SU.SETUPS["selloff"].exit(t, p, px, "regular")
+                if why:
+                    out.append((n, f"{hh}:{mm:02d}", str(why)))
+        return out, asked
+    ws = [off(UNDER, n, spy_then=OVER)[0] for n in (6, 7, 9)]
+    check("(X2) trader off at the day-5 close, back on day 6, 7 or 9: SPY closed day 5 under its level -> held to day 10, "
+          "although SPY is above it now", all(sold(w, 10, "15:50", "10 trading days") for w in ws), str([w[:1] for w in ws]))
+    ws = [off(v, n)[0] for n in (6, 7) for v in (OVER, LEVEL)] + [off(OVER, 6, cal=cal_b)[0]]
+    check("(X1/X2) trader off at the day-5 close: SPY closed day 5 above or at its level -> sold at 15:50 on the first day "
+          "back, although SPY is under it now", all(sold(w, n, "15:50") for w, n in zip(ws, (6, 6, 7, 7, 6))), str([w[:1] for w in ws]))
+    w, asked = off(UNDER, 6, fail=1, hours=((15, 50), (15, 52)))
+    check("(X2) the closing price is asked for day 5 itself, again after a failed read, and no more once decided",
+          asked == [cal_a[1][4]] * 2 and sold(w, 10, "15:50"), str((asked, w[:1])))
+    w, _ = off(None, 6)
+    check("(X1/X2) the day-5 close cannot be read at all: asked until 15:57, then sold (unknown = sold, as on day 5)",
+          sold(w, 6, "15:57"), str(w[:1]))
+
+    # X3: SPY 660 -> 681 is +3.2% and still under 700; 690 -> 712 is +3.2% and above it; 690 -> 709 is +2.8%.
+    for n in range(6, 10):
+        ws = [walk(days(**{f"d{n - 1}": 660.0, f"d{n}": 681.0})), walk(days(**{f"d{n}": 712.0}))]
+        check(f"(X3) SPY +3.2% on day {n} of an extended hold: sold that day at the close, SPY under or above its level",
+              all(sold(w, n, "12:50" if n == 8 else "15:50", "rally") for w in ws), str([w[:1] for w in ws]))
+    w = walk(days(d4=660.0, d5=681.0))
+    check("(X3) SPY +3.2% on day 5 but still under its level: sold on day 5 (the rally goes before the extension)",
+          sold(w, 5, "15:50", "rally"), str(w[:1]))
+    ws = [walk(days(**{f"d{n}": 709.0})) for n in range(6, 10)]
+    check("(X2/X3) SPY +2.8% on one of days 6-9, back above its level: under the +3% line, so held to day 10",
+          all(sold(w, 10, "15:50") for w in ws), str([w[:1] for w in ws]))
+    ws = [walk(days(), px={n: 80.0}) for n in range(6, 10)]
+    check("(X4) the -20% stop works on each of days 6-9, at any time of the day (10:00)",
+          all(sold(w, n, "10:00", "stop") for n, w in zip(range(6, 10), ws)), str([w[:1] for w in ws]))
+    ws = [walk(days(), px={n: 80.5}) for n in range(6, 10)]
+    check("(X2/X4) -19.5% on one of days 6-9 is not a stop: held to day 10",
+          all(sold(w, 10, "15:50") for w in ws), str([w[:1] for w in ws]))
+
+    # The same cases in the shadow hold (daily bars), replayed every evening as the bars come in.
+    def shadow(spy, low=None):
+        d0, ds = cal_a
+        p = {"sym": "Z1", "qty": 1, "entry": 100.0, "entry_date": d0.isoformat(), "spy_entry": LEVEL}
+        bars, sb = {d0: (101.0, 99.0, 100.0)}, {d0: (LEVEL, LEVEL, LEVEL)}
+        for n, (day, s) in enumerate(zip(ds, spy), 1):
+            bars[day], sb[day] = (95.0, (low or {}).get(n, 94.0), 95.0 + n / 10), (s, s, s)
+            ex, x_px, _ = SH.replay(p, bars, sb)
+            if ex:
+                return n, ex, round(x_px, 2)
+        return None
+
+    ws = [shadow(days(d5=v)) for v in (OVER, LEVEL)]
+    check("shadowhold (X1): SPY above, or exactly at, its level on day 5: exit at the close of day 5 (11-23)",
+          ws == [(5, D(2026, 11, 23), 95.5)] * 2, str(ws))
+    w = shadow(days())
+    check("shadowhold (X2): SPY under its level on day 5 and after: exit at the close of day 10 (12-01)",
+          w == (10, D(2026, 12, 1), 96.0), str(w))
+    for n in range(6, 10):
+        ws = [shadow(days(**{f"d{k}": OVER for k in range(n, 11)}))] + [shadow(days(**{f"d{n}": v})) for v in (OVER, LEVEL)]
+        check(f"shadowhold (X2): under on day 5, SPY back at or above its level on day {n}: exit on day 10 (12-01)",
+              ws == [(10, D(2026, 12, 1), 96.0)] * 3, str(ws))
+    ws = [shadow(days(), low={n: 79.0}) for n in range(6, 10)]
+    check("shadowhold (X4): the -20% stop on each of days 6-9: exit that day at 80",
+          ws == [(n, cal_a[1][n - 1], 80.0) for n in range(6, 10)], str(ws))
+    ws = [shadow(days(**{f"d{n - 1}": 660.0, f"d{n}": 681.0})) for n in range(6, 10)]
+    check("shadowhold (X3): SPY +3.2% on one of days 6-9: exit at that day's close, as the live exit does",
+          ws == [(n, cal_a[1][n - 1], round(95.0 + n / 10, 2)) for n in range(6, 10)], str(ws))
+
+
+def r156_tests(base):
+    """(r156) RULES.md X6/X8 (P2) and B2 (P3): behaviour kept by the user on 2026-12-22, now with a test each."""
+    from . import learnmode as LM, learnshadow as LS
+    from .common import read_json, write_json
+    print(chr(10) + "Gap-down sale before a weekend, peak breaker (r156):")
+    ny = _ZoneInfo("America/New_York")
+    when = {"t": None}
+    clean = lambda: [f.unlink(missing_ok=True) for f in (LM.STATE_FILE, LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE,
+                                                         LS.DONE_FILE, PAPER_FILE)]
+    cfg = copy.deepcopy(base)
+    cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown", "setups": ["selloff"]}
+
+    class B(PaperBroker):
+        def prev_close(self, t):
+            return 600.0 if t == "SPY" else 20.0
+
+    def trader():
+        clean()
+        b = B(5000.0, Prices({"SPY": 600.0, "V1": 20.0}))
+        t = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                           clock=lambda: when["t"].timestamp(), et_now=lambda: when["t"])
+        t.overnight_reader = lambda: None
+        t.gd_pool_fetch = lambda: []
+        t.so_liquid_loader = lambda syms: []
+        return b, t
+
+    def sale(day, times):
+        b, t = trader()
+        when["t"] = dt.datetime.combine(day, dt.time(9, 36), ny)
+        b.quotes(["V1"])
+        assert b.place_order("V1", "buy", 10, 20.0).ok
+        t.state["positions"]["V1"] = {"entry": 20.0, "at": when["t"].timestamp(), "kind": "gap-down", "qty": 10, "filled": True,
+                                      "cost_confirmed": True, "entry_context": {"features": {}, "levels": {}},
+                                      "last_assess": 0, "id": "V1-1", "ekind": "gapdown", "policy": "gd_close"}
+        for hh, mm in times:
+            when["t"] = dt.datetime.combine(day, dt.time(hh, mm), ny)
+            t.tick("regular", [])
+            if "V1" not in b.positions():
+                return f"{hh}:{mm:02d}"
+        return None
+    late, early = ((15, 49), (15, 50), (15, 54), (15, 55)), ((12, 49), (12, 50), (12, 54), (12, 55))
+    got = [sale(dt.date(2026, 12, 17), late), sale(dt.date(2026, 12, 18), late), sale(dt.date(2026, 11, 25), late),
+           sale(dt.date(2026, 11, 27), early)]
+    check("(X6/X8) an open gap-down position is sold at 15:55 on a Thursday, at 15:50 on a Friday and the day before a "
+          "holiday, at 12:50 on a Friday that closes at 13:00", got == ["15:55", "15:50", "15:50", "12:50"], str(got))
+    b, t = trader()
+    when["t"] = dt.datetime(2026, 12, 14, 11, 0, tzinfo=ny)
+    eq = {"v": 1000.0}
+    b.equity = lambda px_=None: eq["v"]
+
+    def ok(v, minutes):
+        eq["v"] = v
+        when["t"] += dt.timedelta(minutes=minutes)
+        return t._guard_ok()
+    # by hand from B2: the line is 1000 x 0.85 = 850. Days 12-14 -> 12-16, each day under -7% (B1 stays out of it).
+    seen = [ok(1000.0, 0), ok(940.0, 5), ok(940.0, 1440), ok(880.0, 5), ok(880.0, 1440), ok(849.0, 5), ok(849.0, 2)]
+    back = [ok(900.0, 5), ok(900.0, 1440), ok(1000.0, 1440)]
+    g = read_json(LM.GUARD_FILE())
+    write_json(LM.GUARD_FILE(), {k: v for k, v in g.items() if k not in ("halted", "peak")})        # what `resume` does
+    check("(B2) 15.1% under the peak stops setup buys; back above the line, the next day, and at the old peak they stay "
+          "off; only `resume` starts them again", seen == [True] * 5 + [False] * 2 and back == [False] * 3 and ok(1000.0, 5),
+          str((seen, back)))
+    clean()
+
+
 @_gapdown_on
 def r149_tests(base):
     """(r149) 12-10: rejected/throttled quote batches, throttled buys, a false account guard, a sold stock adopted back."""
@@ -5643,6 +5870,8 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     r153_tests(base)
     r154_tests(base)
     r155_tests(base)
+    x2_tests(base)
+    r156_tests(base)
     rally_tests()
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")

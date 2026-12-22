@@ -1,6 +1,6 @@
 """(r123, user 11-23) Shadow hold: sell-off positions sold by hand (`python -m trader close`) are followed as if
 they had been kept, under the live sell-off exit (selloff.py: -20% stop, sold at the close of day 5, or day 10 when
-SPY on day 5 is still below its entry level). Research record only: never trades.
+SPY on day 5 is still below its entry level, all sold at the close of a SPY +3% day). Research record only: never trades.
 
 data/live/shadow_hold.json = {"positions": [{sym, qty, entry, entry_date, spy_entry, sold_date, sold_px,
                                              (when done) exit_date, exit_px, exit_why}]}
@@ -74,6 +74,14 @@ def replay(p: dict, bars: dict, spy: dict) -> tuple:
         if lo is not None and lo <= e * (1 - SO.STOP_PCT / 100):
             px = min(e * (1 - SO.STOP_PCT / 100), o) if o else e * (1 - SO.STOP_PCT / 100)
             return day, px, f"stop -{SO.STOP_PCT:.0f}% on day {k}"
+        prev = day - dt.timedelta(days=1)
+        while not trading_day(prev):
+            prev -= dt.timedelta(days=1)
+        sc_, sp_ = ((spy.get(x) or (None, None, None))[2] for x in (day, prev))
+        if sc_ and sp_ and (sc_ / sp_ - 1) * 100 >= SO.RALLY_SELL_PCT:
+            return day, c, f"SPY +{SO.RALLY_SELL_PCT:.0f}% day: day {k} close"      # (r156, rule X3)
+        if SO.HOLD_DAYS < k < SO.EXT_DAYS:
+            continue                                     # (r156, rule X2) decided once, on day 5
         if k >= SO.HOLD_DAYS:
             sc = (spy.get(day) or (None, None, None))[2]
             if k < SO.EXT_DAYS and (sc is None or SO.extend(sc, p.get("spy_entry"))):
