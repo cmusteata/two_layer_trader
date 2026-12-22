@@ -437,7 +437,8 @@ def _buy_picks(t, session, st, q, spy_day, hm_c, keep) -> None:
             continue
         held = t.state["positions"].get(s)
         if held is not None:
-            if held.get("ekind") == "gapdown" and held.get("filled") and not held.get("selling"):
+            if held.get("ekind") == "gapdown" and held.get("filled") and not held.get("selling") and all_day_ok(t, s):
+                # (r159, RULES.md E3) only if Robinhood confirms 24-hour trading; otherwise sold today as a gap-down position
                 # (r109, user's idea) today's gap-down pick is also one of today's biggest losers: hand it over.
                 # It is kept as a sell-off position (5 days from now, -20% stop from its real entry) instead of
                 # being skipped here and sold at 15:55. Replay: +11.2% vs +1.6% for the next-ranked stock bought
@@ -446,6 +447,9 @@ def _buy_picks(t, session, st, q, spy_day, hm_c, keep) -> None:
                              "kind": f"{held.get('kind')} -> handed over to sell-off (SPY {spy_day:+.2f}%: "
                                      f"{s} {chg[s]:+.2f}% today, hold {HOLD_DAYS} days)"})
                 held["spy_entry"] = q.get("SPY")
+                if not any(p_.get("ekind") == EKIND for x_, p_ in t.state["positions"].items() if x_ != s):
+                    t.state.pop("slot_lock", None)     # (r159, S4) the first pick of a signal: the slot is locked now
+                    t._setup_want(held.get("entry") or 1.0)
                 bought.append(s)
                 log("handover", ticker=s, to=EKIND, day_pct=round(chg[s], 2), entry=held.get("entry"),
                     effect=f"kept {HOLD_DAYS} trading days as a sell-off pick; not sold at 15:55")

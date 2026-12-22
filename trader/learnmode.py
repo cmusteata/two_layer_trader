@@ -920,6 +920,25 @@ class LearnTrader:
             if self.clock() < getattr(self, "_room_wait", 0):
                 self._buys_held = True
                 return False                           # (r108) sells that make room are filling: buy on the next loop
+            if sp is None and getattr(self.broker, "gives_spread", False):
+                # (r159, RULES.md O1) spread unknown: the quote is read once more; still unknown = the next pick. A rate limit
+                # is not an unknown spread: same pick on the next loop (O2).
+                try:
+                    again = (self.broker.quotes([sym]) or {}).get(sym)
+                except Exception:
+                    again = None
+                if not again and SO._rate_limited(self):
+                    self._buy_throttled = True
+                    return False
+                sp = self._spread(sym) if again else None
+                if sp is None:
+                    log("buy_waiting", ticker=sym, why=f"{why}: spread unknown after a second reading")
+                    return False
+                if sp > cap:
+                    log("buy_waiting", ticker=sym, why=f"{why}: spread {sp:.2%} over {cap:.2%}")
+                    return False
+                px = again
+                self._px = {**(getattr(self, "_px", {}) or {}), sym: px}
             need_ = self._setup_want(px)[0] * px * 1.003
             short_ = need_ - self.broker.cash()
             if short_ > 0 and self._make_room(short_, session, sym):
@@ -975,6 +994,8 @@ class LearnTrader:
                                         # (r114) fill cost: the quote the buy was decided on, and the price the
                                         # backtest assumed (gap-down: the 9:30 print; sell-off: the quote at 15:50)
                                         "ref_px": px, "bt_px": (getattr(self, "_bt_ref", {}) or {}).get(sym, px)}
+        if ekind == SO.EKIND and not self.state.get("slot_lock") and getattr(self, "_slot", None):
+            self.state["slot_lock"] = self._slot       # (r159, RULES.md S4) locked at the first pick of a signal, not the second
         self.state["buy_times"] = [t_ for t_ in self.state.get("buy_times", [])
                                    if self.clock() - t_ < PACE_WINDOW_MIN * 60] + [self.clock()]
         return True
@@ -1064,6 +1085,7 @@ class LearnTrader:
             slot = min(slot, lock)
         else:
             self.state["slot_lock"] = slot
+        self._slot = slot
         want = SU.pick_qty(px, slot * n_sl, n_sl)
         return want, f"setup size: 1/{n_sl} of the account (${slot:,.0f}{note}) per pick = {want} share(s)"
 
@@ -1911,11 +1933,14 @@ class LearnTrader:
                 waiting += 1                             # keeps its place: bought on the dip or at the cut-off
                 continue
             self._bt_ref = {s_: ref[s_]}
+            self._buy_throttled = False
             if self._buy_now(s_, p_, session, "gapdown",
                              f"market gap-down day (SPY {st_['spy_gap']:+.2f}%): {s_} gapped {st_['gaps'][s_]:+.2f}%, "
                              f"20-day range {st_['ranges'][s_]:.1f}%; {dip} (9:30 price ${ref[s_]:.2f})",
                              None, GD.SPREAD_CAP):
                 bought.append(s_)
+            elif self._buy_throttled:
+                break                                    # (r159, RULES.md O2) rate limit: same pick on the next loop
             elif not late:
                 waiting += 1                             # not filled yet (cash wait, spread): tried again next loop
         pending_ = [s_ for s_ in bought if not (self.state["positions"].get(s_) or {}).get("filled", True)]

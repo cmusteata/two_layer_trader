@@ -23,6 +23,8 @@ class Result:
 
 class Broker:
     """Interface shared by PaperBroker and RobinhoodBroker."""
+    gives_spread = False                  # (r159) True: the broker quotes bid and ask, so a missing spread is "unknown" (rule O1)
+
     def spread_pct(self, t):
         return None                       # unknown (paper): spread guard not applied
 

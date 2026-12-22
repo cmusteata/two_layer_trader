@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.12.22-r158)
+# Two-Layer Trader: Handoff (version 2026.12.22-r159)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -105,8 +105,9 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-12-22; r158 pushed, live once the user restarts; r157 running until then)
-- r158: no trading change. 46 worked examples, one per rule of RULES.md, calculated by hand (`worked_example_tests`; a rule without one fails the suite). They found P13 (S4). Normal work on the setups no longer uses the control file's name (`setups.ON_HOLD`).
+## Current state (2026-12-22; r159 pushed, live once the user restarts)
+- r159: slot locked at the first pick (S4), unknown spread read again and then skipped (O1), no handover without confirmed 24-hour trading (E3); X2 and X6 completed in RULES.md. P5, P12, P13 closed.
+- r158: no trading change. 46 worked examples, one per rule of RULES.md, calculated by hand (`worked_example_tests`; a rule without one fails the suite). They found P13 (S4), fixed in r159. Normal work on the setups no longer uses the control file's name (`setups.ON_HOLD`).
 - r157: after an order, cash and positions are read together and nothing is bought, no guard decision made and no peak recorded until both show it (RULES.md S6).
 - r156: the day-5 decision of the sell-off hold is made once (before: asked again on days 6-9, -0.16%/signal on 1,066 signals); `shadowhold` follows the +3% rally exit too. No position had reached day 6 live.
 - r155: the sell-off setup buys its picks also under the 12-10 rate limit.
@@ -207,4 +208,4 @@ Improve the trader on my own: analyse, decide, build, ship without asking. Since
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
 `setups.py` setup registry (r101); `gapdown.py` r99 gap-down setup; `selloff.py` r101 sell-off reversal; `shadowhold.py` r123 sold sell-off positions followed as if kept; `sp1500.json` S&P 1500 list;
-`selftest.py` 615 checks (`python -m trader test`, ~40 s; r151: every Yahoo download/screen is answered empty during tests).
+`selftest.py` 623 checks (`python -m trader test`, ~40 s; r151: every Yahoo download/screen is answered empty during tests).

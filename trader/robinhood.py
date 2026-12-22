@@ -541,6 +541,8 @@ def _connection_dead(e: BaseException) -> bool:
 
 # ---------- the broker ----------
 class RobinhoodBroker(Broker):
+    gives_spread = True
+
     def __init__(self, cfg: dict, conn=None):
         adv = cfg["advanced"]
         self.conn = conn or Connection(adv["mcp_url"], adv["login_port"])

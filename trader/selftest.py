@@ -5542,10 +5542,18 @@ def worked_example_tests(base):
             self.money, self.pos, self.px, self.prev, self.sent, self.n = float(cash), {}, {"SPY": 600.0, "QQQ": 500.0}, {}, [], 0
             self.spread, self.quote_info, self.reject, self.part, self.rest = {}, {}, {}, None, False
             self.cancels, self.ready, self.blind, self.now = [], True, set(), None
+            self.gives_spread, self.second, self.limited = True, {}, set()
 
-        def quotes(self, syms): return {s: self.px[s] for s in syms if s in self.px and s not in self.blind}
+        def quotes(self, syms):
+            if len(syms) == 1 and syms[0] in self.limited:                       # rate limit on this read
+                self.throttled_until = __import__("time").time() + 60
+                return {}
+            if len(syms) == 1 and syms[0] in self.second:
+                self.spread[syms[0]] = self.second.pop(syms[0])                  # the second reading knows the spread
+            return {s: self.px[s] for s in syms if s in self.px and s not in self.blind}
+
         def prev_close(self, s): return self.prev.get(s, 600.0 if s == "SPY" else 100.0)
-        def spread_pct(self, s): return self.spread.get(s)
+        def spread_pct(self, s): return self.spread.get(s, 0.001)                # None = unknown
         def cash(self): return self.money
         def positions(self): return {s: Position(q, c) for s, (q, c) in self.pos.items() if q}
         def account_ok(self): return self.ready
@@ -5656,12 +5664,13 @@ def worked_example_tests(base):
         w.spy(594.0).morning("12-08").at("12-08", "15:50")
         ex("S3", "1,500 cash, picks at $300, $250, $120, $90: 3 shares, then 2 (600 left), none (100 left), 1", w.bought(),
            {"L1": 3, "L2": 2, "L4": 1})
-        # two picks on the first day: with only one the slot is not locked yet (RULES.md P13)
+        w = World(); w.signal("12-08", ["L1"]); w.b.money += 2300.0                 # one pick bought: locked at 1,000 (r159, P13)
+        w.signal("12-09", ["L2"]); one = w.bought()
         w = World(); w.signal("12-08", ["L1", "L2"]); w.b.money += 2300.0           # 25,300 / 23 = 1,100: 11 shares without S4
         w.signal("12-09", ["L3"]); w.b.money -= 3450.0                              # 21,850 / 23 = 950 (13.6% under the peak: B2 is quiet)
         w.signal("12-10", ["L4"])
-        ex("S4", "positions open, picks at $100: account 23,000 -> 25,300: still 1,000 (10 shares, not 11); 21,850: 950 (9 shares)",
-           w.bought(), {"L1": 10, "L2": 10, "L3": 10, "L4": 9})
+        ex("S4", "positions open, picks at $100: account 23,000 -> 25,300: still 1,000 (10 shares, not 11); 21,850: 950 (9 shares); also "
+           "after a signal that bought one stock", [w.bought(), one], [{"L1": 10, "L2": 10, "L3": 10, "L4": 9}, {"L1": 10, "L2": 10}])
         w = World(); w.b.pos["MAN"], w.b.px["MAN"] = (100, 100.0), 100.0            # 10,000 by hand on top of 23,000
         w.signal("12-08", ["L1"])
         ex("S5", "10,000 of shares bought by hand do not count: 23,000 / 23 / $100 = 10 shares (not 14)", w.bought(), {"L1": 10})
@@ -5763,6 +5772,20 @@ def worked_example_tests(base):
         # ---- orders
         w = World(); w.b.spread = {"L1": 0.0061, "L2": 0.0060}; w.signal("12-08", many[:6])
         ex("O1", "spreads 0.61% and 0.60%: the first is skipped, the second bought, rank 6 moves up", list(w.bought()), many[1:6])
+        w = World(); w.b.spread = {"L1": None, "L2": None}; w.b.second = {"L2": 0.0060}; w.signal("12-08", many[:6])
+        check("(r159, O1) spread unknown: read once more; L1 still unknown: skipped, L2 then 0.60%: bought, rank 6 moves up",
+              list(w.bought()) == many[1:6], str(w.bought()))
+        w = World(); w.b.spread = {"L1": None}; w.b.second = {"L1": 0.0061}; w.signal("12-08", many[:6])
+        check("(r159, O1) spread unknown, second reading 0.61%: skipped", list(w.bought()) == many[1:6], str(w.bought()))
+        w = World(); w.b.spread, w.b.limited = {"L1": None}, {"L1"}; w.signal("12-08", many[:6]); got = [list(w.bought())]
+        w.b.limited, w.b.throttled_until, w.b.second = set(), 0, {"L1": 0.001}; w.at("12-08", "15:51"); got.append(list(w.bought()))
+        check("(r159, O1/O2) spread unknown and the second reading is rate-limited: no other pick is bought, L1 first on the next loop",
+              got == [[], many[:5]], str(got))
+        w = World(); w.gappers(many[:4]); w.b.spread, w.b.limited = {"L1": None}, {"L1"}
+        w.spy(594.0).morning("12-08").at("12-08", "9:35"); got = [list(w.bought())]
+        w.b.limited, w.b.throttled_until, w.b.second = set(), 0, {"L1": 0.001}; w.at("12-08", "9:36"); got.append(list(w.bought()))
+        check("(r159, O1/O2) the same at the gap-down cut-off (9:35): no other pick; L1, L2, L3 on the next loop",
+              got == [[], many[:3]], str(got))
         w = World(); w.b.reject = {"L1": "not allowed"}; w.signal("12-08", many[:3]); got = [list(w.bought())]
         w.b.reject = {}; w.at("12-08", "15:55"); got.append("L1" in w.bought())      # 5 minutes later: still resting
         w = World(); w.b.reject = {"L1": "Request was throttled."}; w.signal("12-08", many[:3]); got.append(list(w.bought()))
@@ -5810,6 +5833,16 @@ def worked_example_tests(base):
             w.at(d_, *near)
         ex("X5", "gap-down pick at $95 is also a 15:50 pick: not sold at 15:55, stop 76.00 (not hit at 76.01), sold on day 5",
            got + [w.sold()[0]], [["G1", "L2"], [], ("G1", "12-14 15:50")])
+        for known, sold_ in ((None, [("G1", "12-07 15:55")]), (False, [("G1", "12-07 15:55")]), (True, [])):
+            w = World(); w.gappers(["G1"]); w.losers(["G1", "L2"], px=95.0); w.b.prev.update(G1=100.0, L2=100.0); w.allday = {"G1": None}
+            w.spy(594.0).morning("12-07"); w.allday = {"G1": known}; w.at("12-07", "9:35", "15:50", "15:55")
+            check(f"(r159, E3/X5) gap-down pick, 24-hour status unknown at 8:00 and {known} at 15:50: "
+                  + ("handed over" if known else "not handed over, sold that day at 15:55"),
+                  w.sold() == sold_ and list(w.bought()) == ["G1", "L2"], str((w.sold(), w.bought())))
+        w = World(); w.b.money += 0.0; w.hold("G1", 10, 100.0, "12-08", "gapdown"); w.b.rest = True; w.at("12-08", "15:55", "15:59")
+        w.b.rest = False; w.at("12-08", "16:06", session="afterhours")
+        check("(r159, X6, P5) a gap-down position still unsold at 16:00 is sold after hours",
+              w.b.pos["G1"][0] == 0 and w.sold()[-1] == ("G1", "12-08 16:06"), str((w.sold(), w.b.pos)))
         w = World().hold("G1", 10, 100.0, "12-08", "gapdown"); w.at("12-08", "15:50", "15:54", "15:55")
         ex("X6", "gap-down position on a Tuesday: sold at 15:55", w.sold(), [("G1", "12-08 15:55")])
         w = World().hold("G1", 10, 100.0, "12-08", "gapdown"); w.b.px["G1"] = 90.01; w.at("12-08", "11:00"); w.b.px["G1"] = 90.0

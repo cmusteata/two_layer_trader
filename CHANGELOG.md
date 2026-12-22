@@ -1,5 +1,8 @@
 # Changelog
 
+## r159 (2026-12-22)
+Open problems of RULES.md (user decisions 12-22). S4/P13: the slot is locked when the first pick of a signal is bought (or handed over); before, after a signal that bought one stock it could still grow. O1: spread unknown = the quote is read once more, still unknown = next pick; it used to be bought. A rate limit on that reading: same pick on the next loop, now also in the gap-down setup (O2). E3/X5: a gap-down pick whose 24-hour status is not confirmed is not handed over but sold that day. Written down and tested, code unchanged: X2 (SPY's price or entry level unknown on day 5: sold, P12) and X6/X7 (unsold at 16:00: sold after hours, P5). The new tests fail on r158.
+
 ## r158 (2026-12-22)
 No trading rule changed. Self-tests: one worked example per rule of RULES.md (`worked_example_tests`, 46 rules), calculated by hand from the rule's text and run through the trader's own loop with a pretend broker; a rule without an example fails the suite. First tests of the 0.6% spread cap (O1), the $20M / $5 list filter (E2), the 200-stock limit (G2) and "no limit on open positions" (L2). Found: the slot is locked only from the second pick on (S4), so after a signal that bought one stock it can still grow; not fixed, RULES.md P13. The setting that keeps a setup from buying is now `setups.ON_HOLD` (user), so it no longer shares its name with the control file; status, banner and `started` line say "ON HOLD since".
 
