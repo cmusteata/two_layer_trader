@@ -19,6 +19,11 @@ class Result:
     fill_price: float | None = None
     message: str = ""
     order_id: str | None = None
+    unknown: bool = False                 # (r162, RULES.md O6) no answer: the order may or may not have reached the broker
+
+
+class AccountUnknown(RuntimeError):
+    """(r162, RULES.md S7) The account reply had no cash figure: read again, never size an order from it."""
 
 
 class Broker:

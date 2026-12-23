@@ -246,7 +246,7 @@ def cmd_start(live, code=True, auto=False, learn=True):
             + (["--code"] if code else ["--api"]) + (["--auto"] if auto else [])
             + (["--learn"] if learn and auto else []))
     kw = {"cwd": str(ROOT), "stdout": out, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL,
-          "env": {**os.environ, "PYTHONUNBUFFERED": "1"}}     # feed appears live, not only at exit
+          "env": {**os.environ, "PYTHONUNBUFFERED": "1", "TRADER_ASKED": "1"}}     # feed appears live, not only at exit
     if os.name == "nt":
         kw["creationflags"] = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
                                | subprocess.CREATE_NO_WINDOW)
@@ -520,6 +520,18 @@ def _tradable(b, sym: str, cfg, prefetched: dict | None = None, max_price: float
         return False, str(e)[:120]
 
 
+def _first_cash(b, tries: int = 4, wait: float = 3.0) -> float:
+    """(r162, RULES.md S7) The cash at the start; a reply without the figure is read again, not a failed connection."""
+    from .brokers import AccountUnknown
+    for k in range(tries):
+        try:
+            return b.cash()
+        except AccountUnknown:
+            if k == tries - 1:
+                raise
+            time.sleep(wait)
+
+
 def cmd_go(code: bool = True, restart: bool = True):
     """`start` / `restart` (r76; was `go`). Always LIVE, all sessions (24/5): self-test, verify the account,
     start autopilot. Claude Code (Claude Pro subscription) first; the Claude API is the backup whenever
@@ -537,6 +549,8 @@ def cmd_go(code: bool = True, restart: bool = True):
     from .common import write_json  # noqa: F401
     from . import __version__
     print(f"Trader version {__version__}")
+    from . import whoasked
+    print(whoasked.code_text(whoasked.code_state()))        # (r162) shown and warned about, never a reason not to start
     t0 = time.time()
     import hashlib
     from pathlib import Path as _P
@@ -591,7 +605,7 @@ def cmd_go(code: bool = True, restart: bool = True):
     from .robinhood import RobinhoodBroker, mask
     try:
         b = RobinhoodBroker(cfg)
-        cash = b.cash()
+        cash = _first_cash(b)
     except (SystemExit, Exception) as e:
         sys.exit(f"      Robinhood connection failed: {str(e)[:200]}\n      Nothing can trade without it; "
                  "run  python -m trader start  again once the connection works.")
@@ -1106,6 +1120,10 @@ def cmd_dashboard():
             print(f"  {_n:8} {_su.LABEL[_n]}: {len(_t)} closed, {_w} won, P&L ${sum(x.get('pnl') or 0 for x in _t):+.2f}"
                   f"; open {', '.join(_o) or 'none'}"
                   + (f"; fill cost vs backtest {sum(_fc) / len(_fc):+.2f}%/trade ({len(_fc)})" if _fc else ""))
+        for _s, _p in _pos.items():
+            if _p.get("unsure"):                      # (r162, RULES.md O6)
+                print(f"  !! ORDER NOT CONFIRMED: buy {_s} x{_p.get('qty')}, no answer from Robinhood; still looking. "
+                      "Check it in the Robinhood app.")
         try:
             _g = json.loads((_lm.STATE_FILE.parent / "guard.json").read_text())
             if _g.get("halted") or _g.get("day_halted"):
@@ -1129,7 +1147,7 @@ def cmd_dashboard():
                 trades_today += 1
             if r.get("event", "").startswith("TRADE") and r.get("ts", "").startswith(st.get("day", "x")):
                 pnl_today += r.get("pnl") or 0
-            if r.get("event", "") in ("ORDER sent", "ORDER FAILED", "TRADE closed", "ORDER_REJECTED",
+            if r.get("event", "") in ("ORDER sent", "ORDER FAILED", "ORDER UNANSWERED", "order_unconfirmed", "TRADE closed", "ORDER_REJECTED",
                                       "DRAWDOWN_LIMIT", "loss_limit_hit", "SESSION_DROPPED", "usage_limit"):
                 last_events.append(r)
     if learn:
@@ -1420,6 +1438,8 @@ def _run(cfg, live, auto=False, learn=False):
             _heartbeat(stage="waiting for the broker (rate limit)")
             time.sleep(20)
     scale_limits(cfg, eq)
+    if live and eq is None:
+        cfg["limits_unknown"] = True                    # (r162, RULES.md S7) set at the first good reading, before any setup buy
     warn_unaffordable(cfg, prices)
     _heartbeat(stage="ready")
     log("startup", step="ready; entering the trading loop")
@@ -1459,7 +1479,11 @@ def _run(cfg, live, auto=False, learn=False):
                                  "output": str(ROOT / "data" / ("live" if live else "paper") / "run_output.log"),
                                  "sessions": cfg["sessions"], "auto": auto, "started": __import__("time").time()})
     from . import __version__
-    log("started", version=__version__, mode="LIVE" if live else "paper",
+    from . import whoasked
+    cs = whoasked.code_state()
+    print(whoasked.code_text(cs))
+    log("started", version=__version__, branch=cs["branch"], commit=cs["commit"], not_committed=cs["changed"],
+        mode="LIVE" if live else "paper",
         stocks=[] if learn else cfg["tickers"], sessions=cfg["sessions"],
         planner=cfg["analyst"]["engine"], entries=entries_text(cfg, learn, auto))
     free = cfg["analyst"]["engine"] == "claude_code"
@@ -1897,6 +1921,8 @@ def main():
             sys.exit(f"{argv[0]} takes no options (live, Claude Code first, API backup). "
                      f"Unknown: {' '.join(unknown)}")
         os.environ["TRADER_MODE"] = "live"            # before any module computes file paths
+        from . import whoasked
+        whoasked.record(argv)                         # (r162) who asked: also when it is then refused
         cmd_go(restart=argv[0] == "restart")
         return
     if argv and argv[0] == "test":
@@ -1937,6 +1963,8 @@ def main():
     a = ap.parse_args(argv)
 
     if a.command == "stop":
+        from . import whoasked
+        whoasked.record(argv)
         cmd_stop()
         return
     if a.command == "log":
@@ -2009,6 +2037,9 @@ def main():
         analyst.run(cfg, broker)
         cmd_status(cfg)
     elif a.command == "run":
+        if not os.environ.get("TRADER_ASKED"):        # (r162) by hand; `start` has recorded its own
+            from . import whoasked
+            whoasked.record(argv)
         cmd_run(cfg, a.live, a.auto, a.learn)
     elif a.command == "status":
         cmd_status(cfg)

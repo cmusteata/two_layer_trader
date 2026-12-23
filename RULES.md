@@ -25,6 +25,7 @@ checked against it. A build that changes a live rule changes its row in the same
 | S4 | While any sell-off position is open the slot cannot grow; it can shrink. It is locked when the first pick of a signal is bought (or handed over, X5) and cleared when none is open. | r122, r159 | user (no measurable effect, t 0.9 without it) | `rv/p4_run.py`, `rv/p4_extra.py` | `learnmode._setup_want` (`slot_lock`) | "(r122) while sell-off positions are open" | "held at $..." in `size`; the slot never rises between orders of one episode |
 | S5 | Manual or transferred shares do not count in the slot. | r112 | user | none needed | `learnmode._trading_equity` | "(r112) pick size ignores manual" | Only by comparing slot x 23 with the account less manual positions |
 | S6 | After any order, cash and positions are read together. Until both show the order: no new setup buy, no guard decision, no new peak. If they still do not add up 30 seconds after the order (e.g. a deposit or a trade by hand), the newest reading is used. The money of a buy that is not filled yet is not free cash, but counts in the account. | r157 | user (2026-12-22) | none needed | `robinhood._read_account`, `_settle`, `account_ok`, `learnmode._account_ready` | `r157_tests` "(S6...)" | `account_wait` (waiting), `account_unsettled` (30 seconds passed). The slot in `size` is the same for all picks of one signal unless prices moved the account |
+| S7 | An account reply without the cash figure is an unknown reading: it is read again (from 2 seconds later) and no setup buy, no guard decision and no new peak comes from it. No other figure is used in its place (not the crypto or buying-power block, not another tool's). Same pick on the next loop. Stops and exits go on. Account not readable at the start: the ceilings (L4) are set from the first good reading, before any setup buy. A cash figure of $0 is a normal reading. | r162 | safety; user (2026-12-22) | none needed | `robinhood.cash_figure`, `_read_account`, `cash`, `account_ok`, `learnmode._setup_want`, `_buy_now` | `r162_tests` "(r162, S7...)" | `account_unknown`; no buy order while it lasts. A buy of 1 share where S2 gives more is a mismatch |
 | L1 | At most 3 gap-down picks a day and 5 sell-off picks a signal (a handover counts as one). | r99 / r101 | tested | `rv/gd_retest.py`, `rv/so_npicks.py` | `gapdown.N_PICKS`, `selloff.N_PICKS` | "(r110) nothing bought before 9:30", "same day: gap-down buys at 9:35" | Count the day's filled or resting buys per setup |
 | L2 | No limit on the number of sell-off positions open at once; only cash limits it. | r101 | tested | `rv/cap.py` | no limit in code (`setups.MAX_OPEN` is only a note for choosing the slot) | "(example L2)" | Open positions in `learn_state.json` |
 | L3 | A stock already held is not bought again; the next ranked pick takes its place (except X5). | r101 | tested | `rv/two_tests.py`, `rv/gd_add_so.py` | `selloff.run`, `learnmode._gapdown` | "same day: gap-down buys at 9:35" | `selloff_skip` / `gapdown_skip` "already held" (since r160); before: compare the ranking with positions open at that time |
@@ -58,7 +59,8 @@ checked against it. A build that changes a live rule changes its row in the same
 | ID | Rule | Since | Status | Research | Code | Test | Check from the records |
 |---|---|---|---|---|---|---|---|
 | O1 | Skip a stock whose quoted spread is over 0.6%; the next ranked pick is bought. Spread unknown (no bid or ask): the quote is read once more; still unknown: skipped too. A rate limit on that second reading is not an unknown spread: same pick on the next loop (O2). | r99, r159 | safety | `rv/spread_cap.py` (no old quotes; estimate only) | `learnmode._buy_now`, `SPREAD_CAP` in both setups | "(example O1)", "(r159, O1...)" | `buy_waiting` "spread x% over 0.60%": x is over 0.60; or "spread unknown after a second reading". The spread of a stock that was bought is in its trade record (`spread_pct`) |
-| O2 | A buy the broker rejects: that stock rests 1 hour, the next pick is bought. A buy refused for rate limits, or held back by the account guard or by a sale that makes room: stop, same pick on the next loop. | r149, r155 | safety | none needed | `learnmode._buy_now`, `selloff.run` | "quotes complete: signal; the first buy (Z1, highest beta) is rate-limited" | After a throttled `ORDER FAILED` no other ticker is tried in the same loop |
+| O2 | A buy the broker rejects (it answers no; no answer: O6; not sent because a login is pending: like a rate limit): that stock rests 1 hour, the next pick is bought. A buy refused for rate limits, or held back by the account guard or by a sale that makes room: stop, same pick on the next loop. | r149, r155 | safety | none needed | `learnmode._buy_now`, `selloff.run` | "quotes complete: signal; the first buy (Z1, highest beta) is rate-limited" | After a throttled `ORDER FAILED` no other ticker is tried in the same loop |
+| O6 | A buy order without an answer (timeout, broken connection, server error, unfamiliar error): it keeps its place among the picks (L1) and no other setup buy is sent until Robinhood's order list was read: listed, or not listed at two readings 20 seconds or more apart. Listed, or its shares are in the account: it is a pick like any other (exits, stop, O3, O4). Listed as rejected, or cancelled with nothing filled: not bought. Still not listed 2 minutes or more after the error (it may arrive late), and no shares in a new account reading: not bought. Not bought: that stock rests 1 hour and the next pick takes its place. The order is looked for 15 minutes more: there after all and not filled, it is cancelled. Its order = same stock, quantity and limit, sent at that time and not placed by the user; the user's own orders are never counted or cancelled. Not found out within 90 seconds: the user is told, the other picks are bought, its place stays taken (never a replacement) and the search goes on, also after 15:57; it ends the next day if there are no shares. Shares that arrive after all within a day are kept under the setup's exits. | r162 | safety; user (2026-12-22) | none needed | `robinhood.find_order`, `_refused`, `learnmode._look_up_orders`, `_late_orders`, `_buy_checked`, `selloff._buy_picks` | `r162_tests` "(r162, O6...)" | `ORDER UNANSWERED`, then one of `order_found`, `order_not_placed`, `order_unconfirmed` (later one of the first two); `order_late`. Filled or resting buys of one signal plus unconfirmed ones: at most 5 |
 | O3 | Partly filled buy: keep what filled, cancel the rest. | r107 | safety | none needed | `learnmode.tick` | "(r107) partial fill of a setup buy" | `buy_partial` |
 | O4 | Buy not filled after 10 minutes: cancelled, no trade. A gap-down dip order not filled by 9:35 is cancelled and bought at the 9:35 price. | r141 | safety | none needed | `learnmode._drop_unfilled` | "(r141)" checks | `buy_unfilled`; a sent buy with no fill and no cancel |
 | O5 | Sells: limit 0.3% under the bid in regular hours; not filled in 5 minutes (60 seconds from 15:54) = cancelled and sent again. | r132 | safety | none needed | `learnmode._sell`, `_sell_wait` | "sell limit (r132)" | `sell_pending`, `sell_cancelled`; the order's `limit` against its `bid` (since r160) |
@@ -96,7 +98,8 @@ Closed: P1 (X2: the code asked again on days 6-9; -0.16%/signal, `rv/ext_recheck
 fixed in r156. P2 (X6 against X8) and P3 (B2 against its research): behaviour kept by the user on 2026-12-22, texts corrected,
 a test for each in r156. P11 (S2, S3, B1-B3: cash or positions up to 30 seconds old after an order): fixed in r157, rule S6.
 P6: see G0. P13 (S4: the slot was locked at the second pick, not the first): fixed in r159. P12 (X2, SPY unknown on day 5) and P5
-(X6, X7 after hours): behaviour kept by the user on 2026-12-22, written into the rules, tested.
+(X6, X7 after hours): behaviour kept by the user on 2026-12-22, written into the rules, tested. P15 (an order without an answer
+counted as rejected) and P16 (an account reply without the cash figure counted as $0): fixed in r162, rules O6 and S7.
 
 P4 (S1, B1, B2: evidence older than the picks) and P7 (S4, L4, X8: no research): re-run on 2026-12-22, results below, no number
 changed (user). P8 (wrong texts) and P9 (leftover momentum events): fixed in r160.
@@ -109,12 +112,24 @@ Open:
 - **P14 (S1, S4, B1, B2, deposits).** The trader cannot tell a deposit or withdrawal from a gain or a loss. A deposit raises the peak
   and can hide a loss from both breakers, a withdrawal can set them off, and `report` counts a deposit as profit. Until fixed: tell
   the audit about every deposit or withdrawal of the day.
-- **P15 (O2, L1, X1, S6).** An order whose reply times out counts as rejected: the stock rests 1 hour and the next pick is bought. If
-  the order did reach Robinhood there are 6 positions, and that stock is taken over as a manual one, without the 5-day exit; if not,
-  a lower-ranked stock is bought. Decided (user, 2026-12-22), to be built: after a timeout, first check at Robinhood whether the
-  order went through, then buy the next stock.
-- **P16 (S1, S2).** An account reply without the cash figure counts as $0: a pick can be bought with 1 share. Decided (user,
-  2026-12-22), to be built after P15: such a reply is an unknown reading; wait and read again, never size from it.
+- **P17 (O6, L1, X1, X9, B1, B2, trader killed during the buys).** The picks of a signal are saved only at the end of a round of buys. If the
+  process is killed in the middle of one, the picks bought in it are unknown after the restart and are taken over as manual positions
+  (X9): no 5-day exit, no rally exit, only the stop. Then either 5 more picks are bought (killed at the first pick: 6 positions), or, from
+  2 such picks on, the account guard takes them for a loss (manual shares do not count, S5) and stops the buys for the day, from 4 on
+  until `resume`. Decided (user, 2026-12-22), to be built after the deposits (P14), as its own build together with P18. Until then:
+  after a crash or a kill between 15:50 and 15:58, tell the audit, and check the positions and the account guard.
+- **P18 (O5, X1, X2, X3, X4, X6, sell order without an answer).** A sell whose reply times out counts as failed and is tried again 5 minutes after
+  the error; Robinhood's order list is not read.
+  - The order did not arrive, error before 15:55: one more try before the close. Error at 15:55 or later (12:55 on an early close): the next
+    try would come after 16:00. A sell-off position is sold only in regular hours, so it is kept overnight and sold at 15:50 on the next
+    trading day (day 6 or 11). A rally sale (X3) is lost: the position stays until its normal exit. A stop (X4) is tried again from 9:30
+    if the price is still under it. A gap-down position is sold after hours (X6).
+  - The order did arrive and filled: the shares are sold, but the trade is recorded as closed outside the trader, without its price.
+  - It arrived and is not filled: the trader has no order number, so it cannot cancel it or send it again at a new price (O5). It stays
+    open until the close, and the second try is a second sell order for the same shares.
+
+  Decided (user, 2026-12-22): built together with P17. Until then: `ORDER FAILED` with `side` sell and a timeout means check the position
+  in the Robinhood app the same day.
 
 Results of P4 and P7 (`rv/p4_run.out`, `rv/p7_weekend.out`; today's sell-off picks, exits and rounding, 1994-2026, 1,074 signals;
 difference in % of the account per month against the live rule, first half / second half):

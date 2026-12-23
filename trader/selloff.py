@@ -431,6 +431,7 @@ def run(t, session) -> None:
 
 def _buy_picks(t, session, st, q, spy_day, hm_c, keep) -> None:
     """The buys, in the order ranked once at the signal (r155), each at a price just read."""
+    from .brokers import AccountUnknown
     from .common import log
     order, chg, betas = st["order"], st["chg"], st.setdefault("betas", {})
     bought = st.setdefault("bought", [])
@@ -454,7 +455,10 @@ def _buy_picks(t, session, st, q, spy_day, hm_c, keep) -> None:
                 held["spy_entry"] = q.get("SPY")
                 if not any(p_.get("ekind") == EKIND for x_, p_ in t.state["positions"].items() if x_ != s):
                     t.state.pop("slot_lock", None)     # (r159, S4) the first pick of a signal: the slot is locked now
-                    t._setup_want(held.get("entry") or 1.0)
+                    try:
+                        t._setup_want(held.get("entry") or 1.0)
+                    except AccountUnknown:             # (r162, S7) locked at the next pick, once the account is known
+                        pass
                 bought.append(s)
                 log("handover", ticker=s, to=EKIND, day_pct=round(chg[s], 2), entry=held.get("entry"),
                     effect=f"kept {HOLD_DAYS} trading days as a sell-off pick; not sold at 15:55")
@@ -490,7 +494,8 @@ def _buy_picks(t, session, st, q, spy_day, hm_c, keep) -> None:
         elif getattr(t, "_buy_throttled", False) or getattr(t, "_buys_held", False):
             break                                      # (r149) Robinhood rate limit: same pick next loop, not the next one
                                                        # (r155) account guard / waiting for cash: no pick can be bought now
-    if len(bought) >= N_PICKS or hm_c >= BUY_UNTIL - 1:
+    unsure = any(p_.get("unsure") and s_ in bought for s_, p_ in t.state["positions"].items())      # (r162, O6) may still drop out
+    if (len(bought) >= N_PICKS and not unsure) or hm_c >= BUY_UNTIL - 1:
         st["done"] = True
         if bought and not st.get("beta_logged"):
             st["beta_logged"] = True

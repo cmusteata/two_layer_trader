@@ -14,7 +14,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from .brokers import Broker, Position, Result
+from .brokers import AccountUnknown, Broker, Position, Result
 from .common import ROOT, TOKEN_FILE, read_json, write_json
 
 ACCOUNT_FILE = ROOT / ".robinhood_account.json"
@@ -124,6 +124,25 @@ def _num(d, names):
         return float(v) if v is not None else None
     except (TypeError, ValueError):
         return None
+
+
+def cash_figure(reply) -> float | None:
+    """(r162, RULES.md S7) The account's cash from a portfolio reply, or None if the reply does not hold it. Robinhood sends
+    `cash` next to a nested `buying_power` and a `crypto_buying_power` ($0): those two never stand in for a missing `cash`."""
+    import math
+    for d, _sym, path in _walk_ctx(reply):
+        if "crypto" in path.lower():
+            continue
+        have = {_norm(k): v for k, v in d.items()}
+        key = "cash" if "cash" in have else next((_norm(k) for k in CASH_KEYS if _norm(k) in have), None)
+        if key is None:
+            continue
+        try:
+            v = float(have[key])
+        except (TypeError, ValueError):                 # empty, or a nested block without `cash` beside it
+            return None
+        return v if math.isfinite(v) else None
+    return None
 
 
 def mask(acct) -> str:
@@ -498,6 +517,8 @@ def lenient_results(session) -> None:
         pass
 
 
+ORDER_CLOCK_SLACK_S = 120           # (r162) this PC's clock and Robinhood's may differ by this much
+DEAD_ORDER = ("rejected", "failed", "cancelled", "canceled", "voided", "locate_failed", "expired")
 SETTLE_RETRY_S = 2                 # (r157) account not settled after an order: read again after this long
 RESTING_MAX_S = 3600               # ... an order still not filled after this long is no longer counted
 SETTLE_MAX_S = 30                  # ... and take the reading as it is after this long
@@ -539,6 +560,13 @@ def _connection_dead(e: BaseException) -> bool:
     return isinstance(e, (TimeoutError, _cf.TimeoutError)) or type(e).__name__ in _DEAD_NAMES
 
 
+def _refused(e: BaseException) -> bool:
+    """(r162, RULES.md O6) Robinhood itself said no (API error 4xx). Everything else (timeout, broken connection, server error
+    5xx, an unfamiliar text) leaves open whether the order arrived. 408 and 409 are no clear no either."""
+    import re
+    return isinstance(e, RuntimeError) and bool(re.search(r"API error 4(?!0[89])\d\d", str(e)))
+
+
 # ---------- the broker ----------
 class RobinhoodBroker(Broker):
     gives_spread = True
@@ -566,6 +594,7 @@ class RobinhoodBroker(Broker):
         self._portfolio = None
         self._sent, self._base, self._sent_at = [], None, 0.0       # (r157) orders the account does not show yet
         self._settled, self._resting, self._unreserved = True, 0.0, 0.0
+        self._cash_unknown, self._unknown_logged = False, 0.0       # (r162) the last account reply had no cash figure
 
     # -- discovery --
     @staticmethod
@@ -845,6 +874,59 @@ class RobinhoodBroker(Broker):
             if _t.time() >= deadline:
                 return None
             _t.sleep(2)
+
+    def find_order(self, sym: str, side: str, qty: float, limit: float | None, since: float) -> tuple[str, str | None]:
+        """(r162, RULES.md O6) Did the order for `sym` sent at `since` reach Robinhood? From its order list:
+        ("yes", id) listed; ("no", id) listed as rejected, or cancelled with nothing filled; ("absent", None) the list was read and
+        it is not there; ("unknown", None) the list could not be read or understood. Errors are raised. Ours = not placed by the
+        user, same quantity, same limit; another program's order with other numbers makes it "unknown"."""
+        cursor, dead, unclear = None, None, False
+        for _ in range(5):
+            data = self.rh_tool("get_equity_orders", symbol=sym, **({"cursor": cursor} if cursor else {}))
+            rows = next((v for d in _walk(data) for k, v in d.items()
+                         if _norm(k) in ("orders", "results") and isinstance(v, list)), None)
+            if rows is None:
+                return "unknown", None
+            older = False
+            for o in rows:
+                if not isinstance(o, dict):
+                    unclear = True
+                    continue
+                if str(_get(o, ["symbol"]) or sym).upper() != sym.upper() \
+                        or str(_get(o, ["side"]) or side).lower() != side.lower():
+                    continue
+                at = _parse_time(_get(o, ["created_at"]))
+                if at is None:
+                    unclear = True
+                    continue
+                if at < since - ORDER_CLOCK_SLACK_S:                # an earlier order in the same stock
+                    older = True
+                    continue
+                if str(_get(o, ["placed_agent"]) or "").lower() == "user":
+                    continue                                        # the user's own order: never ours to count or cancel
+                q_, px_ = _num(o, QTY_KEYS), _num(o, ["price", "limit_price"])
+                if (q_ is not None and abs(q_ - float(qty)) > 1e-6) or (px_ is not None and limit and abs(px_ - limit) > 0.006):
+                    unclear = True
+                    continue
+                oid = _get(o, ["id", "order_id"])
+                if str(_get(o, ["state", "status"]) or "").lower() not in DEAD_ORDER or _num(o, ["cumulative_quantity"]):
+                    return "yes", oid
+                dead = oid or "?"
+            cursor = next((c for d in _walk(data) for c in [_get(d, ["next", "next_cursor"])] if isinstance(c, str)), None)
+            if older or not cursor:                                 # newest first: the rest is older still
+                break
+        else:
+            unclear = True
+        if dead:
+            return "no", dead
+        return ("unknown" if unclear else "absent"), None
+
+    def order_known(self, sym: str, order_id: str | None, arrived: bool) -> None:
+        """(r162) An order without an answer was looked up: the account reading (S6) now expects it, or no longer does."""
+        for o in self._sent:
+            if o.get("unsure") and o["sym"] == sym.upper():
+                o.update(unsure=False, id=order_id, cancelled=not arrived)
+        self._pf_time = 0.0
 
     def cancel_order(self, order_id: str) -> bool:
         if not order_id:
@@ -1175,7 +1257,7 @@ class RobinhoodBroker(Broker):
         import time as _t
         listed = "get_equity_positions" in self.schemas
         have = self._portfolio is not None and (self._pos_cache is not None or not listed)
-        if have and _t.time() - self._pf_time < self.portfolio_ttl:
+        if have and _t.time() - self._pf_time < (SETTLE_RETRY_S if self._cash_unknown else self.portfolio_ttl):
             return
         try:
             pf = self._rh(*self._args("portfolio"))
@@ -1186,6 +1268,14 @@ class RobinhoodBroker(Broker):
             return                                      # the older pair stays; `account_ok` knows it is old
         self._portfolio, self._pos_cache = pf, pos if listed else self._pos_cache
         self._pf_time = self._pos_time = _t.time()
+        self._cash_unknown = self._raw_cash() is None
+        if self._cash_unknown:                          # (r162, RULES.md S7) positions are good (stops go on); no cash, no size
+            self._settled = not self._sent
+            if _t.time() - self._unknown_logged > 60:
+                from .common import log
+                self._unknown_logged = _t.time()
+                log("account_unknown", by="Robinhood", effect="the account reply has no cash figure: read again, no buy until it has")
+            return
         self._settle()
 
     def account_age(self) -> float:
@@ -1196,18 +1286,18 @@ class RobinhoodBroker(Broker):
         """(r157, RULES.md S6) False from an order until cash and positions were both read after it and agree with it.
         Robinhood lists a bought stock a second or two before it lowers the cash (11-17), so a new reading alone is
         not enough. After SETTLE_MAX_S a reading made after the order counts as it is."""
-        if not self._sent:
+        if not self._sent and not self._cash_unknown:
             return True
-        if not self._settled and self.account_age() >= SETTLE_RETRY_S:
+        if (self._cash_unknown or not self._settled) and self.account_age() >= SETTLE_RETRY_S:
             self._pf_time = 0.0
         try:
             self._read_account()
         except Exception:
             return False
-        return self._settled and self._pf_time > 0
+        return self._settled and not self._cash_unknown and self._pf_time > 0
 
     def _raw_cash(self) -> float | None:
-        return next((v for v in (_num(d, CASH_KEYS) for d in _walk(self._portfolio)) if v is not None), None)
+        return cash_figure(self._portfolio)
 
     def _held(self) -> dict:
         out = {}
@@ -1264,15 +1354,11 @@ class RobinhoodBroker(Broker):
         return super().equity(prices) + self._resting
 
     def cash(self):
-        sources = [self._pf]
-        if "accounts" in self.tool:
-            sources.append(lambda: self._rh(*self._args("accounts")))
-        for src in sources:
-            for d in _walk(src()):
-                v = _num(d, CASH_KEYS)
-                if v is not None:
-                    return v - self._unreserved          # money of a resting buy is not free
-        raise RuntimeError("Couldn't find cash / buying power in Robinhood's response")
+        self._read_account()
+        v = self._raw_cash()
+        if v is None:                                    # (r162) no other tool's figure instead: it may be another account's
+            raise AccountUnknown("no cash figure in Robinhood's account reply")
+        return v - self._unreserved                      # money of a resting buy is not free
 
     def _positions_data(self):
         """Holdings from get_equity_positions (the portfolio tool only has totals), read together with the cash."""
@@ -1312,9 +1398,18 @@ class RobinhoodBroker(Broker):
                                         session=session))
         except Throttled as e:
             return Result(False, message=f"throttled, will retry: {e}")
+        except LoggedOut as e:                         # never sent: no rejection, same pick on the next loop
+            return Result(False, message=f"throttled, not sent: {e}")
+        except SchemaError as e:
+            return Result(False, message=str(e))
         except Exception as e:
             self._pf_time = 0.0                        # (r157) it may have reached Robinhood: read the account again
-            return Result(False, message=str(e))
+            unknown = side == "buy" and not _refused(e)
+            if unknown:                                # (r162, RULES.md O6) its money is not free until that is known
+                self._sent.append({"sym": t.upper(), "side": side, "qty": float(qty), "px": float(limit), "id": None,
+                                   "cancelled": False, "unsure": True})
+                self._sent_at, self._settled = _t.time(), False
+            return Result(False, message=str(e) or repr(e), unknown=unknown)
         self._pf_time = 0.0                            # re-read positions on the next loop
         oid = None
         for d, _sym, path in _walk_ctx(data):
