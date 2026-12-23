@@ -17,7 +17,7 @@ The build branch, the rule IDs, and the report folder `trader_work/reports/<buil
 `cases.json`. After a FAIL also the auditor's report: fix what it names, nothing else. If something you need is missing, say so and stop.
 
 ## Steps
-1. Check that you are in the clone and on the build branch. Read RULES.md for the rule IDs, the "Current state" section of HANDOFF.md,
+1. Check that you are in the clone and on the build branch. Read HANDOFF.md, RULES.md for the rule IDs,
    and the code you need. Read parts of large files (selftest.py, CHANGELOG.md, logs), never the whole file.
 2. Make the change, and only that. Small related fixes only if the case file names them. Something else that is wrong: report it.
 3. The tests belong to the tester. Never edit `trader/selftest.py` or `cases.json`. If a test looks wrong, report it.

@@ -12,8 +12,8 @@ An automated trader for a Robinhood agentic account (real money). It buys only o
 that were tested on years of history and found profitable after costs. It trades regular hours only
 (9:30-16:00 ET); nothing is bought in premarket, after hours or overnight.
 
-Current version: see `trader/__init__.py`. Changes per build: `CHANGELOG.md`. Full system notes,
-current state, evidence and open items: `HANDOFF.md`.
+Current version: see `trader/__init__.py`. Changes per build: `CHANGELOG.md`. Current state,
+commands and open items: `HANDOFF.md`. Every live rule with its evidence: `RULES.md`.
 
 **Branches:** `main` is the released version, the one the live trader runs. `dev` is work in progress: don't run it
 with real money. Pull requests go to `dev`, see `CONTRIBUTING.md`.
@@ -30,7 +30,7 @@ with real money. Pull requests go to `dev`, see `CONTRIBUTING.md`.
   is unavailable (capped per day). Entries, exits and limits are plain code.
 - **Rule changes:** a live rule changes only when the new rule beats the current one on the same
   historical days with a paired t >= 2 and both halves of the period agree. Weaker results are
-  logged in HANDOFF.md as "unproven" and re-tested later. User rules can be exceptions.
+  logged as "unproven" and re-tested later. User rules can be exceptions.
 
 ## The two setups (`trader/setups.py`)
 
@@ -132,9 +132,9 @@ if it isn't activated.
 ## Research
 
 The research scripts and cached price data live in `data/research/` on the author's computer and
-are **not public** (not in this repository). Only their summaries are published: the main
-evidence (per-signal results, t-stats, both halves, tested and rejected ideas) is summarised in
-HANDOFF.md under "Evidence log" and "Open items". Backtests use today's index members, so they are
+are **not public** (not in this repository). What is published: the status and the main
+test results of each live rule in RULES.md, and what is still to be tested in HANDOFF.md under "Open items".
+The full log of tested and rejected ideas is private. Backtests use today's index members, so they are
 flattered by survivorship; live fills are compared with the backtest per setup.
 
 ## Older code still in the repository
