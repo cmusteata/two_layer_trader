@@ -6,7 +6,7 @@ Enabled list: config management.setups (default DEFAULT); management.entry_mode:
 from __future__ import annotations
 
 from . import gapdown as GD
-from .common import close_clock
+from .common import close_clock, round_px
 from . import selloff as SO
 
 
@@ -37,6 +37,9 @@ class _SellOff:
             return None                                # multi-day hold: exits only in regular hours
         now_ = t.et_now()
         hm = close_clock(now_)
+        due = p.get("sale_due")
+        if due and hm >= SO.SELL_FROM and px > p["entry"] * (1 - SO.STOP_PCT / 100):
+            return due["why"]                          # (r164, RULES.md X11) decided before, not sold yet: whatever SPY does now
         spy_now = spy_entry = spy_day = None
         extended = p.get("so_extended")
         n_held = SO.days_held(p.get("at") or 0, now_.date())
@@ -98,7 +101,7 @@ class _Manual:
 
     @staticmethod
     def stop_px(entry: float) -> float:
-        return round(entry * (1 - _Manual.STOP_PCT / 100), 2)
+        return round_px(entry * (1 - _Manual.STOP_PCT / 100))      # (r164, RULES.md X9) under $1: 4 decimals
 
     @staticmethod
     def exit(t, p, px, session):
