@@ -58,4 +58,11 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
    then confirm with `python -m trader` that the new version is RUNNING.
 
 ## Rollback
-`git checkout rNN -- trader/` restores an earlier version's code (then restart).
+(User, 2026-12-22) No agent rolls back the live folder. A rollback is a release of an earlier version by `tools/release.py`,
+only after the user's yes, and the user restarts:
+1. In the clone, on a branch `build/rollback-rNN` from dev: `git restore --source=rNN --staged --worktree trader RULES.md`, and a
+   line in CHANGELOG.md and HANDOFF.md. The commit message goes into `../reports/rollback-rNN/message.txt`. `git add -A`, no
+   commit. The user approves RULES.md if it changed.
+2. `../../two_layer_trader/.venv/Scripts/python.exe tools/release.py dev`. It needs no new audit,
+   because rNN was released before; the self-tests must pass.
+3. The user runs the same with `main` in a terminal window, in the clone's folder, types the yes, and restarts the trader.
