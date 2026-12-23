@@ -1,5 +1,8 @@
 # Changelog
 
+## Build tools (2026-12-23, after r163, no version change: no trading code changed)
+`auditor.md` (user): limit 250k tokens instead of 80k, which was too little for r164. Fixed order of work: order code, exits and state file, new tests, texts. "Not finished" stays a FAIL, now with a list of what was not read.
+
 ## r163 (2026-12-23)
 P14 (user). B5, new: deposits and withdrawals. Before, a deposit raised the peak like a gain and could hide a loss from the breakers, a withdrawal looked like a loss, and `report` counted a deposit as profit. Now each guard check compares the change in cash with the shares bought and sold (`trader/money.py`). Money that no trade explains does not raise the peak; from 1% of the account the status asks what it was. `python -m trader money deposit | withdrawal | neither` answers: the peak and the day's start shift by the amount (not one that already contains it), the order ceilings are recalculated, and `report` adds it to the starting amount. An answer never ends a breaker stop. `money record` counts an old deposit in `report` only. An error in this code never stops exits or the guard; the peak is then not raised. RULES.md: row B5, P14 closed, P23 new (a large purchase by hand looks like a loss; not fixed here). The log-analyst checks deposits before sizes and breakers.
 
