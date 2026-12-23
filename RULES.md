@@ -88,6 +88,7 @@ checked against it. A build that changes a live rule changes its row in the same
 | B2 | 15% or more under the peak: no setup buys until the user runs `resume`, also when the account is back above the line. | r114 | safety (insurance: costs a little if resumed within days, t -1.5 to -1.8; a lot if never resumed, t -4.3); user (kept 2026-12-22) | `rv/p4_run.py`: reached 10 times, 1994-2026, buying resumed after 1 or 5 days (`rv/pf_guard.py`, 2 years: never; it lets buying start again by itself) | `learnmode._guard_ok` | "peak breaker", "(B2)" | `ACCOUNT_GUARD`: `equity` / `peak` - 1 <= -15% |
 | B3 | A breach counts only if a reading 60 seconds or more later still shows it; buys pause meanwhile. | r149 | safety | none needed | `learnmode.GUARD_CONFIRM_S` | "account guard: one low reading only pauses buys" | `guard_check` at least 60 s before `ACCOUNT_GUARD` |
 | B4 | A stock the trader just sold is not taken over as a manual position for 10 minutes. | r149 | safety | none needed | `learnmode.ADOPT_AFTER_SELL_S` | "a stock sold by the trader seconds ago" | `learn_adopt` within 10 minutes of a sale of the same stock |
+| B5 | Money that no trade explains (change in cash against shares bought and sold) is never shifted by the trader itself. Under 1% of the account: only recorded (from 0.1%), counts as a normal gain or loss. 1% or more, the same in three readings over at least 5 minutes with no order open: recorded, and the status asks the user: deposit, withdrawal or neither; several amounts one by one, oldest first. Until the answer the peak rises only if account - max(unanswered money together, 0) > peak, from the first reading on (unanswered money the peak already contains is left out of that sum). The day's start stays; a new day's start is the whole account. No extra stop on buys; B1 and B2 work as usual. Deposit or withdrawal: the peak and the day's start shift by the amount, except one that was set after the money moved and already contains it; the ceilings (L4) are recalculated, the journal records it, `report` adds it to the starting amount. Neither: nothing is shifted, it counts as a normal gain or loss. An answer never ends a breaker stop (B1: the next day; B2: `resume`). An old deposit or withdrawal can be recorded for `report` only: nothing is shifted. | r163 | user (2026-12-23) | none needed | `money.py`, `learnmode._guard_ok`, `__main__.cmd_report` | `r163_tests` "(r163) [C1]" to "[C43]" | `money_small`, `money_moved` (asked), `money_answer` (`peak_was`, `peak`, `start_was`, `start`), `money_recorded`, `money_error`. With `deposit` or `withdrawal`, peak and start each differ by `amount`, or less if that value was set after the money moved. No rise of the peak by unanswered money |
 | H1 | Setups buy only in regular hours (9:30-16:00). | r99 | user | live and replay losses outside regular hours (HANDOFF.md) | `selloff.run`, `learnmode._gapdown` | "SPY only -0.3%: no buys", "held through after hours" | `session` and time of every buy order |
 | H2 | Sell-off and manual positions are sold only in regular hours. | r101, r111 | user | none | `setups._SellOff.exit`, `_Manual.exit` | "held through after hours", "under the stop: not sold after hours" | `session` of every sale (gap-down: any session, X6) |
 | H3 | No trading on NYSE holidays; on a 13:00 close the close-related times are 3 hours earlier. | r102 | safety | none needed | `common.HOLIDAYS`, `EARLY_CLOSE`, `close_clock` | `calendar_tests` | Order times on those days |
@@ -99,7 +100,8 @@ fixed in r156. P2 (X6 against X8) and P3 (B2 against its research): behaviour ke
 a test for each in r156. P11 (S2, S3, B1-B3: cash or positions up to 30 seconds old after an order): fixed in r157, rule S6.
 P6: see G0. P13 (S4: the slot was locked at the second pick, not the first): fixed in r159. P12 (X2, SPY unknown on day 5) and P5
 (X6, X7 after hours): behaviour kept by the user on 2026-12-22, written into the rules, tested. P15 (an order without an answer
-counted as rejected) and P16 (an account reply without the cash figure counted as $0): fixed in r162, rules O6 and S7.
+counted as rejected) and P16 (an account reply without the cash figure counted as $0): fixed in r162, rules O6 and S7. P14 (S1, S4,
+B1, B2: a deposit or withdrawal looked like a gain or a loss): fixed in r163, rule B5.
 
 P4 (S1, B1, B2: evidence older than the picks) and P7 (S4, L4, X8: no research): re-run on 2026-12-22, results below, no number
 changed (user). P8 (wrong texts) and P9 (leftover momentum events): fixed in r160.
@@ -109,9 +111,6 @@ Decided:
   (`rv/gd_1124.out`), which by HANDOFF.md item 1 means stop.
 
 Open:
-- **P14 (S1, S4, B1, B2, deposits).** The trader cannot tell a deposit or withdrawal from a gain or a loss. A deposit raises the peak
-  and can hide a loss from both breakers, a withdrawal can set them off, and `report` counts a deposit as profit. Until fixed: tell
-  the audit about every deposit or withdrawal of the day.
 - **P17 (O6, L1, X1, X9, B1, B2, trader killed during the buys).** The picks of a signal are saved only at the end of a round of buys. If the
   process is killed in the middle of one, the picks bought in it are unknown after the restart and are taken over as manual positions
   (X9): no 5-day exit, no rally exit, only the stop. Then either 5 more picks are bought (killed at the first pick: 6 positions), or, from
@@ -145,6 +144,10 @@ Open:
   user's own orders are never counted or cancelled" (O6). Decided (user, 2026-12-23): fixed in the build of P17 and P18, by comparing order
   numbers with the trader's own records; the text of O6 is corrected in that build. Until then: after `ORDER UNANSWERED`, check in
   the Robinhood app that your own orders in that stock are untouched.
+- **P23 (S5, B1, B2, B5, shares bought by hand or transferred in).** Manual shares do not count in the trading account (S5), so a
+  purchase by hand of 7% or more of the account looks like a loss and stops the buys for the day (15% or more under the peak: until
+  `resume`). Shares transferred in and then sold look like a gain: the money of the sale raises the peak. Not fixed in r163, no
+  decision yet (user, 2026-12-23: listed as an open problem). Until then: after a purchase by hand of that size, check the account guard.
 
 Results of P4 and P7 (`rv/p4_run.out`, `rv/p7_weekend.out`; today's sell-off picks, exits and rounding, 1994-2026, 1,074 signals;
 difference in % of the account per month against the live rule, first half / second half):
