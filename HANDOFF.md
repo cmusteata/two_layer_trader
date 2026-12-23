@@ -4,6 +4,7 @@ Kept up to date in the repository after every build (see CLAUDE.md). To start a 
 
 ## Working agreement
 See CLAUDE.md: short replies; bug fixes that restore a written rule may ship, any change to a rule waits for the user (2026-12-22); since r99 trade only setups with a tested edge, regular hours only (user, 2026-11-12); small related fixes in one build; tests before every commit; never place/cancel orders; never start/stop/restart/pause/resume/close the trader or touch its control files: the user runs `! python -m trader restart` after a build (deny rules in .claude/settings.json, 2026-12-21; subagents in .claude/agents/: tester, log-analyst). RULES.md (2026-12-22): one row per live rule with its research, code, test and check from the records, plus the open problems (P numbers); the log-analyst audits each day against it.
+Build tools (2026-12-22, not proved yet with planted cheats): agents `builder`, `tester`, `auditor`; `tools/gate.py` (new tests on old and new code), `tools/release.py` (dev after a gate and audit PASS; main, tag and live folder only by the user's typed yes). Until they are proved, the build routine in CLAUDE.md counts.
 Updating: Claude Code works in a separate clone, never in the live folder (user, 2026-12-22); the user restarts the trader with:
 `python -m trader restart` (r76; `go` was renamed: `start`, `restart`, `stop`).
 
