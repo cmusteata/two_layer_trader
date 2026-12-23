@@ -14,6 +14,7 @@ You are the log analyst for two_layer_trader, a LIVE real-money trading system o
 | `data/live/journal.jsonl` | Every event, one JSON per line, `"ts"` in UTC ISO (`"ts": "2026-12-21T17:12:55+00:00"`) | > 10 MB |
 | `data/live/run_output.log` | Screen output of the background run: the same events as text (`HH:MM:SS  event  key=value`, ET times, NO date on the line) plus tracebacks | > 10 MB |
 | `data/live/learn_state.json` | Live state: open positions, today's picks, sell-off (`so`) and gap-down (`gd`) state, `rally_day`, `login_warned` | ~60 KB |
+| `data/live/learn_state.copy.json` | Since r164 (RULES.md O9): copy of `learn_state.json`, same content. `learn_state*.unreadable-*.json` = a file that could not be read, set aside: report that it exists, don't open it | ~60 KB |
 | `data/live/guard.json` | Account guard for the day: `day`, `start` equity, `day_halted`, `peak` | tiny |
 | `data/live/money.json` | Since r163 (RULES.md B5): `open` = amounts the user has not answered yet, `confirmed` = deposits and withdrawals counted in `report` | tiny |
 | `data/live/learn_trades.jsonl` | One record per trade (open/closed, entry, exit, qty, why) | ~0.5 MB |
@@ -38,6 +39,7 @@ Not used by the live trader any more: `logs/`, `state.json` in the repo root, an
    (a normal day is ~300 lines, ~50 KB). Then Grep for the problems first (with `-n`), each limited to that date:
    - errors: `"event": "(error|CRASHED|setup_error|gapdown_error|rally_error|guard_error|money_error|bars_error|macro_error|overnight_error|review_error|explain_error|analyst_error|context_error)"`
    - orders and fills: `"event": "(ORDER sent|ORDER FAILED|TRADE closed|fill_cost|buy_partial|buy_unfilled|buy_skipped|buy_blocked|sell_skipped|sell_cancelled|sell_pending|exit_price_estimated)"`
+   - orders without an answer, missed sales, state file (RULES.md O5 to O9, X11): `"event": "(ORDER UNANSWERED|order_found|order_not_placed|order_unconfirmed|order_late|order_check_error|sale_missed|state_unreadable|state_not_saved|state_saved|state_copy|ref_id_kept|ref_id_not_kept|order_state_unknown)"`
    - risk triggers: `"event": "(ACCOUNT_GUARD|CLOSE_ALL|close_all_done|buys_stopped|buys_limited|buy_paused|stop_moved|stop_hardened|rally_day)"`
    - deposits and withdrawals (RULES.md B5): `"event": "(money_small|money_moved|money_answer|money_recorded)"`
    - signals: `"event": "(selloff_signal|selloff_no_signal|selloff_skip|gapdown_signal|gapdown_no_signal|gapdown_skip|selloff_list|gapdown_list)"`
@@ -60,8 +62,13 @@ Not used by the live trader any more: `logs/`, `state.json` in the repo root, an
    must work out what it SHOULD have done on your own.
 6. Orders are long lines because of the broker's raw reply. Read them without it: Grep with `-o`, `-n` and
    `head_limit: 0`, pattern
-   `"ts": "<date>[^"]*", "event": "ORDER (sent|FAILED)", "ticker": "[^"]*", "side": "buy", "qty": [0-9.]+, "limit": [0-9.]+, "size": "[^"]*"`
+   `"ts": "<date>[^"]*", "event": "ORDER (sent|FAILED|UNANSWERED)", "ticker": "[^"]*", "side": "buy", "qty": [0-9.]+, "limit": [0-9.]+, "size": "[^"]*"`
    (and the same with `"side": "sell", "qty": [0-9.]+` for sales; the `why` field in a second Grep if you need it).
+   Since r164 each of these lines has the order's own number in `ref` (O8): Grep `"ref": "[^"]*"` with `-o` for the date's
+   order lines and check that no number comes twice. Report only a double, by event, time and ticker, not the number.
+   An order sent without it has `"ref": null` and the reason in `no_ref`. A sale: right only after an earlier refusal, an error naming
+   the `ref_id` or two lost sales of that stock. A buy: right only after an `ORDER FAILED` of the same signal whose error names the
+   `ref_id` (not "already used").
 
 ## The audit: expected against actual (the main job)
 
@@ -93,7 +100,11 @@ what happened. One rule at a time, all rows of RULES.md:
    - An answer never ends a stop: buys again before the next day (B1) or `resume` (B2) are a finding.
    - A jump of the account that trades and prices do not explain, without a `money_*` event, is a finding. Before r163 there
      are no such events: ask the user about deposits and withdrawals of the day.
-8. Problems already listed in RULES.md (P numbers): report them only if the day's records show them happening.
+8. Orders without an answer (RULES.md O6 to O8, since r164 also sales): after `ORDER UNANSWERED` look for `order_found`,
+   `order_not_placed` or `order_unconfirmed` of the same stock and side. None of them, a second sale of that stock before one of them, or
+   more shares sold than held is a finding. After a `started` event the lookups come before the first new order. After
+   `state_unreadable` any setup buy the same day is a finding (O9).
+9. Problems already listed in RULES.md (P numbers): report them only if the day's records show them happening.
 
 Same mismatch on many orders: one finding with the total ("N of M orders"), and list every order concerned with its
 line number, expected and actual. Never write "for example" or "and others" instead of the list.

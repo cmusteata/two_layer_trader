@@ -26,6 +26,7 @@ FIELD_NAMES = {
     "side": ["side", "action", "direction", "order_side"],
     "qty": ["quantity", "qty", "shares", "share_quantity"],
     "limit": ["limit_price", "price"],
+    "ref": ["ref_id"],
     "type": ["type", "order_type"],
     "tif": ["time_in_force", "tif", "duration"],
     "hours": ["market_hours", "trading_hours", "trading_session", "session"],
@@ -517,8 +518,15 @@ def lenient_results(session) -> None:
         pass
 
 
-ORDER_CLOCK_SLACK_S = 120           # (r162) this PC's clock and Robinhood's may differ by this much
-DEAD_ORDER = ("rejected", "failed", "cancelled", "canceled", "voided", "locate_failed", "expired")
+SAME_ORDER_S = 60                  # (r164, RULES.md O8) without a ref_id: created within this long of sending
+ORDER_LOOK_BACK_S = 12 * 3600       # ... the order list is read back this far: orders of the same day
+# (r164, RULES.md O5) every order state of Robinhood's tool text (voided, inactive: user, 2026-12-23), and two it does not name, canceled
+# and expired. A state in neither list counts as open, and the user is told its name once
+OPEN_ORDER = ("new", "locating", "locate_completed", "queued", "unconfirmed", "confirmed", "inactive", "partially_filled",
+              "pending_cancelled")
+ENDED_ORDER = ("filled", "cancelled", "canceled", "partially_filled_rest_cancelled", "rejected", "failed", "locate_failed", "voided",
+               "expired")
+WITH_FILLS = ("filled", "partially_filled", "partially_filled_rest_cancelled")
 SETTLE_RETRY_S = 2                 # (r157) account not settled after an order: read again after this long
 RESTING_MAX_S = 3600               # ... an order still not filled after this long is no longer counted
 SETTLE_MAX_S = 30                  # ... and take the reading as it is after this long
@@ -567,6 +575,24 @@ def _refused(e: BaseException) -> bool:
     return isinstance(e, RuntimeError) and bool(re.search(r"API error 4(?!0[89])\d\d", str(e)))
 
 
+def names_ref(text: str | None) -> bool:
+    """(r164, RULES.md O8) Does an error name the trader's own order number?"""
+    import re
+    return bool(re.search(r"ref(erence)?[ _-]?id", text or "", re.I))
+
+
+def _ref_used(text: str) -> bool:
+    """(r164, RULES.md O8) Refused because the ref_id is there already: the first order may have arrived, so this is no clear no."""
+    import re
+    return names_ref(text) and bool(re.search(r"already|exist|duplicat|unique|conflict|\b(re-?)?used\b", text, re.I))
+
+
+def refused_for_ref(r: Result) -> bool:
+    """(r164, RULES.md O8) A clear refusal by Robinhood (API error 4xx) that names the ref_id: this order was not placed."""
+    text = r.message or ""
+    return not r.ok and not r.unknown and names_ref(text) and _refused(RuntimeError(text))
+
+
 # ---------- the broker ----------
 class RobinhoodBroker(Broker):
     gives_spread = True
@@ -593,6 +619,7 @@ class RobinhoodBroker(Broker):
         self.quote_info = {}
         self._portfolio = None
         self._sent, self._base, self._sent_at = [], None, 0.0       # (r157) orders the account does not show yet
+        self.odd_states = []                           # (r164, RULES.md O5) order states seen that are in neither list
         self._settled, self._resting, self._unreserved = True, 0.0, 0.0
         self._cash_unknown, self._unknown_logged = False, 0.0       # (r162) the last account reply had no cash figure
 
@@ -867,7 +894,7 @@ class RobinhoodBroker(Broker):
                 for d in _walk(data):
                     state = str(_get(d, ["state", "status"]) or "").lower()
                     px = _num(d, ["average_price", "executed_price"])
-                    if px and state in ("filled", "partially_filled", ""):
+                    if px and state in (*WITH_FILLS, ""):
                         return px
             except Exception:
                 pass
@@ -875,56 +902,127 @@ class RobinhoodBroker(Broker):
                 return None
             _t.sleep(2)
 
-    def find_order(self, sym: str, side: str, qty: float, limit: float | None, since: float) -> tuple[str, str | None]:
-        """(r162, RULES.md O6) Did the order for `sym` sent at `since` reach Robinhood? From its order list:
-        ("yes", id) listed; ("no", id) listed as rejected, or cancelled with nothing filled; ("absent", None) the list was read and
-        it is not there; ("unknown", None) the list could not be read or understood. Errors are raised. Ours = not placed by the
-        user, same quantity, same limit; another program's order with other numbers makes it "unknown"."""
-        cursor, dead, unclear = None, None, False
+    def _order_row(self, o: dict) -> dict:
+        """(r164) One order of Robinhood's list: open (still working), filled (shares), avg (price), rejected, listed_ref (ref_id)."""
+        state = str(_get(o, ["state", "status"]) or "").lower()
+        if state and state not in OPEN_ORDER + ENDED_ORDER + tuple(self.odd_states):
+            self.odd_states.append(state)
+        got, qty = _num(o, ["cumulative_quantity"]) or 0.0, _num(o, QTY_KEYS)
+        if state == "filled" and not got:
+            got = qty or 0.0
+        return {"id": _get(o, ["id", "order_id"]), "open": state not in ENDED_ORDER, "filled": got, "qty": qty,
+                "avg": _num(o, ["average_price", "executed_price"]), "rejected": state in ("rejected", "failed", "locate_failed"),
+                "listed_ref": _get(o, ["ref_id"])}
+
+    def order_status(self, order_id: str | None, wait_seconds: float = 0.0) -> dict | None:
+        """(r164, RULES.md O5) The order with this number as Robinhood lists it (see _order_row), or None: not readable now.
+        wait_seconds: read again until it is no longer open, at most this long."""
+        import time as _t
+        if not order_id:
+            return None
+        deadline = _t.time() + wait_seconds
+        while True:
+            row = None
+            try:
+                rows = [d for d in _walk(self.rh_tool("get_equity_orders", order_id=order_id)) if _get(d, ["state", "status"])]
+                row = next((d for d in rows if _get(d, ["id", "order_id"]) == order_id),
+                           rows[0] if len(rows) == 1 and not _get(rows[0], ["id", "order_id"]) else None)
+            except Exception:
+                pass
+            row = self._order_row(row) if row else None
+            if (row and not row["open"]) or _t.time() >= deadline:
+                return row
+            _t.sleep(2)
+
+    def find_order(self, sym: str, side: str, qty: float, limit: float | None, since: float, ref: str | None = None,
+                   known: dict | None = None, kept: bool | None = None, number: str | None = None,
+                   guess: bool = False) -> dict:
+        """(r162, r164, RULES.md O6 to O8) Did the order for `sym` sent at `since` reach Robinhood? Its order list says, "state":
+        yes: listed; no: listed as rejected, or cancelled with nothing filled; absent: the list was read, it is not there;
+        unknown: the list could not be read or understood; unclear: orders that fit, but not exactly one that is surely ours.
+        Errors are raised. Ours = our ref_id, or its number if it is known. Without that proof (kept is not True, this very list shows
+        another ref_id for one of our orders, or the order carried none) also: same side, quantity and limit, created within
+        SAME_ORDER_S of sending, not in `known`, not marked `user`; exactly one.
+        guess: `number` was found that second way itself: it finds the order again, but proves nothing about the ref_id, and it is not
+        ours if Robinhood keeps our ref_id and lists another one there.
+        known: {number: ref_id} of the trader's other orders. The reply also has the row's fields (_order_row), "surely" (found by
+        ref_id or a number that is no guess), "ref_kept" (does this list show our ref_ids? False: another one for at least one order;
+        None: not seen) and "others": shares filled by orders that are not the trader's, and price."""
+        known, fits, near, foreign, own, numbered = known or {}, [], [], [], None, None
+        others, shown, unclear, cursor = {"buy": [0.0, 0.0], "sell": [0.0, 0.0]}, set(), False, None
+        refs = {x for x in known.values() if x}
         for _ in range(5):
             data = self.rh_tool("get_equity_orders", symbol=sym, **({"cursor": cursor} if cursor else {}))
             rows = next((v for d in _walk(data) for k, v in d.items()
                          if _norm(k) in ("orders", "results") and isinstance(v, list)), None)
             if rows is None:
-                return "unknown", None
+                return {"state": "unknown", **({"ref_kept": False} if False in shown else {})}
             older = False
             for o in rows:
                 if not isinstance(o, dict):
                     unclear = True
                     continue
-                if str(_get(o, ["symbol"]) or sym).upper() != sym.upper() \
-                        or str(_get(o, ["side"]) or side).lower() != side.lower():
+                if str(_get(o, ["symbol"]) or sym).upper() != sym.upper():
                     continue
-                at = _parse_time(_get(o, ["created_at"]))
-                if at is None:
-                    unclear = True
+                oid, oref, at = _get(o, ["id", "order_id"]), _get(o, ["ref_id"]), _parse_time(_get(o, ["created_at"]))
+                if ref and oref == ref:
+                    own = o
+                    shown.add(True)
                     continue
-                if at < since - ORDER_CLOCK_SLACK_S:                # an earlier order in the same stock
+                if number and oid == number:
+                    numbered = o
+                    if ref and oref and not guess:
+                        shown.add(False)
+                    continue
+                if oid in known or (oref and oref in refs):             # another order of the trader
+                    if known.get(oid) and oref:
+                        shown.add(known[oid] == oref)
+                    continue
+                if at is not None and at < since - ORDER_LOOK_BACK_S:
                     older = True
                     continue
-                if str(_get(o, ["placed_agent"]) or "").lower() == "user":
-                    continue                                        # the user's own order: never ours to count or cancel
-                q_, px_ = _num(o, QTY_KEYS), _num(o, ["price", "limit_price"])
-                if (q_ is not None and abs(q_ - float(qty)) > 1e-6) or (px_ is not None and limit and abs(px_ - limit) > 0.006):
-                    unclear = True
-                    continue
-                oid = _get(o, ["id", "order_id"])
-                if str(_get(o, ["state", "status"]) or "").lower() not in DEAD_ORDER or _num(o, ["cumulative_quantity"]):
-                    return "yes", oid
-                dead = oid or "?"
+                side_, row = str(_get(o, ["side"]) or side).lower(), self._order_row(o)
+                same = (side_ == side.lower() and (row["qty"] is None or abs(row["qty"] - float(qty)) < 1e-6)
+                        and (limit is None or abs((_num(o, ["price", "limit_price"]) or limit) - limit) < 1e-6))
+                if same and str(_get(o, ["placed_agent"]) or "").lower() != "user":
+                    (near if at is None or abs(at - since) > SAME_ORDER_S else fits).append(o)
+                else:
+                    foreign.append((side_, row, o))
             cursor = next((c for d in _walk(data) for c in [_get(d, ["next", "next_cursor"])] if isinstance(c, str)), None)
-            if older or not cursor:                                 # newest first: the rest is older still
+            if older or own or numbered or not cursor:                             # newest first: the rest is older still
                 break
         else:
             unclear = True
-        if dead:
-            return "no", dead
-        return ("unknown" if unclear else "absent"), None
+        # one other ref_id is enough, whatever else the list shows; and what was shown before (kept False) counts for good
+        ref_kept = None if not shown else False not in shown
+        by_ref = bool(ref and (kept or (kept is None and ref_kept)) and ref_kept is not False)
+        surely = own is not None or (numbered is not None and not guess)
+        if numbered is not None:
+            if own is not None or (guess and by_ref and _get(numbered, ["ref_id"])):       # the guess was wrong
+                foreign.append((str(_get(numbered, ["side"]) or side).lower(), self._order_row(numbered), numbered))
+            else:
+                own = numbered
+        if own is not None or by_ref:                                   # look-alikes are not ours
+            foreign += [(side.lower(), self._order_row(o), o) for o in fits + near]
+            fits, near = [], []
+        for side_, row, o in foreign:
+            done = _parse_time(_get(o, ["last_transaction_at", "filled_at", "updated_at", "created_at"]))
+            if side_ in others and row["filled"] and (done is None or done >= since - SAME_ORDER_S):
+                n = others[side_]
+                n[1] = (n[0] * n[1] + row["filled"] * (row["avg"] or 0.0)) / (n[0] + row["filled"])
+                n[0] += row["filled"]
+        out = {"others": others, "ref_kept": ref_kept, "surely": surely}
+        if own is None and len(fits) == 1:
+            own = fits[0]
+        if own is not None:
+            row = self._order_row(own)
+            return {**out, **row, "state": "yes" if row["open"] or row["filled"] else "no"}
+        return {**out, "state": "unclear" if fits or near else "unknown" if unclear else "absent"}
 
-    def order_known(self, sym: str, order_id: str | None, arrived: bool) -> None:
+    def order_known(self, sym: str, order_id: str | None, arrived: bool, side: str = "buy") -> None:
         """(r162) An order without an answer was looked up: the account reading (S6) now expects it, or no longer does."""
         for o in self._sent:
-            if o.get("unsure") and o["sym"] == sym.upper():
+            if o.get("unsure") and o["sym"] == sym.upper() and o["side"] == side:
                 o.update(unsure=False, id=order_id, cancelled=not arrived)
         self._pf_time = 0.0
 
@@ -954,10 +1052,11 @@ class RobinhoodBroker(Broker):
         for d in _walk(data):
             state = str(_get(d, ["state", "status"]) or "").lower()
             sym = str(_get(d, ["symbol"]) or symbol).upper()
-            if str(_get(d, ["side"]) or "").lower() != side or state not in ("filled", "partially_filled")                     or sym != symbol.upper():
+            if str(_get(d, ["side"]) or "").lower() != side or state not in WITH_FILLS \
+                    or sym != symbol.upper():
                 continue
             ts = _get(d, ["last_transaction_at", "filled_at", "updated_at", "created_at"])
-            px = _num(d, ["average_price", "price", "executed_price"])
+            px = _num(d, ["average_price", "executed_price"]) or _num(d, ["price"])      # (r164) `price` is the limit
             if ts and (best is None or str(ts) > best["time"]):
                 best = {"time": str(ts), "price": px}
         return best
@@ -1333,6 +1432,10 @@ class RobinhoodBroker(Broker):
                 if abs(got) < abs(want) - 1e-9:                 # still resting (a cancelled order is not)
                     open_ = True
                     rest += max(0.0, want - got) * px if want > 0 else 0.0
+            # (r164, S6) a sale without an answer: not shown until its shares are gone, or 30 seconds after the error
+            if any(o.get("unsure") and o["side"] == "sell" and now.get(o["sym"], 0) - was.get(o["sym"], 0) > -o["qty"] + 1e-9
+                   for o in self._sent) and _t.time() - self._sent_at < SETTLE_MAX_S:
+                foreign = True
             tol = 0.5 * min(o["qty"] * o["px"] for o in self._sent)
             aside, free = abs(cash - (cash0 - moved - rest)), abs(cash - (cash0 - moved))
             if not foreign and min(aside, free) <= tol:
@@ -1388,14 +1491,28 @@ class RobinhoodBroker(Broker):
                 out[sym.upper()] = Position(q, _num(d, COST_KEYS) or 0.0)
         return out
 
-    def place_order(self, t, side, qty, limit, session="regular"):
+    takes_ref = True                                   # (r164, RULES.md O8) place_order sends the trader's own number
+
+    def sends_ref(self) -> bool:
+        """Does the order tool have a field for it?"""
+        return "ref_id" in json.dumps(self.schemas.get(self.tool.get("order")) or {})
+
+    def ref_optional(self) -> bool:
+        """Can an order go out without it?"""
+        return not any(isinstance(d.get("required"), list) and "ref_id" in d["required"]
+                       for d in _walk(self.schemas.get(self.tool.get("order")) or {}))
+
+    def place_order(self, t, side, qty, limit, session="regular", ref_id=None):
+        """ref_id: None = a new one; "" = the order carries none."""
         import time as _t
+        import uuid
+        ref_id = str(uuid.uuid4()) if ref_id is None else ref_id or None
         if not self._sent:                             # the account as it was before this order (None: not known)
             known = self._portfolio is not None and self._pf_time > 0 and self._raw_cash() is not None
             self._base = (self._raw_cash(), self._held()) if known else None
         try:
             data = self._rh(*self._args("order", symbol=t, side=side, qty=qty, limit=limit,
-                                        session=session))
+                                        session=session, ref=ref_id))
         except Throttled as e:
             return Result(False, message=f"throttled, will retry: {e}")
         except LoggedOut as e:                         # never sent: no rejection, same pick on the next loop
@@ -1404,8 +1521,8 @@ class RobinhoodBroker(Broker):
             return Result(False, message=str(e))
         except Exception as e:
             self._pf_time = 0.0                        # (r157) it may have reached Robinhood: read the account again
-            unknown = side == "buy" and not _refused(e)
-            if unknown:                                # (r162, RULES.md O6) its money is not free until that is known
+            unknown = not _refused(e) or _ref_used(str(e))
+            if unknown:                               # (r162, r164, RULES.md O6, S6) its money is not free until that is known
                 self._sent.append({"sym": t.upper(), "side": side, "qty": float(qty), "px": float(limit), "id": None,
                                    "cancelled": False, "unsure": True})
                 self._sent_at, self._settled = _t.time(), False

@@ -1133,6 +1133,9 @@ def cmd_dashboard():
             if _p.get("unsure"):                      # (r162, RULES.md O6)
                 print(f"  !! ORDER NOT CONFIRMED: buy {_s} x{_p.get('qty')}, no answer from Robinhood; still looking. "
                       "Check it in the Robinhood app.")
+            if (_p.get("selling") or {}).get("unsure"):       # (r164, RULES.md O7)
+                print(f"  !! ORDER NOT CONFIRMED: sale of {_s}, {_p['selling'].get('qty')} shares, no answer from Robinhood; "
+                      "still looking. Check it in the Robinhood app.")
         try:
             _g = json.loads((_lm.STATE_FILE.parent / "guard.json").read_text())
             if _g.get("halted") or _g.get("day_halted"):
@@ -1159,7 +1162,8 @@ def cmd_dashboard():
                 trades_today += 1
             if r.get("event", "").startswith("TRADE") and r.get("ts", "").startswith(st.get("day", "x")):
                 pnl_today += r.get("pnl") or 0
-            if r.get("event", "") in ("ORDER sent", "ORDER FAILED", "ORDER UNANSWERED", "order_unconfirmed", "TRADE closed", "ORDER_REJECTED",
+            if r.get("event", "") in ("ORDER sent", "ORDER FAILED", "ORDER UNANSWERED", "order_unconfirmed", "sale_missed",
+                                      "state_unreadable", "state_not_saved", "TRADE closed", "ORDER_REJECTED",
                                       "DRAWDOWN_LIMIT", "loss_limit_hit", "SESSION_DROPPED", "usage_limit"):
                 last_events.append(r)
     if learn:
