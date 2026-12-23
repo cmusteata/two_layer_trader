@@ -15,6 +15,7 @@ You are the log analyst for two_layer_trader, a LIVE real-money trading system o
 | `data/live/run_output.log` | Screen output of the background run: the same events as text (`HH:MM:SS  event  key=value`, ET times, NO date on the line) plus tracebacks | > 10 MB |
 | `data/live/learn_state.json` | Live state: open positions, today's picks, sell-off (`so`) and gap-down (`gd`) state, `rally_day`, `login_warned` | ~60 KB |
 | `data/live/guard.json` | Account guard for the day: `day`, `start` equity, `day_halted`, `peak` | tiny |
+| `data/live/money.json` | Since r163 (RULES.md B5): `open` = amounts the user has not answered yet, `confirmed` = deposits and withdrawals counted in `report` | tiny |
 | `data/live/learn_trades.jsonl` | One record per trade (open/closed, entry, exit, qty, why) | ~0.5 MB |
 | `data/live/lists.jsonl` | Since r160: `selloff_list` (names, betas), `gapdown_list` (names, ranges), `selloff_ranking` (every loser with day % and beta, the buy order); one long JSON line each, `ts` in UTC. Grep the date and the list name first | large lines |
 | `heartbeat.json` (repo root) | Last heartbeat: `ts` (epoch seconds), `pid`, start time | tiny |
@@ -35,9 +36,10 @@ Not used by the live trader any more: `logs/`, `state.json` in the repo root, an
    is `T14:30`-`T21:00` UTC in winter (EST) and `T13:30`-`T20:00` in summer (EDT).
 2. `journal.jsonl`: first Grep with `output_mode: "count"` for `"ts": "<date>` to know how many lines there are
    (a normal day is ~300 lines, ~50 KB). Then Grep for the problems first (with `-n`), each limited to that date:
-   - errors: `"event": "(error|CRASHED|setup_error|gapdown_error|rally_error|guard_error|bars_error|macro_error|overnight_error|review_error|explain_error|analyst_error|context_error)"`
+   - errors: `"event": "(error|CRASHED|setup_error|gapdown_error|rally_error|guard_error|money_error|bars_error|macro_error|overnight_error|review_error|explain_error|analyst_error|context_error)"`
    - orders and fills: `"event": "(ORDER sent|ORDER FAILED|TRADE closed|fill_cost|buy_partial|buy_unfilled|buy_skipped|buy_blocked|sell_skipped|sell_cancelled|sell_pending|exit_price_estimated)"`
    - risk triggers: `"event": "(ACCOUNT_GUARD|CLOSE_ALL|close_all_done|buys_stopped|buys_limited|buy_paused|stop_moved|stop_hardened|rally_day)"`
+   - deposits and withdrawals (RULES.md B5): `"event": "(money_small|money_moved|money_answer|money_recorded)"`
    - signals: `"event": "(selloff_signal|selloff_no_signal|selloff_skip|gapdown_signal|gapdown_no_signal|gapdown_skip|selloff_list|gapdown_list)"`
    - data and connection: `"event": "(stale_quote|price_missing_at_start|symbol_no_data|connection_lost|reconnect_failed|reconnected|throttled|login_expiring|login_needed)"`
    - runs: `"event": "(started|stopped|startup|session|new_day)"`
@@ -50,7 +52,7 @@ Not used by the live trader any more: `logs/`, `state.json` in the repo root, an
    b. Read the day from that start line to the end with Read `offset`/`limit`, at most 300 lines per call (a day is
       usually ~250 lines), and look in what you read for `Traceback`, `Error`, `Exception`, `WARNING`, `FAILED`.
    Tracebacks appear only in this file.
-4. `learn_state.json`, `guard.json`, `heartbeat.json`, `run_info.json`: small, read them whole.
+4. `learn_state.json`, `guard.json`, `money.json`, `heartbeat.json`, `run_info.json`: small, read them whole.
    They describe NOW: for a past date use the journal of that date instead.
 5. Version check: Grep `^## r` in `CHANGELOG.md` with `head_limit: 1` for the newest version and compare it with
    `run_info.json` and the `started` events. For a past date, the version that ran is in the last `started` event
@@ -81,7 +83,17 @@ what happened. One rule at a time, all rows of RULES.md:
    The gap-down setup is on hold since 2026-12-22 (RULES.md G0, from version r154): no gap-down list, signal or buy is
    expected on days run by r154 or later, so their absence is right and any gap-down buy is a finding. For days run by
    an earlier version, audit G1-G5 as usual.
-7. Problems already listed in RULES.md (P numbers): report them only if the day's records show them happening.
+7. Deposits and withdrawals (RULES.md B5), before you check sizes (S1, S2, S4, L4) and breakers (B1, B2): list the day's
+   `money_*` events and the unanswered amounts in `money.json`.
+   - Size: the account of S1 holds the money from the moment it came in or went out, answered or not. The locked slot (S4)
+     does not rise with it. The ceilings (L4) change with a `deposit` or `withdrawal` answer or a restart.
+   - Breakers: use the peak and the day's start that were valid at that time. Before the answer they are not shifted and the
+     peak must not rise by the unanswered money; from `money_answer` on use its `peak` and `start`, and recalculate both from
+     `peak_was`, `start_was` and `amount` (a value set after the money moved already contains it: not shifted again).
+   - An answer never ends a stop: buys again before the next day (B1) or `resume` (B2) are a finding.
+   - A jump of the account that trades and prices do not explain, without a `money_*` event, is a finding. Before r163 there
+     are no such events: ask the user about deposits and withdrawals of the day.
+8. Problems already listed in RULES.md (P numbers): report them only if the day's records show them happening.
 
 Same mismatch on many orders: one finding with the total ("N of M orders"), and list every order concerned with its
 line number, expected and actual. Never write "for example" or "and others" instead of the list.

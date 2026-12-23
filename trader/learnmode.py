@@ -21,6 +21,7 @@ import time
 
 from .brokers import AccountUnknown
 from .common import DATA, current_session, log, now, read_json, record, round_px, scale_limits, write_json
+from . import money as MN
 from . import playbook as PB
 from . import gapdown as GD
 from . import selloff as SO
@@ -1155,13 +1156,17 @@ class LearnTrader:
         if not eq:
             return True
         gf = GUARD_FILE()
+        hold = MN.check(self, gf)                      # (r163, RULES.md B5) unanswered money in the account; None: not known now
         g = read_json(gf, {}) or {}
         day_ = self.et_now().date().isoformat()
         changed = False
         if g.get("day") != day_:
             g.update({"day": day_, "start": round(eq, 2), "day_halted": False}); changed = True
-        if not g.get("peak") or eq > g["peak"]:
-            g["peak"] = round(eq, 2); changed = True
+            MN.mark(self, "start")                     # the whole account: an answer must not shift it by that money again
+        if not g.get("peak") or (hold is not None and eq - hold > g["peak"]):
+            g["peak"] = round(eq - (hold or 0), 2); changed = True
+            if not hold:
+                MN.mark(self, "peak")
         breach = ((not g.get("halted") and eq <= g["peak"] * (1 - GUARD_PEAK_PCT / 100))
                   or (not g.get("day_halted") and eq <= g["start"] * (1 - GUARD_DAY_PCT / 100)))
         if not breach:

@@ -6033,6 +6033,728 @@ def r162_record_tests():
     check("(r162, S7) the first account reply at a start has no cash figure: read again, up to 4 times", got == [5.0, "unknown"], str(got))
 
 
+class _Money:
+    """(r163) A pretend account on _Shop (the real Robinhood adapter and trader, virtual clock). Tuesday 12-15, 10:00; the guard
+    state is set by the case and one normal reading is made. A "reading" is one guard check of the running trader."""
+    DAY = "2026-12-15"
+
+    def __init__(self, base, cash=6000.0, held=0, peak=6000.0, start=None, pct=None, read=True):
+        sh = self.sh = _Shop(base, cash=cash)
+        self.clean()
+        LM = sh.LM
+        sh.px["L1"] = 100.0
+        if held:                                                   # shares the trader bought at 100 the day before
+            self.record("L1", held)
+        LM.write_json(LM.GUARD_FILE(), {"day": self.DAY, "start": float(cash + 100 * held if start is None else start),
+                                        "peak": float(peak), "day_halted": False})
+        if pct:
+            sh.cfg["management"].update(max_position_pct=pct[0], max_total_pct=pct[1])
+        sh.at(10, 0)
+        sh.start()
+        self.n0 = len(self.journal_lines())
+        if pct:
+            from .common import scale_limits
+            scale_limits(sh.cfg, cash + 100 * held)
+        if read:
+            self.read()
+
+    # -- files and records
+    @staticmethod
+    def files():
+        from . import learnmode as LM
+        d = LM.STATE_FILE.parent
+        return d / "money.json", d / "money_answer.json"
+
+    def clean(self):
+        for f in self.files():
+            f.unlink(missing_ok=True)
+
+    @staticmethod
+    def module():
+        try:
+            from . import money
+            return money
+        except ImportError:
+            return None
+
+    @staticmethod
+    def journal_lines():
+        from .common import JOURNAL
+        return JOURNAL.read_text(errors="replace").splitlines() if JOURNAL.exists() else []
+
+    def events(self, name):
+        return [json.loads(x) for x in self.journal_lines()[self.n0:] if f'"event": "{name}"' in x]
+
+    def record(self, sym, qty):
+        t = self.sh.t
+        self.sh.pos[sym] = qty
+        t.state["positions"][sym] = {"qty": qty, "entry": 100.0, "at": self.sh.now - 86400, "id": f"{sym}-r163", "kind": "selloff",
+                                     "ekind": "selloff", "filled": True, "high": 100.0, "stop": 50.0, "spy_entry": 594.0,
+                                     "entry_context": {"features": {}, "levels": {}}}
+        t._save()
+
+    # -- the account
+    def money(self, x):
+        self.sh.cash += x
+        return self
+
+    def buys(self, qty):
+        """The trader's own buy of L1 at 100, as it reaches the account and the records."""
+        self.sh.cash -= 100 * qty
+        self.record("L1", qty)
+        return self.read(60)
+
+    def read(self, after=0):
+        sh = self.sh
+        sh.now += after
+        with sh.quiet():
+            sh.t._px = dict(sh.px)
+            self.ok = sh.t._guard_ok()
+        return self
+
+    def twice(self):
+        """Seen again after more than 60 s."""
+        return self.read(60).read(65)
+
+    def ask(self):
+        """'Asked': three readings over more than 5 minutes."""
+        return self.read(60).read(150).read(170)
+
+    def answer(self, kind, *more):
+        """The user's answer, then the running trader's next guard check."""
+        self.say(kind, *more)
+        return self.read(60)
+
+    def say(self, *words):
+        m = self.module()
+        if not m:
+            return None
+        with self.sh.quiet():
+            return m.command(list(words))
+
+    def questions(self):
+        m = self.module()
+        return [round(float(q["amount"]), 2) for q in (m.load() or {}).get("open", [])] if m else []
+
+    def guard(self):
+        return self.sh.LM.read_json(self.sh.LM.GUARD_FILE(), {}) or {}
+
+    def ps(self):
+        g = self.guard()
+        return g.get("peak"), g.get("start")
+
+    def stops(self):
+        """(day stop, peak stop)"""
+        g = self.guard()
+        return bool(g.get("day_halted")), bool(g.get("halted"))
+
+    def want(self, px):
+        with self.sh.quiet():
+            return self.sh.t._setup_want(px)[0]
+
+    def limits(self):
+        L = self.sh.t.cfg["limits"]
+        return L["max_position_usd"], L["max_total_usd"]
+
+
+def _cli(*words):
+    """main() of `python -m trader ...` itself, in the test's own folder. Returns what it printed."""
+    import contextlib
+    import io
+    from . import __main__ as M
+    old = M._ensure_packages, M.active_symbol, sys_argv(), dict(os.environ)
+    out = io.StringIO()
+    try:
+        M._ensure_packages, M.active_symbol = (lambda: None), (lambda: "SPY")
+        sys_argv(["trader", *words])
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                M.main()
+            except SystemExit:
+                pass
+    finally:
+        M._ensure_packages, M.active_symbol = old[:2]
+        sys_argv(old[2])
+        os.environ.clear()
+        os.environ.update(old[3])
+    return out.getvalue()
+
+
+def _dashboard():
+    """What the bare `python -m trader` prints for a learning-mode trader."""
+    import contextlib
+    import io
+    from . import __main__ as M
+    from .common import ROOT
+    f = ROOT / "run_info.json"
+    old = f.read_bytes() if f.exists() else None
+    out = io.StringIO()
+    try:
+        f.write_text(json.dumps({"learn": True, "mode": "live", "engine": "claude_code", "sessions": ["regular"]}))
+        with contextlib.redirect_stdout(out):
+            M.cmd_dashboard()
+    finally:
+        if old is None:
+            f.unlink(missing_ok=True)
+        else:
+            f.write_bytes(old)
+    return out.getvalue()
+
+
+def _report(lines, acct):
+    """`report` on an order log holding only these records and the build's own money records."""
+    import contextlib
+    import io
+    from . import __main__ as M
+    from .common import JOURNAL
+    JOURNAL.parent.mkdir(parents=True, exist_ok=True)
+    old = JOURNAL.read_bytes() if JOURNAL.exists() else None
+    own = [x for x in _Money.journal_lines()[acct.n0:] if '"event": "money_' in x]
+    out = io.StringIO()
+    try:
+        JOURNAL.write_text("".join(x + "\n" for x in [json.dumps(r) for r in lines] + own))
+        with contextlib.redirect_stdout(out):
+            M.cmd_report()
+    finally:
+        if old is None:
+            JOURNAL.unlink(missing_ok=True)
+        else:
+            JOURNAL.write_bytes(old)
+    return out.getvalue()
+
+
+def r163_tests(base):
+    """(r163) RULES.md B5 (money no trade explains), with B1, B2, B3, L1, L4, S1, S4, S5, S6, S7. Cases: the user approved
+    cases.json of build r163-deposits; every expected value is worked out by hand from the rule's text."""
+    import re
+    print(chr(10) + "Deposits and withdrawals (r163):")
+    made = []
+
+    def acct(**k):
+        made.append(_Money(base, **k))
+        return made[-1]
+
+    def case(cid, name, fn, rule="B5"):
+        try:
+            ok, detail = fn()
+        except Exception as e:
+            ok, detail = False, repr(e)[:200]
+        check(f"(r163) [{cid}] {name} ({rule})", ok, str(detail))
+
+    def came_in():
+        """C1: 6,000; at 13:00 1,000 comes in; asked."""
+        a = acct()
+        a.sh.at(13, 0)
+        a.money(1000)
+        return a.ask()
+
+    def c1():
+        a = acct()
+        a.sh.at(13, 0)
+        a.money(1000)
+        seen = [a.read(s_).ps() + a.stops() for s_ in (60, 150, 170)]
+        return (seen == [(6000, 6000, False, False)] * 3 and a.questions() == [1000.0] and a.ok,
+                (seen, a.questions(), a.ok))
+    case("C1", "1,000 comes in, no answer: peak and day's start stay 6,000 from the first reading, one question, no stop", c1)
+
+    def c2():
+        a = came_in()
+        q = a.questions()
+        a.answer("deposit")
+        return (q == [1000.0] and a.ps() == (7000, 7000) and a.questions() == [], (q, a.ps(), a.questions()))
+    case("C2", "answer deposit: peak and day's start 7,000, no open question", c2)
+
+    def c2b():
+        a = came_in()
+        with a.sh.quiet():
+            _cli("money", "deposit")
+        a.read(60)
+        return (a.ps() == (7000, 7000) and a.questions() == [], (a.ps(), a.questions()))
+    case("C2", "the answer typed as `python -m trader money deposit` is applied by the running trader", c2b)
+
+    def c3():
+        a = came_in().answer("deposit").buys(10)
+        s0 = a.ps()
+        a.sh.px["L1"] = 52.0                                                  # 6,000 cash + 520 = 6,520
+        a.twice()
+        x = (a.ok, a.stops())
+        a.sh.px["L1"] = 50.0                                                  # 6,500, under 7,000 x 0.93 = 6,510
+        a.twice()
+        y = (a.ok, a.stops())
+        return (s0 == (7000, 7000) and x == (True, (False, False)) and y == (False, (True, False)), (s0, x, y))
+    case("C3", "after the deposit: 6,520 no stop; 6,500 the day stop, no peak stop", c3, "B5, B1, B3")
+
+    def overnight():
+        a = acct()
+        a.money(1000)
+        a.sh.at(10, 0, day=16)
+        return a
+
+    def c4():
+        a = overnight().ask()
+        before, q = a.ps(), a.questions()
+        a.answer("deposit")
+        return (before == (6000, 7000) and q == [1000.0] and a.ps() == (7000, 7000) and a.questions() == [],
+                (before, q, a.ps()))
+    case("C4", "money in overnight: day's start 7,000 before the answer, after deposit peak 7,000 and start still 7,000", c4)
+
+    def c5():
+        a = came_in()
+        q = a.questions()
+        a.sh.at(10, 0, day=16)
+        a.read()
+        a.answer("deposit")
+        return (q == [1000.0] and a.ps() == (7000, 7000) and a.questions() == [], (q, a.ps()))
+    case("C5", "asked Tuesday, deposit on Wednesday: peak 7,000, day's start 7,000 (not 8,000)", c5)
+
+    def c6():
+        a = acct(cash=5200, peak=6000)
+        a.sh.at(13, 0)
+        a.money(1000).ask()
+        a.answer("deposit")
+        after = a.ps()
+        a.sh.at(10, 0, day=16)
+        a.read()
+        nxt = a.ps()
+        a.buys(10)
+        a.sh.px["L1"] = 74.0                                                  # 5,200 cash + 740 = 5,940
+        a.twice()
+        return (after == (7000, 6200) and nxt == (7000, 6200) and a.stops() == (False, True) and not a.ok,
+                (after, nxt, a.stops()))
+    case("C6", "peak 6,000, account 5,200, deposit 1,000: peak 7,000, start 6,200; next day at 5,940 peak stop, no day stop",
+         c6, "B5, B2")
+
+    def went_out():
+        a = acct()
+        a.sh.at(13, 0)
+        a.money(-1000).twice()
+        return a
+
+    def c7():
+        a = went_out()
+        return (not a.ok and a.stops() == (True, True) and a.ps() == (6000, 6000), (a.ok, a.stops(), a.ps()))
+    case("C7", "1,000 goes out, no answer: both breakers stop the buys, peak and day's start stay 6,000", c7, "B5, B1, B2, B3")
+
+    def c8():
+        a = went_out().read(150).read(150)
+        q = a.questions()
+        a.answer("withdrawal")
+        ans = (a.ps(), a.stops(), a.ok, a.questions())
+        a.sh.at(10, 0, day=16)
+        a.read()
+        nxt = (a.stops(), a.ok)
+        with a.sh.quiet():
+            _cli("resume")
+        a.read(60)
+        res = (a.ps(), a.stops(), a.ok)
+        return ((q, ans, nxt, res) == ([-1000.0], ((5000, 5000), (True, True), False, []), ((False, True), False),
+                                       ((5000, 5000), (False, False), True)), (q, ans, nxt, res))
+    case("C8", "answer withdrawal: 5,000 and 5,000, both stops stay; next day the peak stop only; `resume` allows buys", c8,
+         "B5, B1, B2")
+
+    def out_overnight():
+        a = acct()
+        a.money(-1000)
+        a.sh.at(10, 0, day=16)
+        a.read().read(65)
+        return a
+
+    def c9():
+        a = out_overnight()
+        return (not a.ok and a.stops() == (False, True) and a.ps() == (6000, 5000), (a.stops(), a.ps()))
+    case("C9", "1,000 goes out overnight: peak stop, no day stop; peak 6,000, day's start 5,000", c9, "B5, B2")
+
+    def c10():
+        a = out_overnight().read(150).read(150)
+        q = a.questions()
+        a.answer("withdrawal")
+        return (q == [-1000.0] and a.ps() == (5000, 5000) and a.stops() == (False, True) and a.questions() == [],
+                (q, a.ps(), a.stops()))
+    case("C10", "answer withdrawal next morning: peak 5,000, day's start 5,000 (not 4,000), peak stop stays", c10, "B5, B2")
+
+    def c11():
+        a = out_overnight().read(150).read(150)
+        q = a.questions()
+        with a.sh.quiet():
+            _cli("resume")
+        a.read(60)
+        re_ = a.ps()
+        a.answer("withdrawal")
+        return (q == [-1000.0] and re_ == (5000, 5000) and a.ps() == (5000, 5000) and a.questions() == [],
+                (q, re_, a.ps(), a.questions()))
+    case("C11", "`resume` before the answer: the new peak already contains the withdrawal, stays 5,000", c11, "B5, B2")
+
+    def c12():
+        a = acct()
+        a.sh.at(13, 0)
+        a.money(-300).ask()
+        q = a.questions()
+        a.answer("withdrawal")
+        after = a.ps()
+        a.buys(10)
+        a.sh.px["L1"] = 61.0                                                  # 4,700 cash + 610 = 5,310
+        a.twice()
+        x = (a.ok, a.stops())
+        a.sh.px["L1"] = 59.0                                                  # 5,290, under 5,700 x 0.93 = 5,301
+        a.twice()
+        y = (a.ok, a.stops())
+        return ((q, after, x, y) == ([-300.0], (5700, 5700), (True, (False, False)), (False, (True, False))),
+                (q, after, x, y))
+    case("C12", "withdrawal of 300: 5,700 for both; 5,310 no stop, 5,290 the day stop, no peak stop", c12, "B5, B1")
+
+    def out_and_up():
+        """C13: 5,500 cash + 5 shares at 100; 1,000 goes out, the shares rise to 120."""
+        a = acct(cash=5500, held=5)
+        a.money(-1000).read(60)
+        a.sh.px["L1"] = 120.0
+        return a.read(150).read(170)
+
+    def c13():
+        a = out_and_up()
+        return (a.ps()[0] == 6000, a.ps())
+    case("C13", "money out and then a gain, no answer: the peak stays 6,000 (money out never raises it)", c13)
+
+    def c14():
+        a = out_and_up()
+        q = a.questions()
+        a.answer("withdrawal").read(60)
+        return (q == [-1000.0] and a.ps()[0] == 5100, (q, a.ps()))
+    case("C14", "then answer withdrawal and one reading: peak 5,100 (5,000 and a new high)", c14)
+
+    def c15():
+        a = out_and_up()
+        q = a.questions()
+        a.answer("neither").read(60)
+        return (q == [-1000.0] and a.ps() == (6000, 6000) and a.questions() == [], (q, a.ps(), a.questions()))
+    case("C15", "answer neither: nothing shifted, peak and day's start 6,000, no open question", c15)
+
+    def in_and_up():
+        a = acct(cash=5500, held=5)
+        a.money(1000).read(60)
+        first = a.ps()[0]
+        a.sh.px["L1"] = 120.0
+        a.read(150).read(170)
+        return a, first
+
+    def c16():
+        a, first = in_and_up()
+        return (first == 6000 and a.ps()[0] == 6100, (first, a.ps()))
+    case("C16", "1,000 in and a gain of 100, no answer: the peak rises by 100 to 6,100, not by 1,100", c16)
+
+    def c17():
+        a, _f = in_and_up()
+        q = a.questions()
+        a.answer("deposit").read(60)
+        return (q == [1000.0] and a.ps() == (7100, 7000), (q, a.ps()))
+    case("C17", "then answer deposit: peak 7,100, day's start 7,000", c17)
+
+    def c18():
+        a, _f = in_and_up()
+        q = a.questions()
+        a.answer("neither").read(60)
+        return (q == [1000.0] and a.ps() == (7100, 6000) and a.questions() == [], (q, a.ps(), a.questions()))
+    case("C18", "then answer neither: it is a normal gain, peak 7,100, day's start 6,000", c18)
+
+    def c19():
+        a = acct(cash=5500, held=5)
+        a.money(1000).ask()
+        a.money(-400).ask()
+        a.sh.px["L1"] = 120.0
+        a.read(60)
+        return (a.questions() == [1000.0, -400.0] and a.ps()[0] == 6100, (a.questions(), a.ps()))
+    case("C19", "1,000 in, then 400 out, then a gain of 100: two questions (+1,000, -400), peak 6,100", c19)
+
+    def c20():
+        a = acct()
+        a.money(1000).ask()
+        a.money(500).ask()
+        q = a.questions()
+        a.answer("deposit")
+        one = (a.ps(), a.questions())
+        a.answer("deposit")
+        two = (a.ps(), a.questions())
+        return ((q, one, two) == ([1000.0, 500.0], ((7000, 7000), [500.0]), ((7500, 7500), [])), (q, one, two))
+    case("C20", "two amounts are answered one by one, oldest first: 7,000, then 7,500", c20)
+
+    def dividend(x):
+        a = acct()
+        a.money(x).ask()
+        return a
+
+    def c21():
+        a = dividend(20)
+        return (a.questions() == [] and a.ps() == (6020, 6000), (a.questions(), a.ps()))
+    case("C21", "a dividend of 20 (under 1%): no question, peak 6,020, day's start 6,000", c21)
+
+    def c22():
+        a = dividend(20)
+        got = [e.get("amount") for e in a.events("money_small")]
+        return (got == [20], got)
+    case("C22", "it is recorded once in the journal (money_small, 20)", c22)
+
+    def c23():
+        a = dividend(80)
+        q, p0 = a.questions(), a.ps()[0]
+        a.answer("neither").read(60)
+        return (q == [80.0] and p0 == 6000 and a.ps() == (6080, 6000) and a.questions() == [], (q, p0, a.ps()))
+    case("C23", "a dividend of 80 (over 1%) is asked about; after neither peak 6,080, day's start 6,000", c23)
+
+    class Listed(_Shop):
+        """An order by hand keeps its own fill price in Robinhood's list."""
+        def call(self, name, args):
+            r = super().call(name, args)
+            if name == "get_equity_orders":
+                for row in r["data"]["orders"]:
+                    avg = next((o.get("avg") for o in self.orders if o["id"] == row["id"]), None)
+                    if avg:
+                        row["average_price"] = str(avg)
+            return r
+
+    def by_hand(a, side, px):
+        sh = a.sh
+        sh.__class__ = Listed
+        q = 3 if side == "buy" else -3
+        sh.cash -= q * px
+        sh.pos["L1"] = sh.pos.get("L1", 0) + q
+        sh.orders.append({"id": f"hand-{side}-0001", "sym": "L1", "side": side, "q": 3.0, "px": px, "avg": px, "at": sh.now,
+                          "state": "filled", "got": 3.0, "by": "user"})
+
+    def hand_bought():
+        a = acct()
+        by_hand(a, "buy", 100.0)
+        a.sh.run((10, 10))
+        a.ask()
+        return a
+
+    def c24():
+        a = hand_bought()
+        eq = a.sh.t._trading_equity()
+        return (a.questions() == [] and a.ps()[0] == 6000 and a.stops() == (False, False) and a.ok and eq == 5700,
+                (a.questions(), a.ps(), a.stops(), eq))
+    case("C24", "3 shares bought by hand: explained, no question, peak 6,000, no stop (trading account 5,700)", c24, "B5, S5")
+
+    def c25():
+        a = hand_bought()
+        a.sh.px["L1"] = 110.0
+        by_hand(a, "sell", 110.0)
+        m = dt.datetime.fromtimestamp(a.sh.now, a.sh.ny)
+        a.sh.run((m.hour, m.minute + 20))
+        a.ask()
+        return (a.questions() == [] and a.ps()[0] == 6030, (a.questions(), a.ps()))
+    case("C25", "and sold by hand at 110: explained, no question, peak 6,030", c25, "B5, S5")
+
+    def c26():
+        a = acct(cash=5500, held=5)
+        a.sh.px["L1"] = 160.0
+        a.ask()
+        return (a.questions() == [] and a.ps()[0] == 6300, (a.questions(), a.ps()))
+    case("C26", "a price rise is not money: no question, peak 6,300", c26)
+
+    def c27():
+        a = acct(cash=5500, held=5)
+        a.sh.px["L1"] = 160.0
+        with a.sh.quiet():
+            a.sh.t._px = dict(a.sh.px)
+            a.sh.t._sell("L1", 160.0, "take profit", "regular")
+        a.ask()
+        return (a.sh.held() == {} and a.sh.cash == 6300 and a.questions() == [] and a.ps()[0] == 6300,
+                (a.sh.held(), a.sh.cash, a.questions(), a.ps()))
+    case("C27", "the trader's own sale at 160 explains the money: no question, peak 6,300", c27)
+
+    def c28():
+        a = acct()
+        sh, t0 = a.sh, None
+        with sh.quiet():
+            t0 = sh.now + 0.0
+            sh.no_cash = lambda n: ({"total_value": "1", "cash": "6000.0",
+                                     "buying_power": {"buying_power": "6000.0", "unleveraged_buying_power": "6000.0"},
+                                     "crypto_buying_power": {"buying_power": "0"}} if sh.now < t0 + 120 else None)
+            sh.t._px = dict(sh.px)
+            bought = sh.t._buy_now("L1", 100.0, "regular", "selloff", "test", None, None)
+        seen, asked_ = [], []
+        for after in (2, 18, 20, 30, 30, 30, 120, 150):
+            a.read(after)
+            seen.append(a.ps()[0])
+            asked_ += a.questions()
+        ok = bought and sh.held() == {"L1": 2} and a.module() is not None and seen == [6000] * 8 and asked_ == []
+        return (ok, (bought, sh.held(), seen, asked_))
+    case("C28", "new shares shown with the old cash for 2 minutes: peak 6,000 all the time, no question", c28, "B5, S6")
+
+    def c29():
+        a = acct()
+        a.money(1000).read(60)
+        seen = [a.ps()[0]]
+        a.money(-1000)
+        for after in (60, 150, 170, 150):
+            a.read(after)
+            seen.append(a.ps()[0])
+        return (seen == [6000] * 5 and a.questions() == [], (seen, a.questions()))
+    case("C29", "one account reply with 1,000 more, then normal again: peak 6,000 all the time, no question", c29)
+
+    def c30():
+        a = acct()
+        a.sh.no_cash = lambda n: {"total_value": "1", "buying_power": {"buying_power": "6000", "unleveraged_buying_power": "6000"},
+                                  "crypto_buying_power": {"buying_power": "0"}}
+        for _ in range(10):
+            a.read(60)
+        a.sh.no_cash = lambda n: None
+        a.ask()
+        return (a.questions() == [] and a.stops() == (False, False) and a.ps() == (6000, 6000) and a.ok,
+                (a.questions(), a.stops(), a.ps(), a.ok))
+    case("C30", "no cash figure for 10 minutes, then normal: no question, no stop, 6,000 and 6,000", c30, "B5, S7")
+
+    def c31():
+        a = acct()
+        sh = a.sh
+        sh.trouble = {"L1": "rests ok"}
+        with sh.quiet():
+            sh.t._px = dict(sh.px)
+            sh.t._buy_now("L1", 100.0, "regular", "selloff", "test", None, None)
+        resting = [o for o in sh.orders if o["state"] == "confirmed"]
+        a.money(1000)
+        seen, asked_ = [], []
+        for _ in range(7):                                                    # 7 minutes with the order open
+            a.read(60)
+            seen.append(a.ps()[0])
+            asked_ += a.questions()
+        with sh.quiet():
+            sh.fill(resting[0])
+            for _ in range(24):
+                sh.t.tick("regular", [])
+                sh.now += 5
+        a.ask()
+        ok = len(resting) == 1 and seen == [6000] * 7 and asked_ == [] and a.questions() == [1000.0] and a.ps()[0] == 6000
+        return (ok, (len(resting), seen, asked_, a.questions(), a.ps()))
+    case("C31", "a buy is open: no question, peak 6,000; once it is finished one question of exactly +1,000", c31)
+
+    def c32():
+        a = acct(cash=23000, peak=23000)
+        sh = a.sh
+        fill, done = sh.fill, []
+
+        def fill_then_money(o):
+            fill(o)
+            if not done:
+                done.append(1)
+                sh.cash += 1000
+        sh.fill = fill_then_money
+        sh.afternoon()
+        ok = (sh.held() == {s_: 10.0 for s_ in sh.five} and a.ps()[0] == 23000 and a.module() is not None)
+        return (ok, (sh.held(), a.ps()))
+    case("C32", "1,000 comes in after the first sell-off pick: 5 picks of 10 shares, peak 23,000", c32, "B5, L1, S4")
+
+    def c33():
+        a = acct()
+        a.money(1000).ask()
+        got = a.want(50.0)
+        return (got == 6, got)
+    case("C33", "no sell-off open, 1,000 in without an answer: a pick at 50 is 6 shares", c33, "B5, S1")
+
+    def c34():
+        a = acct(cash=5800, held=2)
+        first = a.want(50.0)                                                  # locks 6,000 / 23
+        a.money(1000).ask()
+        q = a.questions()
+        a.answer("deposit")
+        got = a.want(50.0)
+        return (first == 5 and q == [1000.0] and a.ps()[0] == 7000 and got == 5, (first, q, a.ps(), got))
+    case("C34", "deposit during a sell-off: peak 7,000, the pick stays locked at 5 shares (not 6)", c34, "B5, S4")
+
+    def c35():
+        a = acct(pct=(0.25, 0.50))
+        a.money(1000).ask()
+        before, q = a.limits(), a.questions()
+        a.answer("deposit")
+        return (q == [1000.0] and before == (1500, 3000) and a.limits() == (1750, 3500), (q, before, a.limits()))
+    case("C35", "order ceilings 1,500 / 3,000 before the answer, 1,750 / 3,500 after deposit", c35, "B5, L4")
+
+    def c36():
+        a = acct()
+        a.sh.at(19, 0)
+        a.money(1000)
+        a.sh.at(10, 0, day=16)
+        a.sh.start()
+        a.read().ask()
+        before = (a.questions(), a.ps())
+        a.answer("deposit")
+        return (before == ([1000.0], (6000, 7000)) and a.ps() == (7000, 7000), (before, a.ps()))
+    case("C36", "money in while the trader is stopped: asked next morning (peak 6,000, start 7,000), deposit: 7,000 and 7,000", c36)
+
+    def c37():
+        a = acct(cash=5900, peak=6000, start=5900, read=False)
+        a.read().ask()
+        return (a.questions() == [] and a.ps() == (6000, 5900), (a.questions(), a.ps()))
+    case("C37", "first start of this version: earlier money is never asked about; peak 6,000, day's start 5,900", c37)
+
+    def c38():
+        a = came_in()
+        a.sh.start()
+        a.read(60)
+        kept = a.questions()
+        a.answer("deposit")
+        one = (a.ps(), a.questions())
+        a.answer("deposit").read(60)
+        return ((kept, one) == ([1000.0], ((7000, 7000), [])) and a.ps() == (7000, 7000)
+                and len(a.events("money_answer")) == 1, (kept, one, a.ps(), len(a.events("money_answer"))))
+    case("C38", "the question survives a restart; the answer counts once, the same answer again changes nothing", c38)
+
+    def c39():
+        a = came_in()
+        a.answer("withdrawal").read(60)
+        return (a.module() is not None and a.questions() == [1000.0] and a.ps() == (6000, 6000)
+                and a.events("money_answer") == [], (a.questions(), a.ps()))
+    case("C39", "money that came in cannot be a withdrawal: refused, question open, 6,000 and 6,000", c39)
+
+    def c40():
+        a = came_in().answer("deposit").read(60)
+        got = [tuple(e.get(k) for k in ("kind", "amount", "peak_was", "peak", "start_was", "start"))
+               for e in a.events("money_answer")]
+        return (got == [("deposit", 1000, 6000, 7000, 6000, 7000)], got)
+    case("C40", "one journal record of the answer: deposit, 1,000, peak 6,000 to 7,000, start 6,000 to 7,000", c40)
+
+    def c41():
+        a = came_in()
+        plus = re.compile(r"\+\$?1,000|\$\+1,000")
+        find = lambda lines: [x for x in lines if plus.search(x)]
+        with a.sh.quiet():
+            lines = a.module().status_lines() if a.module() else []
+        shown = find(_dashboard().splitlines())
+        a.answer("deposit")
+        with a.sh.quiet():
+            gone = a.module().status_lines() if a.module() else []
+        after = find(_dashboard().splitlines())
+        one = find(lines)
+        ok = (len(one) == 1 and len(shown) == 1 and all(s_ in shown[0] for s_ in ("trader money", "deposit", "neither"))
+              and any(d_ in shown[0] for d_ in ("2026-12-15", "12-15", "12/15")) and find(gone) == [] and after == [])
+        return (ok, (lines, shown, gone, after))
+    case("C41", "`python -m trader` shows one line with +1,000, the day and the command; gone after the answer", c41)
+
+    log_ = [{"event": "new_day", "start_equity": 5000.0},
+            {"event": "TRADE closed", "trade": "A-1", "ticker": "A", "pnl": 240.0},
+            {"event": "TRADE closed", "trade": "B-1", "ticker": "B", "pnl": -124.8}]
+
+    def c42():
+        a = came_in().answer("deposit")
+        out = _report(log_, a)
+        want = (r"\$6,000\.00 -> \$6,115\.20 \(\+1\.92%", r"Max drawdown:\s+2\.00%", r"Realized P&L:\s+\$115\.20")
+        return (all(re.search(w_, out) for w_ in want), [x for x in out.splitlines() if "$" in x][-8:])
+    case("C42", "`report`: a deposit of 1,000 is added to the start: 6,000 to 6,115.20, +1.92%, drawdown 2.00%", c42)
+
+    def c43():
+        a = acct(pct=(0.25, 0.50))
+        a.say("record", "deposit", "500", "2026-12-01")
+        a.read(60).ask()
+        got = (a.ps(), a.limits(), a.questions())
+        out = _report(log_[:1], a)
+        return (got == ((6000, 6000), (1500, 3000), []) and "$5,500.00 ->" in out,
+                (got, [x for x in out.splitlines() if "Equity" in x]))
+    case("C43", "an old deposit recorded for `report` only: nothing shifted, no question; the report starts at 5,500", c43)
+
+    if made:
+        made[-1].sh.clean()
+        made[-1].clean()
+
+
 def sys_argv(new=None) -> list:
     import sys
     if new is not None:
@@ -6405,6 +7127,25 @@ def worked_example_tests(base):
         w.at("12-08", "10:09"); got = ["L1" in w.t.state["positions"]]; w.at("12-08", "10:11")
         ex("B4", "sold at 10:00 but still in the account list: not taken over at 10:09, taken over at 10:11", got + ["L1" in w.t.state["positions"]],
            [False, True])
+        money_files = [LM.STATE_FILE.parent / n_ for n_ in ("money.json", "money_answer.json")]
+        for f in money_files:
+            f.unlink(missing_ok=True)
+        try:
+            from . import money as MO
+        except ImportError:
+            MO = None                                              # (r163) without money.py: the example fails
+        w = World(cash=6000.0); write_json(LM.GUARD_FILE(), {"day": "2026-12-15", "start": 6000.0, "peak": 6000.0, "day_halted": False})
+        w.at("12-15", "10:00"); w.b.money = 7000.0; w.at("12-15", "13:00", "13:05", "13:10")
+        got = [[q_["amount"] for q_ in MO.load().get("open", [])] if MO else []]
+        if MO:
+            with contextlib.redirect_stdout(io.StringIO()):
+                MO.command(["deposit"])
+        w.at("12-15", "13:15")
+        g_ = read_json(LM.GUARD_FILE())
+        ex("B5", "[C2] 6,000, then 1,000 comes in: asked; answered deposit: peak and day's start 6,000 + 1,000 = 7,000",
+           got + [g_.get("peak"), g_.get("start")], [[1000.0], 7000.0, 7000.0])
+        for f in money_files:
+            f.unlink(missing_ok=True)
 
         # ---- hours
         w = World(); w.gappers(["G1"]); w.losers(five); w.spy(590.0).morning("12-08")
@@ -7090,6 +7831,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     r157_tests(base)
     r162_tests(base)
     r162_record_tests()
+    r163_tests(base)
     worked_example_tests(base)
     rally_tests()
     calendar_tests(base)

@@ -8,6 +8,7 @@ Everyday use:
   python -m trader watch     live feed of what it's doing (Ctrl+C stops watching, not trading)
   python -m trader why       why it did or didn't trade today (blockers, skipped setups, errors)
   python -m trader macro     market risk now: the right indicators for this time of day (--all: every indicator)
+  python -m trader money     deposits and withdrawals: open questions; answer with  money deposit | withdrawal | neither
   python -m trader mag7      the 7 largest stocks now: each one's move, the MAG7 score, news shocks today
 
 Everything else below is optional, for inspection or manual control:
@@ -24,7 +25,7 @@ import tempfile
 import threading
 import time
 
-COMMANDS = ("close", "shadowhold", "rallies", "stats", "start", "restart", "watch", "why", "show", "macro", "mag7", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
+COMMANDS = ("close", "shadowhold", "rallies", "stats", "start", "restart", "watch", "why", "show", "macro", "mag7", "money", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
 
 
 def get_broker(cfg, live):
@@ -363,7 +364,7 @@ def cmd_report():
     """Results from the order log: per trade (partial + final sale combined)."""
     import json
     from .common import JOURNAL, MODE, PEAK_FILE, read_json
-    trades, equity, api_cost, closes = {}, [], 0.0, []
+    trades, equity, api_cost, closes, since = {}, [], 0.0, [], ""
     if JOURNAL.exists():
         for line in JOURNAL.read_text(errors="replace").splitlines():
             try:
@@ -381,6 +382,7 @@ def cmd_report():
             elif r.get("event") == "api_cost":
                 api_cost += float(r.get("usd") or 0)
             elif r.get("event") in ("equity", "new_day") and (r.get("value") or r.get("start_equity")):
+                since = since if equity else str(r.get("ts") or "")[:10]
                 equity.append(float(r.get("value") or r.get("start_equity")))
     done = [t for t in trades.values() if t["closed"]]
     print(f"{MODE.upper()} results")
@@ -403,7 +405,9 @@ def cmd_report():
     if equity:
         # (r84) equity snapshots stopped when learning mode replaced the strategy mode (last one 11-06), so the
         # curve is the first snapshot + every closed trade's P&L in order (open positions not included)
-        start = equity[0]
+        from . import money
+        moved = money.moved_since(since)              # (r163, RULES.md B5) deposits are not profit: part of the start
+        start = equity[0] + moved
         curve = [start]
         for x in closes:
             curve.append(curve[-1] + x)
@@ -414,6 +418,8 @@ def cmd_report():
             mdd_usd = max(mdd_usd, peak - e)
         print(f"  Equity (realized): ${start:,.2f} -> ${curve[-1]:,.2f} "
               f"({(curve[-1] / start - 1) if start else 0:+.2%}; start + closed trades, open positions not included)")
+        if moved:
+            print(f"  Deposits less withdrawals since the first saved account value: ${moved:+,.2f} (in the start above)")
         print(f"  Max drawdown:      {mdd:.2%} (${mdd_usd:,.2f}, realized)")
     from . import usage
     from .common import load_config as _lc
@@ -1007,6 +1013,9 @@ def cmd_status_learning():
         held = (time.time() - p.get("at", time.time())) / 60
         print(f"  {sym:<6} {p.get('qty', 1)} @ {p.get('entry')}  held {held:.0f} min  stop {p.get('stop', '-')}"
               + ("  (selling)" if p.get("selling") else ""))
+    from . import money
+    for line in money.status_lines():                  # (r163, RULES.md B5)
+        print(line)
     picks = dict(st.get("picks") or {})
     if st.get("pick"):
         picks.setdefault(st["pick"].get("symbol"), st["pick"])
@@ -1131,6 +1140,9 @@ def cmd_dashboard():
                                                if _g.get("halted") else "7% down today - no setup buys until tomorrow"))
         except (OSError, ValueError):
             pass
+        from . import money
+        for line in money.status_lines():              # (r163, RULES.md B5)
+            print("  " + line)
     else:
         print(f"Stocks:   {sym}      market session now: {current_session() or 'closed'}")
         from . import activity as _act
@@ -1899,6 +1911,11 @@ def main():
         return
     if argv[0] == "why":
         cmd_why()
+        return
+    if argv[0] == "money":                              # (r163, RULES.md B5) deposits and withdrawals
+        os.environ["TRADER_MODE"] = "live"
+        from . import money
+        print(money.command(argv[1:]))
         return
     if argv[0] == "mag7":
         os.environ["TRADER_MODE"] = "live"
