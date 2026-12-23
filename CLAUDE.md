@@ -1,6 +1,7 @@
 # Instructions for Claude Code in this repository
 
-This is a LIVE trading system (Robinhood agentic account, real money). Read HANDOFF.md first.
+This is a LIVE trading system (Robinhood agentic account, real money). A new session reads HANDOFF.md first, all of it, then
+`../PLAN.md` if it plans or leads work. RULES.md: only the rows it needs. Older texts are records: `tools/records.py find`, never read whole.
 
 ## Working agreement
 - (User, 2026-12-22) Keep replies short.
@@ -12,7 +13,7 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
   research is removed (r116). Base changes on data (bar replays, live fills), not on one session.
 - (User, 2026-12-22; first written by Claude, 2026-11-16) A live rule changes only if the new rule beats the current one
   in a paired test on the same days with t >= 2 (and both halves agree), unless I decide otherwise; then mark the rule
-  unproven in RULES.md. Weaker results are logged in HANDOFF.md as "unproven" and re-tested when more data exists. A live
+  unproven in RULES.md. Weaker results are logged as a record (evidence, "unproven") and re-tested when more data exists. A live
   day can suggest a test, never decide it.
 - (User, 2026-12-22) Batch small related fixes into one build, not unrelated ones.
 - (User, 2026-12-22) Self-tests must never call live services (Robinhood, Yahoo): inject fakes (e.g. `overnight_reader`,
@@ -35,6 +36,7 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
 - (User, 2026-12-23) Never run `tools/release.py main` yourself: only I do, in a terminal window. Enforced by deny rules.
 - (User, 2026-12-10; until now only in a memory note) Any new setup or pick list that holds overnight takes only stocks that
   Robinhood trades 24 hours. For the sell-off this is RULES.md E3.
+- (User, 2026-11-16; until now only in HANDOFF.md) The number of slots (RULES.md S1) is chosen again each time a strategy is added.
 
 - (User, 2026-12-22) RULES.md is the reference for every live rule. A build that changes a live rule updates RULES.md in
   the same commit. No test's expected value is changed without naming the rule (RULES.md ID) that justifies it. RULES.md
@@ -55,9 +57,9 @@ scripts run with `../../two_layer_trader/.venv/Scripts/python.exe`.
 4. Add a short entry at the top of CHANGELOG.md (version, date, what changed and why).
 5. Update HANDOFF.md (and CLAUDE.md when the working agreement or routine changes) so they describe the
    system as it now is. Do not only append lines: rewrite
-   "Current state" (latest numbers from `python -m trader` / `why`), "Open items" (numbered in
-   order, remove closed ones) and any rule text your change makes outdated. Keep it concise;
-   it is used to start new conversations.
+   "Current state" (latest numbers from `python -m trader` / `why`), "Open items" (remove closed
+   ones, the others keep their numbers) and any rule text your change makes outdated. Keep it concise;
+   it is used to start new conversations. It and CHANGELOG.md stay under 10,000 bytes: what goes out gets a record first.
 6. Commit message (`rNN: <summary>`) in `../reports/<name>/message.txt`, `git add -A`, then `tools/gate.py`: the full suite on the old
    and the new code. It must say PASS.
 7. `tools/audit.py`. It must say PASS too. After a FAIL: fix it, then steps 6 and 7 again.
