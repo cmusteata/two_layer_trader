@@ -1,12 +1,13 @@
 # Two-Layer Trader: Handoff (version 2026.12.23-r164)
 
-Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
+Updated after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
 ## Working agreement
 See CLAUDE.md: short replies; bug fixes that restore a written rule may ship, any change to a rule waits for the user (2026-12-22); since r99 trade only setups with a tested edge, regular hours only (user, 2026-11-12); small related fixes in one build; tests before every commit; never place/cancel orders; never start/stop/restart/pause/resume/close the trader or touch its control files: the user runs `! python -m trader restart` after a build (deny rules in .claude/settings.json, 2026-12-21; agents in .claude/agents/: tester, builder, auditor, log-analyst). RULES.md (2026-12-22): one row per live rule with its research, code, test and check from the records, plus the open problems (P numbers); the log-analyst audits each day against it.
 Build tools (2026-12-22, proved with planted cheats; routine in CLAUDE.md, the same as in builder.md: nobody commits, tags or pushes by hand): agents `builder` and `tester`; `tools/gate.py` (new tests on old and new code); `tools/audit.py` (the only way to start an audit: agent `auditor` in a separate session on the Pro login, which can read the clone and the report folder and write only its audit file); `tools/release.py` (dev after a gate and audit PASS; main, tag and live folder only by the user in a terminal, blocked for Claude by a deny rule). `task.md` replaces `cases.json` in a build without trading code.
-`tools/keep.py`: `cost` adds a line to `../agent_costs.csv` (audit.py does it by itself), `backup` copies PLAN.md and that file to `two_layer_trader_backup` in OneDrive. It deletes old copies only after the user has made `delete_ok.txt` there.
-Updating: Claude Code works in a separate clone, never in the live folder (user, 2026-12-22); the user restarts the trader with:
+`tools/keep.py`: `cost` adds a line to `../agent_costs.csv` (audit.py does), `backup` copies PLAN.md, that file and `../records` to `two_layer_trader_backup` in OneDrive; old copies go only after the user has made `delete_ok.txt` there.
+`tools/records.py` (how: its docstring): old texts in `../records`; `check` must be ok.
+Updating: Claude Code works in a separate clone, never in the live folder (user, 2026-12-22); the user restarts with:
 `python -m trader restart` (r76; `go` was renamed: `start`, `restart`, `stop`).
 
 ## Environment
@@ -109,7 +110,7 @@ Bug fixes that restore a written rule may ship; any change to a rule waits for t
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-12-23; r163 live, r164 built, live once the user releases it and restarts)
+## Current state (2026-12-23; r164 live since 16:49)
 - r164: orders, restarts, state file (P17 to P22 closed; RULES.md O5 to O9, X11, L4, L5, S6, X9). For the next builder:
   - Every order: `_new_order` (own `ref_id`, never sent twice) -> `_save` -> `_send`. A buy's position is saved before the order goes out and taken back if it was refused. `state["orders"]` = own orders of 7 days (`guess` = its number was found by the second way: it finds the order again at every later reading, but says nothing about the `ref_id`).
   - Does Robinhood keep the `ref_id`? `state["ref_kept"]`, set only by `_ref_seen` from the order list: missing = not known (second way counts), True = kept, False = not kept, which wins for good. It is checked in every lookup (`_find`, `_status`); if it is not known, `_check_ref` reads the list at the end of a loop, never while buys or sales are under way, and again after 1, 2, 4 ... minutes (at most an hour) if the list is not readable. A mismatch is seen only when one of our numbers is read: once "kept" is saved, answered buys are not read again just for that.

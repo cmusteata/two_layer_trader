@@ -2,8 +2,9 @@
 
   python tools/gate.py        on the build branch, with everything staged (git add -A)
 
-Three runs of the whole suite, in temporary copies with the example settings: old code with its own tests, old code with the new
-tests, new code with the new tests. Every new check carries its case in its name, such as [C1], from ../reports/<build>/cases.json:
+First the check of the records and the file sizes (records.py). Then three runs of the whole suite, in temporary copies with the example
+settings: old code with its own tests, old code with the new tests, new code with the new tests. Then the 16 replays on the new code.
+Every new check carries its case in its name, such as [C1], from ../reports/<build>/cases.json:
 [{"id": "C1", "rule": "O6", "type": "bug" or "guard", "inputs": ..., "calculation": ..., "expected": ...}, ...]
 bug: fails on the old code, passes on the new. guard: passes on both. "replaces": [names] in a case lists old checks that an approved
 rule change removes. A build without cases has a task.md there instead. Writes gate.json and diff.patch next to it.
@@ -11,6 +12,9 @@ rule change removes. A build without cases has a task.md there instead. Writes g
 import hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import records
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT.parent
@@ -150,16 +154,21 @@ def main():
     cases, this = json.loads(f.read_text(encoding="utf-8")) if f.exists() else [], diff_id(base, tree)
     (out / "gate.json").unlink(missing_ok=True)
     (out / "diff.patch").write_bytes(git("diff", "--binary", base, tree, raw=True))
+    folder_bad, size_bad, _ = records.check()
     with tempfile.TemporaryDirectory(prefix="gate_", ignore_cleanup_errors=True) as t:
         a, b, c = (export(ref, Path(t) / n) for ref, n in ((base, "before"), (base, "old"), (tree, "new")))
         (b / "trader/selftest.py").write_bytes((c / "trader/selftest.py").read_bytes())
         with ThreadPoolExecutor(3) as ex:
             runs = list(ex.map(suite, (a, b, c)))
+        odd = replays(c)
     bad, rows = compare(cases, *runs)
+    bad = [f"records: {x}" for x in folder_bad + size_bad] + [f"replay: {x}" for x in odd] + bad
     res = {"id": this, "verdict": "FAIL" if bad else "PASS", "problems": bad, "new_checks": rows,
-           "checks": {"before": len(runs[0]["checks"]), "new": len(runs[2]["checks"])}, "crashed_on_old_code": runs[1]["crashed"]}
+           "checks": {"before": len(runs[0]["checks"]), "new": len(runs[2]["checks"])}, "replays": odd or "16 of 16 good",
+           "crashed_on_old_code": runs[1]["crashed"]}
     (out / "gate.json").write_text(json.dumps(res, indent=1, ensure_ascii=False), encoding="utf-8")
-    print(f"GATE {res['verdict']} {this}  {res['checks']}  new checks: {len(rows)}  {out / 'gate.json'}", *bad[:20], sep="\n")
+    print(f"GATE {res['verdict']} {this}  {res['checks']}  new checks: {len(rows)}",
+          f"replays: {'BAD' if odd else '16 of 16 good'}  {out / 'gate.json'}", *bad[:20], sep="\n")
     return 1 if bad else 0
 
 

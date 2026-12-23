@@ -1,7 +1,8 @@
 """release.py: commits, merges and pushes a build (no AI). It never starts, stops or restarts the trader.
 
   python tools/release.py dev     on the build branch, everything staged, message in ../reports/<build>/message.txt
-                                  needs: gate PASS and audit PASS (audit.py) for exactly this diff, the full suite, the replays
+                                  needs: gate PASS and audit PASS (audit.py) for exactly this diff, the full suite, the replays,
+                                  and no fault in the records and file sizes (records.py check; for a rollback only printed)
   python tools/release.py main    USER ONLY, in a terminal window: dev -> main, tag, push, live folder. Asks for a typed yes.
 
 Without gate and audit go only: text (.md files, not RULES.md), and trader/ (with its RULES.md) exactly as in a released version.
@@ -13,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate as G
+import records
 from gate import git
 
 LIVE, LOCK = G.WORK.parent / "two_layer_trader", G.WORK / "lock/tools/lock.py"
@@ -76,6 +78,14 @@ def tests(ref, with_replays):
     print(f"suite: {len(s['checks'])} checks passed" + (", replays passed" if with_replays else ""))
 
 
+def records_good(only_print):
+    folder, sizes, _ = records.check()
+    bad = "\n".join(folder + sizes)
+    if bad and not only_print:
+        stop("records.py check:\n" + bad)
+    print(f"records.py check, not good, but a rollback goes on:\n{bad}" if bad else "records: ok")
+
+
 def synced():
     git("fetch", "-q", "origin")
     if rev("dev") != rev("origin/dev"):
@@ -109,6 +119,7 @@ def to_dev():
     else:
         print("no audit needed: text, or the code of a released version")
     back = any(f.startswith("trader/") for f in changed(base, tree)) and released_code(tree)
+    records_good(back)
     tests(tree, not back)                          # an older version doesn't know the newer replays
     git("commit", "-q", "-F", str(msg))
     if rev("HEAD^{tree}") != tree:
