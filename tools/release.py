@@ -1,7 +1,7 @@
 """release.py: commits, merges and pushes a build (no AI). It never starts, stops or restarts the trader.
 
   python tools/release.py dev     on the build branch, everything staged, message in ../reports/<build>/message.txt
-                                  needs: gate PASS and audit PASS for exactly this diff, the full suite, the replays
+                                  needs: gate PASS and audit PASS (audit.py) for exactly this diff, the full suite, the replays
   python tools/release.py main    USER ONLY, in a terminal window: dev -> main, tag, push, live folder. Asks for a typed yes.
 
 Without gate and audit go only: text (.md files, not RULES.md), and trader/ (with its RULES.md) exactly as in a released version.
@@ -100,10 +100,12 @@ def to_dev():
         g = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
         if (g.get("id"), g.get("verdict")) != (this, "PASS"):
             stop(f"no gate PASS for this diff ({this})")
-        said = [p.read_text(encoding="utf-8-sig").split("\n")[0].strip() for p in out.glob("audit*.md")]
-        odd = [x for x in said if not re.fullmatch("(PASS|FAIL) [0-9a-f]{12}", x)]
-        if odd or f"FAIL {this}" in said or f"PASS {this}" not in said:
-            stop(f"no audit PASS for this diff ({this}), or a FAIL, or an unclear first line {odd}")
+        said = {p.name: p.read_text(encoding="utf-8-sig", errors="replace").split("\n")[0].strip() for p in sorted(out.glob("audit*.md"))}
+        odd = [n for n, x in said.items() if not re.fullmatch("(PASS|FAIL) [0-9a-f]{12}", x)]
+        if odd:
+            stop(f"unclear first line (not PASS or FAIL with an id) in {', '.join(odd)} in {out}. The user decides what happens with it")
+        if f"FAIL {this}" in said.values() or f"PASS {this}" not in said.values():
+            stop(f"no audit PASS for this diff ({this}), or a FAIL")
     else:
         print("no audit needed: text, or the code of a released version")
     back = any(f.startswith("trader/") for f in changed(base, tree)) and released_code(tree)
@@ -165,8 +167,9 @@ def to_main():
     freeze()
     tests(new, False)
     code = rev(f"{here}:trader") != rev(f"{new}:trader")
+    down = int(v[1:]) < int(version(here)[1:])
     print(git("log", "--no-merges", "--format=  %h %s", f"{here}..{new}"), "\n  files: " + ", ".join(changed(here, new)))
-    print("\n" + ("GitHub has it already, only the live folder is missing. " if new == old else "ROLLBACK. " if code and same else "") + f"{v}: dev {new[:7]} to main, GitHub and the live folder.")
+    print("\n" + ("GitHub has it already, only the live folder is missing. " if new == old else "ROLLBACK. " if down else "") + f"{v}: dev {new[:7]} to main, GitHub and the live folder.")
     try:
         said = input(f"Type  yes {v}  to release: ").strip().lower()
     except EOFError:                               # Windows calls an empty input a terminal too

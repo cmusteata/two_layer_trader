@@ -29,6 +29,10 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
   whether to adjust the rule.
 - (User, 2026-12-22) No trading rule or permission is kept only in Claude's memory notes. If it matters, it goes into
   CLAUDE.md or RULES.md with my approval.
+- (User, 2026-12-23) Every audit of a build runs as a separate session that can't see the chat. Only `tools/audit.py` starts it, never the
+  Agent tool, and no agent starts `claude -p` in any other way. The script removes ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN first and
+  refuses if the session is not on my Pro login.
+- (User, 2026-12-23) Never run `tools/release.py main` yourself: only I do, in a terminal window. Enforced by deny rules.
 - (User, 2026-12-10; until now only in a memory note) Any new setup or pick list that holds overnight takes only stocks that
   Robinhood trades 24 hours. For the sell-off this is RULES.md E3.
 
@@ -41,21 +45,27 @@ This is a LIVE trading system (Robinhood agentic account, real money). Read HAND
   value comes from RULES.md, never from the code's output; one process improvement for the whole kind of mistake
   (propose it, the user decides).
 
-## Build routine (every change; User, 2026-12-22)
-1. Make the change; add or update self-tests in trader/selftest.py for it. Live rule changed: update its RULES.md row too.
-2. Run the related tests while working, then the full suite once:
-   `python -m trader test --price 25` - all checks must pass.
-3. Bump `__version__` in trader/__init__.py (format `YYYY.MM.DD-rNN`, NN = previous + 1).
+## Build routine (every change; User, 2026-12-22, changed 2026-12-23)
+Work in the clone, on a branch `build/<name>` from dev. Nobody commits, merges, tags or pushes by hand: `tools/release.py` does that. The
+scripts run with `../../two_layer_trader/.venv/Scripts/python.exe`.
+1. Trading code: write the cases first (`../reports/<name>/cases.json`), the tester turns them into self-tests in trader/selftest.py. No
+   trading code: `task.md` in that folder says what was asked. Then make the change. Live rule changed: update its RULES.md row too.
+2. Run the related tests while working.
+3. trader/ changed: bump `__version__` in trader/__init__.py (format `YYYY.MM.DD-rNN`, NN = previous + 1).
 4. Add a short entry at the top of CHANGELOG.md (version, date, what changed and why).
 5. Update HANDOFF.md (and CLAUDE.md when the working agreement or routine changes) so they describe the
    system as it now is. Do not only append lines: rewrite
    "Current state" (latest numbers from `python -m trader` / `why`), "Open items" (numbered in
    order, remove closed ones) and any rule text your change makes outdated. Keep it concise;
    it is used to start new conversations.
-6. Commit with message `rNN: <summary>` and tag `rNN`; push both (`git push` then `git push origin rNN`;
-   `--follow-tags` skips our lightweight tags).
-7. Tell the user: what changed, test result, and to restart it themselves with `! python -m trader restart`;
-   then confirm with `python -m trader` that the new version is RUNNING.
+6. Commit message (`rNN: <summary>`) in `../reports/<name>/message.txt`, `git add -A`, then `tools/gate.py`: the full suite on the old
+   and the new code. It must say PASS.
+7. `tools/audit.py`. It must say PASS too. After a FAIL: fix it, then steps 6 and 7 again.
+8. Show the user the result and the diff of every protected file, with the command to approve it. After the user's yes:
+   `tools/release.py dev` commits, merges into dev and pushes.
+9. Tell the user what changed and the test result. Only the user releases, in a terminal window in the clone's folder, with the same
+   script and `main`: tag, GitHub and the live folder. Then the user restarts with `! python -m trader restart`; confirm with
+   `python -m trader` that the new version is RUNNING.
 
 ## Rollback
 (User, 2026-12-22) No agent rolls back the live folder. A rollback is a release of an earlier version by `tools/release.py`,
@@ -63,6 +73,6 @@ only after the user's yes, and the user restarts:
 1. In the clone, on a branch `build/rollback-rNN` from dev: `git restore --source=rNN --staged --worktree trader RULES.md`, and a
    line in CHANGELOG.md and HANDOFF.md. The commit message goes into `../reports/rollback-rNN/message.txt`. `git add -A`, no
    commit. The user approves RULES.md if it changed.
-2. `../../two_layer_trader/.venv/Scripts/python.exe tools/release.py dev`. It needs no new audit,
-   because rNN was released before; the self-tests must pass.
+2. `../../two_layer_trader/.venv/Scripts/python.exe tools/release.py dev`. The self-tests must pass. rNN
+   was released before, so gate and audit are needed only if the script says so: when other files than trader/, RULES.md and text change.
 3. The user runs the same with `main` in a terminal window, in the clone's folder, types the yes, and restarts the trader.

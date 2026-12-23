@@ -1,5 +1,8 @@
 # Changelog
 
+## Build tools (2026-12-23, no version change: no trading code changed)
+`tools/audit.py`, new: the only way to start an audit. It runs the auditor as a separate session on the user's Pro login, without the API key, and refuses any other login; the session can write only its own audit file. `tools/keep.py`, new: the cost file and the backup of PLAN.md to OneDrive. `tools/gate.py`: runs the check that the real records are untouched too (707 checks, as in the suite), better advice when dev moved on, a wrong name under `replaces` fails, `task.md` counts for a build without cases. `tools/release.py`: says ROLLBACK only when the version number goes down, names an audit file with an unclear first line. The build routine in CLAUDE.md no longer has commits, tags or pushes by hand; a deny rule blocks the release to main for Claude. RULES.md, text only: S4 and X9 say what the user decided, P19 to P22 are new open problems for the build of P17 and P18.
+
 ## Build tools (2026-12-22, no version change: no trading code changed)
 New helper agents `builder` and `auditor`; the tester works from a case file. `tools/gate.py` runs each new test on the old and the new code. `tools/release.py` commits, merges and pushes a build only with a gate PASS and an audit PASS for exactly that diff; main and the live folder only after the user's typed yes. It never starts, stops or restarts the trader. A rollback is now a release of an earlier version (CLAUDE.md).
 
