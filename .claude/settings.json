@@ -78,6 +78,8 @@
 
       "Bash(*lock.py approve*)",
       "PowerShell(*lock.py approve*)",
+      "Bash(*release.py* main*)",
+      "PowerShell(*release.py* main*)",
       "Bash(*--no-verify*)",
       "PowerShell(*--no-verify*)",
 

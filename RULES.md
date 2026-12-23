@@ -22,7 +22,7 @@ checked against it. A build that changes a live rule changes its row in the same
 | S1 | One pick = trading account / 23 (the "slot"). Same size for both setups. | r107 | tested | `rv/size_now.py`, `rv/p4_run.py` (20 to 35 slots: same return per drawdown) | `setups.SLOTS`, `learnmode._setup_want` | "(r107) equal dollars per pick" | Buy order field `size` names the slot in dollars. Slot x 23 = the account at that time (`guard.json`, `guard_check`, `ACCOUNT_GUARD`; only the day's start is kept) |
 | S2 | Shares = slot / price, whole shares, rounded DOWN, at least 1. A pick is never skipped because one share costs more than the slot. | r107 | tested | `rv/size_expensive.py`, `rv/size_cap.py` | `setups.pick_qty` | "(r107) pick size", "rounded down but an exact fit is kept" | For EVERY buy order, sent or failed: expected = floor(slot / price), min 1. The order shows `limit`, up to 0.6% above the price used, and the slot in whole dollars: try price from limit/1.006 to limit and slot +-0.50. If `qty` fits none of these, it is a mismatch |
 | S3 | If cash is short, buy the whole shares it covers; skip the pick if it covers none. | r107 | safety | `rv/size_expensive.py` (same cut) | `learnmode._buy_now` | "low cash: buys only what the cash covers" | `buy_skipped_cash`; a smaller `qty` than S2 needs a cash reason: the order's `cash` (since r160) |
-| S4 | While any sell-off position is open the slot cannot grow; it can shrink. It is locked when the first pick of a signal is bought (or handed over, X5) and cleared when none is open. | r122, r159 | user (no measurable effect, t 0.9 without it) | `rv/p4_run.py`, `rv/p4_extra.py` | `learnmode._setup_want` (`slot_lock`) | "(r122) while sell-off positions are open" | "held at $..." in `size`; the slot never rises between orders of one episode |
+| S4 | While any sell-off position is open the slot is never above the size of the first buy; it may shrink and come back up to that. It is locked when the first pick of a signal is bought (or handed over, X5) and cleared when none is open. | r122, r159 | user (no measurable effect, t 0.9 without it) | `rv/p4_run.py`, `rv/p4_extra.py` | `learnmode._setup_want` (`slot_lock`) | "(r122) while sell-off positions are open" | "held at $..." in `size`; in one episode the slot is never above that of the first buy |
 | S5 | Manual or transferred shares do not count in the slot. | r112 | user | none needed | `learnmode._trading_equity` | "(r112) pick size ignores manual" | Only by comparing slot x 23 with the account less manual positions |
 | S6 | After any order, cash and positions are read together. Until both show the order: no new setup buy, no guard decision, no new peak. If they still do not add up 30 seconds after the order (e.g. a deposit or a trade by hand), the newest reading is used. The money of a buy that is not filled yet is not free cash, but counts in the account. | r157 | user (2026-12-22) | none needed | `robinhood._read_account`, `_settle`, `account_ok`, `learnmode._account_ready` | `r157_tests` "(S6...)" | `account_wait` (waiting), `account_unsettled` (30 seconds passed). The slot in `size` is the same for all picks of one signal unless prices moved the account |
 | S7 | An account reply without the cash figure is an unknown reading: it is read again (from 2 seconds later) and no setup buy, no guard decision and no new peak comes from it. No other figure is used in its place (not the crypto or buying-power block, not another tool's). Same pick on the next loop. Stops and exits go on. Account not readable at the start: the ceilings (L4) are set from the first good reading, before any setup buy. A cash figure of $0 is a normal reading. | r162 | safety; user (2026-12-22) | none needed | `robinhood.cash_figure`, `_read_account`, `cash`, `account_ok`, `learnmode._setup_want`, `_buy_now` | `r162_tests` "(r162, S7...)" | `account_unknown`; no buy order while it lasts. A buy of 1 share where S2 gives more is a mismatch |
@@ -77,7 +77,7 @@ checked against it. A build that changes a live rule changes its row in the same
 | X6 | Gap-down: sold at 15:55 the same day (before a weekend or holiday from 15:50, X8). Still unsold at 16:00: the sale goes on after hours, the stop (X7) too. | r99 | tested | `daytest.py`, `rv/time_at_risk.py` | `gapdown.exit_reason`, `SELL_HM` | "exit: held to 15:55", "held through a -7% dip", "(r159, X6, P5)" | Time of the sell order |
 | X7 | Gap-down emergency stop: sold when 10% or more under the entry. No other stop. Works after hours too (X6). | r99 | tested (costs nothing, t of the gain < 1) | `rv/gd_retest.py`, `rv/gd_stop.py` | `gapdown.EMERG_PCT` | "exit: held to 15:55", "held through a -7% dip" | "emergency stop:" sales: price against entry x 0.90 |
 | X8 | Before a weekend or holiday: gap-down buys stop at 15:30 and gap-down positions are sold from 15:50 instead of 15:55. Sell-off and manual positions stay. | r68, r101 | user (kept 2026-12-22), unproven (11 days, t 0.6) | `rv/p7_weekend.py` | `learnmode.friday_rule`, `tick` | "Friday flatten (15:50 and 19:45)", "weekend rule on the last trading day", "(X6/X8)" | "Friday close" sales on the last trading day before a break |
-| X9 | Manual or transferred shares of a stock no setup holds: never bought or sold by a setup rule; sold only at 20% under the average cost, in regular hours. | r111 | user | none | `setups._Manual`, `learnmode.tick` | `manual_tests` | `learn_adopt`; no sale except "stop:" |
+| X9 | Manual or transferred shares of a stock no setup holds: never bought or sold by a setup rule; sold only at 20% under the average cost, in regular hours. The stop price is rounded to the cent from $1 up; under $1 it keeps 4 decimals (the code does not do that yet: P19). | r111 | user; MISMATCH under $1 (P19) | none | `setups._Manual`, `learnmode.tick` | `manual_tests` | `learn_adopt`; no sale except "stop:" |
 | X10 | Shares added by hand to a stock a setup holds join that position: one average cost, and the setup's exits and stop apply to all of them. Shares sold by hand: the rest stays under the setup's rules. | r90, r111 | user | none | `learnmode._sync_manual` | "shares added by hand to a sell-off position" | `position_changed`: new quantity and average; the later sale covers all shares |
 
 ## Crash breakers and hours
@@ -116,7 +116,7 @@ Open:
   process is killed in the middle of one, the picks bought in it are unknown after the restart and are taken over as manual positions
   (X9): no 5-day exit, no rally exit, only the stop. Then either 5 more picks are bought (killed at the first pick: 6 positions), or, from
   2 such picks on, the account guard takes them for a loss (manual shares do not count, S5) and stops the buys for the day, from 4 on
-  until `resume`. Decided (user, 2026-12-22), to be built after the deposits (P14), as its own build together with P18. Until then:
+  until `resume`. Decided (user, 2026-12-22), to be built after the deposits (P14), as its own build together with P18 to P22. Until then:
   after a crash or a kill between 15:50 and 15:58, tell the audit, and check the positions and the account guard.
 - **P18 (O5, X1, X2, X3, X4, X6, sell order without an answer).** A sell whose reply times out counts as failed and is tried again 5 minutes after
   the error; Robinhood's order list is not read.
@@ -130,6 +130,21 @@ Open:
 
   Decided (user, 2026-12-22): built together with P17. Until then: `ORDER FAILED` with `side` sell and a timeout means check the position
   in the Robinhood app the same day.
+- **P19 (X9, stop price under $1).** The code rounds the stop price to the cent there too (`setups._Manual.stop_px`), so the stop can be too
+  high or too low. Average cost $0.57: the stop is $0.4560 by the rule, the code has $0.46, which is 19.3% under the average cost
+  instead of 20%. Decided (user, 2026-12-23): fixed in the build of P17 and P18, with a test of this example.
+- **P20 (L4, buy filled in part).** A buy that is filled in part counts under the ceilings only with the shares that arrived
+  (`learnmode._setup_cap`), so the next pick can be too large. It should count its whole order once. Without effect while the ceilings
+  are 100% / 100%, or nearly. Decided (user, 2026-12-23): fixed in the build of P17 and P18.
+- **P21 (O5, text of a record).** `sell_cancelled` always says "not filled within 5 min", also from 15:54 on, when the wait is 60 seconds.
+  Only the record is wrong, not the sale. Decided (user, 2026-12-23): fixed in the build of P17 and P18. Until then: take the wait from
+  the times of the records.
+- **P22 (O6, orders of the user).** Robinhood marks some of the user's own orders as `agentic` (seen on FUBO orders placed by hand), and
+  the code skips only orders marked `user` (`robinhood.find_order`). After a buy without an answer it can therefore take an order of the user
+  with the same stock, quantity and limit, sent at that time, for the trader's own, and count it or cancel it. So it is not sure that "the
+  user's own orders are never counted or cancelled" (O6). Decided (user, 2026-12-23): fixed in the build of P17 and P18, by comparing order
+  numbers with the trader's own records; the text of O6 is corrected in that build. Until then: after `ORDER UNANSWERED`, check in
+  the Robinhood app that your own orders in that stock are untouched.
 
 Results of P4 and P7 (`rv/p4_run.out`, `rv/p7_weekend.out`; today's sell-off picks, exits and rounding, 1994-2026, 1,074 signals;
 difference in % of the account per month against the live rule, first half / second half):

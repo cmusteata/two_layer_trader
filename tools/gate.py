@@ -6,7 +6,7 @@ Three runs of the whole suite, in temporary copies with the example settings: ol
 tests, new code with the new tests. Every new check carries its case in its name, such as [C1], from ../reports/<build>/cases.json:
 [{"id": "C1", "rule": "O6", "type": "bug" or "guard", "inputs": ..., "calculation": ..., "expected": ...}, ...]
 bug: fails on the old code, passes on the new. guard: passes on both. "replaces": [names] in a case lists old checks that an approved
-rule change removes. Writes gate.json and diff.patch next to the cases.
+rule change removes. A build without cases has a task.md there instead. Writes gate.json and diff.patch next to it.
 """
 import hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -17,6 +17,7 @@ WORK = ROOT.parent
 
 RUNNER = """
 import json, os, re, sys, tempfile
+from pathlib import Path
 os.environ.update(TRADER_HOME=tempfile.mkdtemp(prefix="trader_test_"), TRADER_MODE="paper", TRADER_QUIET="1")
 sys.path.insert(0, os.getcwd())
 import trader.selftest as T
@@ -38,7 +39,7 @@ def guarded(n, f):
     return run
 for n in [n for n in vars(T) if n.endswith("_tests")]:
     setattr(T, n, guarded(n, getattr(T, n)))
-code = T.run_all(25.0, "SPY")
+code = T.run_all(25.0, "SPY", real_home=Path.cwd())
 json.dump({"code": code, "checks": seen, "why": why, "crashed": crashed}, open("suite.json", "w", encoding="utf-8"))
 """
 
@@ -69,15 +70,20 @@ def staged_tree():
 def base_commit():
     """dev. The build branch has no commits of its own: they would become public without a check."""
     base = git("rev-parse", "dev")
-    if git("rev-parse", "HEAD") != base:
-        sys.exit("refused: the build branch must stand on dev. Own commits: git reset --soft dev. dev moved on: git merge --ff-only dev")
+    head, fork = git("rev-parse", "HEAD"), git("merge-base", "HEAD", "dev")
+    if head != base:
+        moved = "git stash, git merge --ff-only dev, git stash pop, git add -A"
+        sys.exit("refused: the build branch must stand on dev. " + (
+            f"dev moved on: {moved}" if fork == head else
+            "It has own commits, dev did not move: git reset --soft dev" if fork == base else
+            f"It has own commits and dev moved on: git reset --soft {fork[:7]}, then {moved}. Never git reset --soft dev here: it undoes work in dev"))
     return base
 
 
 def diff_id(base, tree):
-    """Names exactly this diff, with exactly these cases and this commit message."""
+    """Names exactly this diff, with exactly these cases (or task) and this commit message."""
     h = hashlib.sha256(f"{base} {tree}".encode())
-    for f in (folder() / "cases.json", folder() / "message.txt"):
+    for f in (folder() / "cases.json", folder() / "message.txt", folder() / "task.md"):
         h.update(hashlib.sha256(f.read_bytes() if f.exists() else b"").digest())
     return h.hexdigest()[:12]
 
@@ -117,6 +123,7 @@ def compare(cases, before, old, new):
     bad = failures(new) + [f"old suite, {x}" for x in failures(before)]
     gone = {n for c in cases for n in c.get("replaces", [])}
     bad += [f"check removed or renamed: {n}" for n in before["checks"] if n not in new["checks"] and n not in gone]
+    bad += [f"cases.json: replaces names no old check: {n}" for n in sorted(gone) if n not in before["checks"]]
     by, rows = {c["id"]: c for c in cases}, []
     if len(by) != len(cases) or any(c["type"] not in ("bug", "guard") for c in cases):
         bad.append("cases.json: every case needs its own id, and type bug or guard")
