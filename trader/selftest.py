@@ -5518,6 +5518,528 @@ def r157_tests(base):
         clean()
 
 
+class _Shop:
+    """(r162) The real Robinhood adapter and trader on a pretend server with Robinhood's own reply shapes (12-03 records) and a
+    virtual clock. A sell-off day: SPY 594 against 600 (-1.0%), L1..L9 at $100 after $110, highest beta first; cash 23,000, so
+    one pick is 23,000 / 23 = 1,000 = 10 shares (S1, S2)."""
+    names = [f"L{i_}" for i_ in range(1, 10)]
+    five = names[:5]
+
+    def __init__(self, base, cash=23000.0, pos=()):
+        import contextlib
+        import io
+        from . import learnmode as LM, learnshadow as LS, robinhood as RH
+        from .common import ADVANCED_DEFAULTS
+        @contextlib.contextmanager
+        def quiet():
+            """Nothing printed, and time.time() / time.sleep() follow the virtual clock."""
+            import time as _time
+            real = _time.time, _time.sleep
+            _time.time, _time.sleep = (lambda: self.now), (lambda s_: setattr(self, "now", self.now + s_))
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    yield
+            finally:
+                _time.time, _time.sleep = real
+        self.quiet = quiet
+        self.ny, self.LM, self.RH = _ZoneInfo("America/New_York"), LM, RH
+        self.files = (LM.STATE_FILE, LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, RH.ACCOUNT_FILE)
+        self.clean()
+        self.now = dt.datetime(2026, 12, 15, 8, 5, tzinfo=self.ny).timestamp()             # a Tuesday
+        self.cash, self.pos, self.px = float(cash), dict(pos), {**{s_: 100.0 for s_ in self.names}, "SPY": 594.0, "QQQ": 500.0}
+        self.trouble = {}          # {stock: through | lost | rests | rejected | refused | 502}: what happens to its first order
+        self.coming, self.dead = [], set()                               # orders still on their way; tools that do not answer
+        self.orders, self.calls, self.hide, self.list_reply = [], [], 0.0, None     # hide: seconds until the list shows an order
+        self.no_cash = lambda n: None                                    # n-th account reading: what replaces the normal reply
+        self.reads, self.mode_accounts, self.slow = 0, {}, 0.0                # slow: seconds one quote request takes
+        cfg = self.cfg = copy.deepcopy(base)
+        cfg["advanced"] = dict(ADVANCED_DEFAULTS)
+        cfg["sessions"] = ["premarket", "regular", "afterhours"]
+        cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown", "setups": ["selloff"]}
+        cfg["limits"] = {**cfg["limits"], "max_position_usd": 1e9, "max_total_usd": 1e9}
+        self.start()
+        with self.quiet():
+            self.t.tick("premarket", [])
+
+    def clean(self):
+        for f in self.files:
+            f.unlink(missing_ok=True)
+
+    def start(self):
+        """Also a restart: a new adapter and a new trader on the saved state."""
+        with self.quiet():
+            self.b = self.RH.RobinhoodBroker(self.cfg, conn=self)
+        t = self.t = self.LM.LearnTrader(self.cfg, self.b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+                                         clock=lambda: self.now, et_now=lambda: dt.datetime.fromtimestamp(self.now, self.ny))
+        t.overnight_reader, t.gd_pool_fetch, t.login_expiry_reader = (lambda: None), (lambda: []), (lambda: None)
+        t.so_liquid_loader = lambda syms: list(self.names)
+        t.so_beta_loader = lambda syms: {s_: 3.0 - i_ / 10 for i_, s_ in enumerate(self.names)}
+        t.so_allday_loader = lambda syms: {s_: {"overnight": True} for s_ in syms}
+        t.spy_close_loader = lambda day: None
+
+    # -- the server
+    def list_tools(self):
+        st = {"type": "string"}
+        acct = {"account_number": st}
+        order = {**acct, "symbol": st, "side": st, "quantity": st, "type": st, "limit_price": st, "time_in_force": st}
+        tool = lambda n, p, req: types.SimpleNamespace(name=n, input_schema={"type": "object", "properties": p, "required": req})
+        return [tool("get_accounts", {}, []), tool("get_portfolio", acct, ["account_number"]),
+                tool("get_equity_positions", acct, ["account_number"]),
+                tool("get_equity_quotes", {"symbols": {"type": "array", "items": st}}, ["symbols"]),
+                tool("get_equity_orders", {**acct, "symbol": st, "order_id": st, "cursor": st}, ["account_number"]),
+                tool("cancel_equity_order", {**acct, "order_id": st}, ["account_number", "order_id"]),
+                tool("place_equity_order", order, list(order))]
+
+    def fill(self, o):
+        q = o["q"] * (1 if o["side"] == "buy" else -1)
+        self.pos[o["sym"]] = self.pos.get(o["sym"], 0) + q
+        self.cash -= q * self.px[o["sym"]]
+        o["state"], o["got"] = "filled", o["q"]
+
+    def call(self, name, args):
+        import concurrent.futures as cf
+        if name == "get_accounts":
+            return {"data": {"accounts": [{"account_number": "900000001", "agentic_allowed": True, **self.mode_accounts}]}}
+        self.now += 0.2
+        self.calls.append((name, args.get("symbol")))
+        for x in [x for x in self.coming if x[0] <= self.now]:
+            self.coming.remove(x)
+            x[1]["at"] = x[0]
+            self.orders.append(x[1])
+            if x[2]:
+                self.fill(x[1])
+        if name in self.dead:
+            self.now += 30
+            raise cf.TimeoutError()
+        if name == "get_portfolio":
+            self.reads += 1
+            odd = self.no_cash(self.reads)
+            whole = {"total_value": "1", "cash": str(self.cash), "buying_power": {"buying_power": str(self.cash),
+                     "unleveraged_buying_power": str(self.cash)}, "crypto_buying_power": {"buying_power": "0"}}
+            return {"data": whole if odd is None else odd}
+        if name == "get_equity_positions":
+            return {"data": {"positions": [{"symbol": s_, "quantity": str(q), "average_buy_price": "100"}
+                                           for s_, q in self.pos.items() if q]}}
+        if name == "get_equity_quotes":
+            self.now += self.slow
+            return {"results": [{"symbol": s_, "last_trade_price": str(self.px[s_]), "bid_price": str(self.px[s_]),
+                                 "ask_price": str(self.px[s_]), "state": "active", "adjusted_previous_close":
+                                 {"SPY": "600", "QQQ": "500"}.get(s_, "110")} for s_ in args["symbols"] if s_ in self.px]}
+        if name == "get_equity_orders":
+            if isinstance(self.list_reply, Exception):
+                raise self.list_reply
+            if self.list_reply is not None:
+                return self.list_reply
+            rows = [o for o in self.orders if self.now - o["at"] >= self.hide and o["sym"] == args.get("symbol", o["sym"])
+                    and o["id"] == args.get("order_id", o["id"])]
+            iso = lambda x: dt.datetime.fromtimestamp(x, dt.timezone.utc).isoformat().replace("+00:00", "Z")
+            return {"data": {"orders": [{"id": o["id"], "symbol": o["sym"], "side": o["side"], "type": "limit", "state": o["state"],
+                                         "quantity": f"{o['q']:.6f}", "cumulative_quantity": f"{o['got']:.6f}", "price": str(o["px"]),
+                                         "average_price": str(self.px[o["sym"]]) if o["got"] else None,
+                                         "placed_agent": o.get("by", "agentic"), "created_at": iso(o["at"])}
+                                        for o in rows[::-1]], "next": ""}, "guide": "text"}
+        if name == "cancel_equity_order":
+            for o in self.orders:
+                if o["id"] == args["order_id"] and o["state"] == "confirmed":
+                    o["state"] = "cancelled"
+            return {"ok": True}
+        what = self.trouble.pop(args["symbol"], None)
+        if what == "refused":
+            raise RuntimeError('place_equity_order: API error 400: {"detail":"You can only purchase 0 shares."}')
+        o = {"id": f"order-{len(self.orders):05d}", "sym": args["symbol"], "side": args["side"].lower(), "q": float(args["quantity"]),
+             "px": float(args["limit_price"]), "at": self.now, "state": "confirmed", "got": 0.0}
+        if isinstance(what, tuple):                                       # ("late", seconds after sending, fills?)
+            self.coming.append((self.now + what[1], o, what[2]))
+            self.now += 30
+            raise cf.TimeoutError()
+        if what != "lost" and what != "502":
+            self.orders.append(o)
+        if what == "rejected":
+            o["state"] = "rejected"
+        elif what not in ("lost", "502", "rests", "rests ok"):
+            self.fill(o)
+        if what == "502":
+            raise RuntimeError("place_equity_order: API error 502: <html>502 Bad Gateway</html>")
+        if what in ("through", "lost", "rests", "rejected"):
+            self.now += 30                                                                 # Connection.call gives up after 30 s
+            raise cf.TimeoutError()
+        return {"data": {"order": {"id": o["id"], "state": "queued", "symbol": o["sym"], "side": o["side"]}}}
+
+    # -- the day
+    def at(self, h, m, s=0, day=15):
+        self.now = max(self.now, dt.datetime(2026, 12, day, h, m, s, tzinfo=self.ny).timestamp())
+        return self
+
+    def run(self, until, session="regular"):
+        end = dt.datetime.fromtimestamp(self.now, self.ny).replace(hour=until[0], minute=until[1], second=0).timestamp()
+        with self.quiet():
+            while self.now < end:
+                self.t.tick(session, [])
+                self.now += 5
+        return self
+
+    def afternoon(self, **trouble):
+        self.trouble = trouble
+        return self.at(15, 50).run((15, 58))
+
+    def by_hand(self, h, m, qty, px, by="user"):
+        """An order for L1 that the trader did not send, waiting unfilled."""
+        self.at(h, m)
+        self.orders.append({"id": "own-order-1", "sym": "L1", "side": "buy", "q": float(qty), "px": px, "at": self.now,
+                            "state": "confirmed", "got": 0.0, "by": by})
+        return self
+
+    def held(self): return {s_: q for s_, q in self.pos.items() if q}
+    def asked(self): return [s_ for n_, s_ in self.calls if n_ == "place_equity_order"]
+    def setup(self, s_): return (self.t.state["positions"].get(s_) or {}).get("ekind")
+
+    def checked(self, s_):
+        """Was Robinhood's order list read between the order for s_ and the next order?"""
+        own = [i_ for i_, c_ in enumerate(self.calls) if c_ == ("place_equity_order", s_)][0]
+        for n_, _s in self.calls[own + 1:]:
+            if n_ in ("get_equity_orders", "place_equity_order"):
+                return n_ == "get_equity_orders"
+        return False
+
+
+def r162_tests(base):
+    """(r162) RULES.md O6 (an order without an answer) and S7 (an account reply without the cash figure). Expected values by
+    hand from L1 (5 picks), L3, E4 (order of the picks), S1/S2 (10 shares each), O2, O4, X1, X4, B1."""
+    from .common import JOURNAL as _J
+    print(chr(10) + "Orders without an answer, account replies without cash (r162):")
+    lines = lambda: len(_J.read_text().splitlines()) if _J.exists() else 0
+    ten = lambda *names: {s_: 10.0 for s_ in names}
+    shops = []
+
+    def events(name, since):
+        return [json.loads(x) for x in _J.read_text().splitlines()[since:] if f'"event": "{name}"' in x]
+
+    def shop(*a, **k):
+        shops.append(_Shop(base, *a, **k))
+        return shops[-1]
+    try:
+        w = shop().afternoon()
+        check("(r162) no trouble: L1 to L5, 10 shares each, no order list read", (w.held(), ("get_equity_orders", "L1") in w.calls)
+              == (ten(*w.five), False), str(w.held()))
+
+        # ---- O6, L1: the order did go through
+        for s_ in ("L1", "L3", "L5"):
+            w = shop().afternoon(**{s_: "through"})
+            check(f"(r162, O6/L1) the order for {s_} times out but went through: 5 positions L1 to L5, not 6; it is asked at "
+                  "Robinhood before the next order", (w.held(), w.asked()) == (ten(*w.five), w.five), str((w.held(), w.asked())))
+            check(f"(r162, O6/X1) {s_} is a sell-off position (sold after 5 days), not a manual one; SPY at the buy is known (X2)",
+                  w.setup(s_) == "selloff" and w.t.state["positions"][s_].get("spy_entry") == 594.0
+                  and w.t.state["positions"][s_].get("filled") is True, str(w.t.state["positions"].get(s_)))
+        w.px["SPY"] = 600.0                                                   # no new signal that day
+        w.at(15, 50, day=22).run((15, 52))                                    # 5 trading days later, SPY at its level of the buy
+        check("(r162, O6/X1) and it is sold 5 trading days later like the others", w.held() == {}, str(w.held()))
+
+        # ---- O6: it did not go through
+        for s_ in ("L1", "L5"):
+            w = shop().afternoon(**{s_: "lost"})
+            want = [x for x in w.names[:6] if x != s_]
+            check(f"(r162, O6) the order for {s_} times out and never arrived: checked at Robinhood first, then the next pick, "
+                  "5 positions", (w.held(), w.checked(s_)) == (ten(*want), True), str((w.held(), w.asked())))
+            check(f"(r162, O6/O2) {s_} is not in the trader's records and is not tried again (rests 1 hour)",
+                  s_ not in w.t.state["positions"] and w.asked().count(s_) == 1, str(w.asked()))
+        w = shop().afternoon(L1="lost")                                       # sent 15:50:0x, timed out 30 s later
+        sent = [i_ for i_, c_ in enumerate(w.calls) if c_[0] == "place_equity_order"]
+        looks = w.calls[sent[0]:sent[1]].count(("get_equity_orders", "L1"))
+        gap = next(o["at"] for o in w.orders if o["sym"] == "L2") - dt.datetime(2026, 12, 15, 15, 50, 30, tzinfo=w.ny).timestamp()
+        check("(r162, O6) not listed at one reading is not enough: the next order only after a second one, 20 s or more after the "
+              "timeout, and well before 15:57", looks >= 2 and 20 <= gap < 90, str((looks, gap)))
+        w = shop()
+        w.hide = 42.0                                                         # listed 42 s after it was sent, 12 s after the timeout
+        w.afternoon(L1="through")
+        check("(r162, O6/L1) the order shows up in the list only seconds after the timeout: still 5 positions, L1 to L5",
+              w.held() == ten(*w.five), str((w.held(), w.asked())))
+        for s_ in ("L1", "L5"):
+            bad = {}
+            for sec in (45, 60, 75, 90, 120, 140):
+                w = shop().afternoon(**{s_: ("late", sec, True)})
+                if w.held() != ten(*w.five) or {w.setup(x) for x in w.five} != {"selloff"}:
+                    bad[sec] = w.held()
+            check(f"(r162, O6/L1) the order for {s_} reaches Robinhood only 45 to 140 s after it was sent: 5 positions, not 6",
+                  not bad, str(bad))
+        w = shop().afternoon(L1="lost")
+        at_ = {o["sym"]: o["at"] - dt.datetime(2026, 12, 15, 15, 50, 30, tzinfo=w.ny).timestamp() for o in w.orders}
+        check("(r162, O6) it never arrives: L2 to L5 do not wait for that, the replacement L6 is bought 2 minutes or more after the "
+              "timeout", at_["L5"] < 90 and 120 <= at_["L6"] < 200, str(at_))
+        w = shop().afternoon(L1=("late", 200, False))
+        check("(r162, O6/L1) it arrives after its replacement was bought, not filled: cancelled at Robinhood, 5 positions",
+              w.held() == ten(*w.names[1:6]) and [o["state"] for o in w.orders if o["sym"] == "L1"] == ["cancelled"],
+              str((w.held(), [o["state"] for o in w.orders if o["sym"] == "L1"])))
+        for when, h_, m_ in (("while the trader's is unknown", 15, 51), ("after the trader's was given up", 15, 55)):
+            for q_, p_ in ((3, 95.0), (10, 100.0)):
+                w = shop()
+                w.trouble = {"L1": "lost"}
+                w.at(15, 50).run((h_, m_)).by_hand(h_, m_, q_, p_).run((15, 58))
+                w.run((16, 0)).run((16, 10), "afterhours")
+                check(f"(r162, O6) the user's own order for L1 ({q_} at ${p_:.0f}) {when}: never cancelled, not taken for the trader's; "
+                      "L2 to L6 are bought", w.held() == ten(*w.names[1:6]) and w.orders[[o["id"] for o in w.orders].index(
+                          "own-order-1")]["state"] == "confirmed", str((w.held(), [o for o in w.orders if o["sym"] == "L1"])))
+        w = shop()
+        w.trouble = {"L1": "lost"}
+        w.at(15, 50).run((15, 51)).by_hand(15, 51, 3, 95.0, by="agentic").run((15, 58))
+        check("(r162, O6) another program's order for L1 with other numbers: not clear, so no replacement and no cancel",
+              w.held() == ten("L2", "L3", "L4", "L5") and [o["state"] for o in w.orders if o["sym"] == "L1"] == ["confirmed"], str(w.held()))
+        w, n0 = shop(), lines()
+        w.trouble = {"L1": "lost"}
+        w.at(15, 50)
+        with w.quiet():
+            w.t.tick("regular", [])
+        w.dead = {"get_portfolio", "get_equity_orders"}
+        with w.quiet():
+            while w.now < dt.datetime(2026, 12, 15, 15, 57, tzinfo=w.ny).timestamp():
+                try:
+                    w.t.tick("regular", [])
+                except Exception:
+                    pass
+                w.now += 5
+        check("(r162, O6) neither the account nor the list answers any more: nothing else is bought and the user is told",
+              w.asked() == ["L1"] and len(events("order_unconfirmed", n0)) == 1, str((w.asked(), events("order_unconfirmed", n0))))
+        w = shop()
+        real_call, hits = w.b._rh, []
+
+        def pending(name, args):
+            if name == "place_equity_order" and not hits:
+                hits.append(1)
+                raise w.RH.LoggedOut("login pending")
+            return real_call(name, args)
+        w.b._rh = pending
+        w.afternoon()
+        check("(r162, O2) an order not sent because a login is pending is not a rejection: L1 is tried again, L1 to L5",
+              hits and w.held() == ten(*w.five), str(w.held()))
+        w = shop(cash=22000.0, pos={"L9": 10})
+        w.cfg["limits"].update(max_position_usd=500, max_total_usd=1000)      # as at a start whose account could not be read
+        w.cfg["management"].update(max_position_pct=1.0, max_total_pct=1.0)
+        w.cfg["limits_unknown"] = True
+        w.afternoon()
+        check("(r162, S7/L4) the account could not be read at the start: the ceilings are set from the first good reading, not left "
+              "at the $500 / $1,000 of the settings", len(w.asked()) == 5 and w.held()["L1"] == 9.0, str(w.held()))
+        w = shop().afternoon(L1="rejected")
+        check("(r162, O6) Robinhood lists the timed-out order as rejected: the next pick is bought, 5 positions",
+              (w.held(), w.checked("L1")) == (ten(*w.names[1:6]), True), str(w.held()))
+
+        # ---- O6: listed, not filled
+        w = shop()
+        w.trouble = {"L2": "rests"}
+        w.at(15, 50).run((15, 58))
+        got = (w.held(), w.asked(), w.setup("L2"))
+        w.run((16, 0)).run((16, 4), "afterhours")                             # 10 minutes after the order (O4)
+        check("(r162, O6/O4) timed out, listed, not filled: it keeps its place (4 others, no sixth order) and is cancelled at "
+              "Robinhood after 10 minutes", got == (ten("L1", "L3", "L4", "L5"), w.five, "selloff")
+              and [o["state"] for o in w.orders if o["sym"] == "L2"] == ["cancelled"] and w.setup("L2") is None,
+              str((got, [o for o in w.orders if o["sym"] == "L2"])))
+
+        # ---- O6: it cannot be found out
+        for how, reply in (("the list cannot be read", RuntimeError("get_equity_orders: API error 502")),
+                           ("the reply holds no list", {"text": "try again later"}),
+                           ("the list request is rate limited", RuntimeError("get_equity_orders: Request was throttled."))):
+            w, n0 = shop(), lines()
+            w.list_reply = reply
+            w.afternoon(L2="lost")
+            got = (w.held(), w.asked())
+            check(f"(r162, O6/L1) {how}: no replacement for L2; the other four picks are bought, no sixth order",
+                  got == (ten("L1", "L3", "L4", "L5"), w.five), str(got))
+            check(f"(r162, O6) {how}: it is logged, once, with the stock", [e_.get("ticker") for e_ in events("order_unconfirmed", n0)]
+                  == ["L2"], str(events("order_unconfirmed", n0)))
+        w.list_reply = None
+        w.run((16, 0)).run((16, 5), "afterhours")
+        check("(r162, O6) readable again after the buys: it never arrived, the place is given up, nothing more is bought",
+              w.setup("L2") is None and w.asked() == w.five, str(w.asked()))
+        w = shop()
+        w.list_reply = RuntimeError("get_equity_orders: API error 502")
+        w.afternoon(L2="through")
+        check("(r162, O6/L1) the list cannot be read but the shares are in the account: that is the answer, 5 positions, all sell-off",
+              (w.held(), {w.setup(s_) for s_ in w.five}) == (ten(*w.five), {"selloff"}), str(w.held()))
+
+        # ---- O6: restart in between; server errors; plain rejections
+        for what, want in (("through", w.five), ("lost", ["L2", "L3", "L4", "L5", "L6"])):
+            w = shop()
+            w.trouble = {"L1": what}
+            w.at(15, 50)
+            with w.quiet():
+                w.t.tick("regular", [])
+            w.now += 5
+            w.start()
+            w.run((15, 58))
+            check(f"(r162, O6/L1) restart right after the timeout, the order {'went through' if what == 'through' else 'never arrived'}: "
+                  "5 positions, all sell-off", w.held() == ten(*want) and {w.setup(s_) for s_ in want} == {"selloff"},
+                  str((w.held(), w.asked())))
+        w = shop().afternoon(L1="502")
+        check("(r162, O6) a server error (502) is no rejection: checked at Robinhood before the next order",
+              (w.held(), w.checked("L1")) == (ten(*w.names[1:6]), True), str(w.asked()))
+        w = shop().afternoon(L1="refused")
+        check("(r162, O2) a plain rejection (400) needs no check: the next pick at once, 5 positions",
+              (w.held(), w.checked("L1")) == (ten(*w.names[1:6]), False), str(w.asked()))
+        w = shop().afternoon(L1="lost", L2="through", L3="lost")
+        check("(r162, O6/L1) three timeouts in one signal (lost, through, lost): 5 positions L2, L4 to L7",
+              w.held() == ten("L2", "L4", "L5", "L6", "L7"), str((w.held(), w.asked())))
+
+        # ---- S7: a reply without the cash figure
+        crypto = {"total_value": "23000", "crypto_buying_power": {"buying_power": "0"}}
+        shapes = (("no figure at all", {"total_value": "23000"}), ("cash is empty", {"cash": None, "crypto_buying_power": {"buying_power": "0"}}),
+                  ("only the crypto figure, $0", crypto), ("only the buying power", {"buying_power": {"buying_power": "46000"}}))
+        for how, odd in shapes:
+            bad = {}
+            for k_ in range(1, 9):                                            # the k-th account reading from 15:50 on is the odd one
+                w = shop()
+                n1, w.slow = w.reads, 3.0
+                w.no_cash = lambda n, a_=n1 + k_, o_=odd: o_ if n == a_ else None
+                w.afternoon()
+                if w.held() != ten(*w.five):
+                    bad[k_] = w.held()
+            # quotes take 3 s, as with the real list: the account is read again just before the order (r157)
+            check(f"(r162, S7/S1/S2) one account reply without the cash figure ({how}), at each of the first 8 readings: read again, "
+                  "five picks of 10 shares", not bad, str(bad)[:300])
+        w, n0 = shop(), lines()
+        w.no_cash = lambda n: crypto
+        w.afternoon()
+        check("(r162, S7) no cash figure in any reply up to 15:58: nothing is bought, and it is logged",
+              w.asked() == [] and events("account_unknown", n0) != [], str(w.asked()))
+        w = shop()
+        until = dt.datetime(2026, 12, 15, 15, 53, tzinfo=w.ny).timestamp()
+        w.no_cash = lambda n: crypto if w.now < until else None
+        w.afternoon()
+        check("(r162, S7) no cash figure until 15:53: then all five, 10 shares each", w.held() == ten(*w.five), str(w.held()))
+        w = shop()
+        w.mode_accounts = {"buying_power": "460000"}                          # another tool's figure, 20 times too high
+        w.no_cash = lambda n: {"total_value": "23000"}
+        w.afternoon()
+        check("(r162, S7) a figure from the account list is not used instead", w.asked() == [], str((w.asked(), w.held())))
+        w = shop(cash=2000.0, pos={"L9": 210})                                # day start 2,000 + 21,000 = 23,000
+        w.at(9, 31).run((9, 32))
+        w.t.state["positions"]["L9"].update(ekind="selloff", policy="so_5d", spy_entry=594.0)      # not a manual one (S5)
+        w.LM.GUARD_FILE().unlink()                                            # the day starts with it: 23,000
+        w.at(9, 40).run((9, 41))
+        w.px["L9"], w.slow, n1 = 90.0, 3.0, w.reads                           # 2,000 + 18,900 = 20,900 = -9.1%: under the -7% of B1
+        w.no_cash = lambda n: {"total_value": "23000"} if (n - n1) % 2 else None      # every second reply has no cash figure
+        w.afternoon()
+        check("(r162, S7/B1) the crash breaker is not skipped because a reply has no cash figure: account -9.1%, no buy",
+              w.asked() == [], str(w.asked()))
+        w = shop(cash=22000.0, pos={"L9": 10})
+        w.at(9, 31).run((9, 32))
+        w.t.state["positions"]["L9"].update(ekind="selloff", policy="so_5d", spy_entry=594.0)
+        w.px["L9"], w.no_cash = 79.0, lambda n: crypto                        # -21% against the entry of 100
+        w.at(11, 0).run((11, 1))
+        check("(r162, S7/X4) stops keep working while the cash is unknown: -21%, sold", w.held() == {}, str(w.held()))
+        w = shop(cash=0.0, pos={"L9": 230}).afternoon()
+        check("(r162, S7) cash of $0 is a figure like any other: fully invested, nothing bought", w.asked() == [], str(w.asked()))
+
+        # ---- O6: the shares arrive after all, once the place was given up
+        w = shop()
+        w.trouble = {"L1": "lost"}
+        w.at(15, 50).run((15, 58))
+        w.pos["L1"] = 10.0
+        w.cash -= 1000.0
+        w.run((15, 59))
+        check("(r162, O6/X1) shares of an order given up arrive later: a sell-off position with the 5-day exit, not a manual one",
+              w.setup("L1") == "selloff" and w.t.state["positions"]["L1"].get("spy_entry") == 594.0, str(w.t.state["positions"].get("L1")))
+    finally:
+        for w in shops[-1:]:
+            w.clean()
+
+
+def r162_record_tests():
+    """(r162, user) Who asked for a start, restart or stop; branch and commit at the start: shown, never a reason not to start."""
+    import contextlib
+    import io
+    import subprocess
+    import tempfile
+    from . import __main__ as M, whoasked as W
+    from .brokers import AccountUnknown
+    from .common import JOURNAL as _J
+    print(chr(10) + "Who asked, and which code runs (r162):")
+    table = {1: (0, "System"), 5: (1, "claude.exe"), 6: (5, "powershell.exe"), 7: (6, "python.exe"), 8: (7, "python.exe")}
+    check("(r162) the programs above this one, nearest first", W.parents(table, 8) ==
+          ["python.exe 7", "powershell.exe 6", "claude.exe 5", "System 1"], str(W.parents(table, 8)))
+    check("(r162) process numbers in a circle or a parent that is gone: it ends", W.parents({3: (4, "a"), 4: (3, "b")}, 3) == ["b 4"]
+          and W.parents({3: (9, "a")}, 3) == [], "")
+    me = W.asked(["restart", "--code", "--key=sk-12345"])
+    check("(r162) no secrets: an unknown word of the command line is recorded as (hidden)",
+          me["command"] == "python -m trader restart --code (hidden)" and "sk-12345" not in str(me), str(me))
+    check("(r162) the real user and at least one program above are found", me["user"] not in ("", "unknown")
+          and (os.name != "nt" or len(me["parents"]) > 0), str(me))
+
+    # main() itself, with the work behind it replaced: nothing is started or stopped
+    old = M._ensure_packages, M.cmd_go, M.cmd_stop, M.cmd_run, W.asked, sys_argv(), dict(os.environ), M.active_symbol
+    order = []
+    n0 = len(_J.read_text().splitlines()) if _J.exists() else 0
+    rows = lambda: [json.loads(x) for x in (_J.read_text().splitlines() if _J.exists() else [])[n0:] if '"event": "asked"' in x]
+    try:
+        M._ensure_packages, M.active_symbol = (lambda: None), (lambda: "SPY")
+        M.cmd_go = lambda **k: order.append(("go", len(rows())))
+        M.cmd_stop = lambda: order.append(("stop", len(rows())))
+        M.cmd_run = lambda *a: order.append(("run", len(rows())))
+        os.environ.pop("TRADER_ASKED", None)
+        for words in (["start"], ["restart"], ["stop"], ["run", "--paper", "--sessions", "regular"]):
+            sys_argv(["trader", *words])
+            with contextlib.redirect_stdout(io.StringIO()):
+                M.main()
+        check("(r162) start, restart, stop and a run by hand each leave one record, written before anything else happens",
+              [r_["action"] for r_ in rows()] == ["start", "restart", "stop", "run"]
+              and order == [("go", 1), ("go", 2), ("stop", 3), ("run", 4)], str((rows(), order)))
+        check("(r162) each record has user, parent, command line and time", all(r_.get("user") and r_.get("parent") and r_.get("ts")
+              and r_["command"].startswith("python -m trader ") for r_ in rows()), str(rows()))
+        os.environ["TRADER_ASKED"] = "1"
+        sys_argv(["trader", "run", "--paper"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            M.main()
+        check("(r162) the background run that `start` opens is not recorded a second time", len(rows()) == 4 and len(order) == 5, "")
+
+        def broken(argv):
+            raise OSError("no access")
+        W.asked = broken
+        sys_argv(["trader", "start"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            M.main()
+        check("(r162) the record cannot be made: it starts all the same", order[-1][0] == "go" and len(order) == 6, str(order))
+    finally:
+        M._ensure_packages, M.cmd_go, M.cmd_stop, M.cmd_run, W.asked = old[:5]
+        M.active_symbol = old[7]
+        sys_argv(old[5])
+        os.environ.clear()
+        os.environ.update(old[6])
+
+    def fake(branch="main", dirty="", fail=None):
+        def git(folder, *a):
+            if fail:
+                raise fail
+            return {"rev-parse": "abc1234", "branch": branch, "status": dirty}[a[0]]
+        return W.code_text(W.code_state("x", git))
+    check("(r162) on main, all committed: branch and commit, no warning", fake() == "Code: branch main, commit abc1234", fake())
+    check("(r162) another branch: warned", "commit abc1234" in fake("dev") and "WARNING: this folder is not on main (branch dev)" in fake("dev"), fake("dev"))
+    check("(r162) no branch at all (an old version checked out): warned", "not on main" in fake(""), fake(""))
+    check("(r162) uncommitted changes: warned, with their number", "WARNING: 2 file(s)" in fake(dirty=" M a.py\n?? b.py"), fake(dirty=" M a\n?? b"))
+    check("(r162) git missing, too slow or not a repository: a warning, no error", all("WARNING" in fake(fail=e_) for e_ in
+          (FileNotFoundError("git"), subprocess.TimeoutExpired("git", 10), RuntimeError("not a git repository"))), "")
+    with tempfile.TemporaryDirectory() as d_:
+        st = W.code_state(d_)
+        check("(r162) a real folder without git: no error", st["problem"] and st["commit"] == "unknown", str(st))
+
+    class B:
+        def __init__(self, bad): self.bad = bad
+        def cash(self):
+            self.bad -= 1
+            if self.bad >= 0:
+                raise AccountUnknown("no cash")
+            return 5.0
+    try:
+        got = [M._first_cash(B(2), wait=0)]
+        M._first_cash(B(9), wait=0)
+    except AccountUnknown:
+        got.append("unknown")
+    check("(r162, S7) the first account reply at a start has no cash figure: read again, up to 4 times", got == [5.0, "unknown"], str(got))
+
+
+def sys_argv(new=None) -> list:
+    import sys
+    if new is not None:
+        sys.argv = new
+    return list(sys.argv)
+
+
 def worked_example_tests(base):
     """(r158, user) One worked example per rule of RULES.md, through the trader's own loop with a pretend broker. Every
     expected number is calculated by hand from the rule's text (the sum stands next to it), never taken from the code."""
@@ -5897,6 +6419,18 @@ def worked_example_tests(base):
         w = World(); w.losers(["L1"]); w.spy(594.0).morning("11-27").at("11-27", "12:49"); got = [w.orders("buy")]; w.at("11-27", "12:50")
         ex("H3", "Thanksgiving: market closed; the 13:00 close after it: bought at 12:50, not at 12:49",
            [current_session(dt.datetime(2026, 11, 26, 11, 0, tzinfo=ny))] + got + [w.orders("buy")], [None, [], [("L1", 10, "11-27 12:50")]])
+
+        # ---- (r162) an order without an answer, an account reply without cash: on the pretend Robinhood of r162_tests
+        w = _Shop(base).afternoon(L1="through"); v = _Shop(base).afternoon(L1="lost"); u = _Shop(base)
+        u.list_reply = {"text": "try again later"}; u.afternoon(L1="lost")
+        ex("O6", "the order for L1 gets no answer: it arrived: L1 to L5; it did not: L2 to L6; not to be found out: L2 to L5 only",
+           [list(sorted(x.held())) for x in (w, v, u)], [five, ["L2", "L3", "L4", "L5", "L6"], ["L2", "L3", "L4", "L5"]])
+        w = _Shop(base); w.slow, n_ = 3.0, w.reads
+        w.no_cash = lambda n: {"total_value": "23000", "crypto_buying_power": {"buying_power": "0"}} if n == n_ + 2 else None
+        w.afternoon()
+        ex("S7", "the account reply just before the first order has no cash figure: read again, 23,000 / 23 / $100 = 10 shares, not 1",
+           w.held(), {s_: 10.0 for s_ in five})
+        w.clean()
 
         # ---- (r161, E1) the signal is decided once
         def one_buy(w, day):
@@ -6554,6 +7088,8 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     x2_tests(base)
     r156_tests(base)
     r157_tests(base)
+    r162_tests(base)
+    r162_record_tests()
     worked_example_tests(base)
     rally_tests()
     calendar_tests(base)

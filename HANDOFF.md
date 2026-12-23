@@ -1,4 +1,4 @@
-# Two-Layer Trader: Handoff (version 2026.12.22-r161)
+# Two-Layer Trader: Handoff (version 2026.12.22-r162)
 
 Kept up to date in the repository after every build (see CLAUDE.md). To start a new conversation: share the repository (or attach its code) and this file.
 
@@ -95,6 +95,7 @@ Bug fixes that restore a written rule may ship; any change to a rule waits for t
 ## Robinhood MCP facts (learned the hard way)
 - (r128) Daily bars (`interval day`, `bounds regular`, `adjustment_type split`) are published late: on 11-23 at 20:00 ET today's bar was an `interpolated: true` placeholder at the previous close for most stocks. Use regular-hours 5-minute bars for the latest day; a 5-minute answer over ~2,500 bars can exceed the 1 MB limit.
 - Positions come from `get_equity_positions` (paginated via `cursor`); `get_portfolio` has totals/buying power only.
+- `get_equity_orders` (symbol, created_at_gte, cursor): newest first, `created_at`, `ref_id`, `state`, `cumulative_quantity`; next page in `next`. `get_portfolio` holds `cash` next to a nested `buying_power` and `crypto_buying_power`: only `cash` is the cash (r162).
 - `place_equity_order` returns "submitted" with the order id (no fill price). Quantities must be `1`, not `1.0`.
 - `get_equity_historicals`: `bounds` options are listed only in the description (`regular`, `extended`, `trading`, `24_5`, `24_7`, `hyper_trading`); up to 10 symbols per call.
 - r75: a failed reconnect logs `network` (PC offline / DNS / Robinhood not answering / login failed).
@@ -105,8 +106,9 @@ Bug fixes that restore a written rule may ship; any change to a rule waits for t
 - Trade approvals: not required on this account (`get_trade_approval_setting`).
 - Windows: file replace can fail while another process reads (`write_json` retries; heartbeat never fatal).
 
-## Current state (2026-12-22; r161 pushed, live once the user restarts)
-- r161: the sell-off signal is decided once (E1); SPY back above -1.0% during the buys no longer ends them. Open, to be built next, in this order: P15 (order timeout counted as rejected), P16 (account reply without cash). Deposits (P14) become r162.
+## Current state (2026-12-22; r162 built, live once the user updates the live folder and restarts)
+- r162: O6, a buy order without an answer is looked up in Robinhood's order list before anything else is bought; not to be found out = no replacement and the user is told (`ORDER UNANSWERED`, then `order_found` / `order_not_placed` / `order_unconfirmed`; position field `unsure`; `learnmode._look_up_orders`). S7, an account reply without `cash` is an unknown reading (`account_unknown`, `robinhood.cash_figure`). New records: `asked` (who started or stopped it), branch and commit in `started` (`whoasked.py`). Next: P14, deposits (r163); then P17 (trader killed during the buys) and P18 (sell order without an answer) together in one build.
+- r161: the sell-off signal is decided once (E1); SPY back above -1.0% during the buys no longer ends them.
 - r160: texts and records only. New for the audit: cash on buys, limit on sells, held stocks skipped, `data/live/lists.jsonl` (names of the 8:00 lists, full loser ranking). Research P4 and P7 done: no number changes (table in RULES.md). Open: P14, deposits look like gains.
 - r159: slot locked at the first pick (S4), unknown spread read again and then skipped (O1), no handover without confirmed 24-hour trading (E3); X2 and X6 completed in RULES.md. P5, P12, P13 closed.
 - r158: no trading change. 46 worked examples, one per rule of RULES.md, calculated by hand (`worked_example_tests`; a rule without one fails the suite). They found P13 (S4), fixed in r159. Normal work on the setups no longer uses the control file's name (`setups.ON_HOLD`).
@@ -210,4 +212,5 @@ Bug fixes that restore a written rule may ship; any change to a rule waits for t
 `common.py` config/defaults/paths/logging; `brokers.py` paper broker + Result; `backtest.py` data loaders/backtests;
 `executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py` strategy mode (paused);
 `setups.py` setup registry (r101); `gapdown.py` r99 gap-down setup; `selloff.py` r101 sell-off reversal; `shadowhold.py` r123 sold sell-off positions followed as if kept; `sp1500.json` S&P 1500 list;
-`selftest.py` 633 checks (`python -m trader test`, ~40 s; r151: every Yahoo download/screen is answered empty during tests).
+`whoasked.py` who asked for a start or stop, branch and commit (r162);
+`selftest.py` 707 checks (`python -m trader test`, ~40 s; r151: every Yahoo download/screen is answered empty during tests).
