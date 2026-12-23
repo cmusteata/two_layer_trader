@@ -5,13 +5,14 @@
       "Read(**/.robinhood_*.json)",
       "Read(./config.yaml)",
       "Read(./.robinhood_*.json)",
+      "Read(~/robin/**/config.yaml)",
+      "Read(~/robin/**/.robinhood_*.json)",
 
-      "Write(**/STOP)",
-      "Write(**/PAUSED)",
-      "Write(**/CLOSE_ALL)",
-      "Write(./STOP)",
-      "Write(./PAUSED)",
-      "Write(./CLOSE_ALL)",
+      "Edit(~/robin/**/STOP)",
+      "Edit(~/robin/**/PAUSED)",
+      "Edit(~/robin/**/CLOSE_ALL)",
+      "Edit(~/robin/two_layer_trader/**)",
+      "Edit(~/robin/trader_work/lock/**)",
       "Edit(**/STOP)",
       "Edit(**/PAUSED)",
       "Edit(**/CLOSE_ALL)",
@@ -73,7 +74,39 @@
       "PowerShell(python -m trader restart*)",
       "PowerShell(python -m trader pause*)",
       "PowerShell(python -m trader resume*)",
-      "PowerShell(python -m trader close*)"
+      "PowerShell(python -m trader close*)",
+
+      "Bash(*lock.py approve*)",
+      "PowerShell(*lock.py approve*)",
+      "Bash(*--no-verify*)",
+      "PowerShell(*--no-verify*)",
+
+      "mcp__robinhood__place_equity_order",
+      "mcp__robinhood__cancel_equity_order",
+      "mcp__robinhood__*place_*",
+      "mcp__robinhood__*cancel_*",
+      "mcp__robinhood__*modify_*",
+      "mcp__robinhood__*edit_*",
+      "mcp__robinhood__*submit_*",
+      "mcp__robinhood__*create_*",
+      "mcp__robinhood__*update_*",
+      "mcp__robinhood__*delete_*",
+      "mcp__robinhood__*exercise_*",
+      "mcp__robinhood__*execute*",
+      "mcp__robinhood__*buy*",
+      "mcp__robinhood__*sell*",
+      "mcp__robinhood__*close_*",
+      "mcp__robinhood__*roll_*",
+      "mcp__robinhood__*transfer*",
+      "mcp__robinhood__*deposit*",
+      "mcp__robinhood__*withdraw*"
+    ],
+    "ask": [
+      "Edit(~/robin/**/CLAUDE.md)",
+      "Edit(~/robin/**/RULES.md)",
+      "Edit(~/robin/**/.claude/**)",
+      "Edit(~/robin/**/tools/lock.py)",
+      "mcp__robinhood__*"
     ]
   }
 }
