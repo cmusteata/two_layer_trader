@@ -1246,6 +1246,8 @@ class LearnTrader:
 
     def _buy_checked(self, sym, px, session, ekind, why, stop_px, spread_cap) -> bool:
         """(r68) Buy 1 unit for the opening at the ask (breakouts run away from bid orders)."""
+        if self._buy_paused(sym):
+            return False
         if sym in self.state["positions"]:
             return False
         if self.clock() < (self.state.get("backoff") or {}).get(sym, 0):
@@ -1336,6 +1338,8 @@ class LearnTrader:
                 why_q += f", cut to {want} by the account ceilings"
         qty = max(1, min(want, int(cash_now // (px * 1.003))))
         setup_ = ekind in SU.BY_EKIND
+        if self._buy_paused(sym):                      # again: the readings above can take a while
+            return False
         noref = self._buy_without_ref(ekind) if setup_ else None
         rec = self._new_order(sym, "buy", qty, limit, noref=bool(noref))
         group = self._kind(session)
@@ -1408,6 +1412,109 @@ class LearnTrader:
                                    if self.clock() - t_ < PACE_WINDOW_MIN * 60] + [self.clock()]
         self._save()
         return True
+
+    # ---- (r165, RULES.md B6, O10) `pause` and `close`: no new buy, and a buy still open is cancelled
+    def _paused(self) -> bool:
+        from .common import PAUSE_FILE
+        return PAUSE_FILE.exists()
+
+    def _buy_paused(self, sym) -> bool:
+        """Every buy asks this. Paused: same pick once it is over (`resume`)."""
+        if not self._paused():
+            return False
+        self._buys_held = True
+        if self.clock() - getattr(self, "_pause_logged", -1e18) > 1800:
+            self._pause_logged = self.clock()
+            log("buy_blocked", ticker=sym, why="paused by you: no buys until `python -m trader resume`")
+        return True
+
+    def _buy_open(self, p) -> bool:
+        """An answered buy that is not known to have ended. Its order ends with its day."""
+        return bool(p.get("buy_order")) and not p.get("buy_over") and hasattr(self.broker, "order_status") \
+            and not self._day_over({"sent": p.get("at") or 1.0, "session": p.get("session")})
+
+    def _late_open(self, g) -> bool:
+        """An order given up that turned up after all and is not listed as ended yet: `_late_buy` cancels it."""
+        return bool(g.get("id")) and not g.get("done") and not self._day_over(g)
+
+    def _buy_rec(self, p) -> dict:
+        return next((o for o in self.state.get("orders") or [] if o.get("id") and o["id"] == p.get("buy_order")), {})
+
+    def _cancel_buys(self, positions: dict, closing: bool) -> None:
+        """Every loop. Paused or closing: looks once at each buy that is not known to have ended, and cancels it. Once asked, the
+        cancel is asked again until the order list shows the order as ended, also after `resume` or a restart."""
+        stop = closing or self._paused()
+        for sym, p in list(self.state["positions"].items()):
+            if p.get("buy_cancel") or (stop and self._buy_open(p)):
+                try:
+                    self._cancel_buy(sym, p, positions, closing)
+                except Exception as e:
+                    self._trouble(sym, e)
+        for sym, x in (self.state.get("gave_up") or {}).items() if stop else ():
+            g = x.get("given_up") or {}
+            if self._late_open(g) and self.clock() - g.setdefault("cancel_since", self.clock()) >= UNSURE_HOLD_S \
+                    and not g.get("cancel_told"):
+                g["cancel_told"] = True
+                self._buy_cancel_unconfirmed(sym, g.get("qty"), g["id"])
+                self._save()
+
+    def _cancel_buy(self, sym, p, positions, closing) -> None:
+        c, oid, whole = p.get("buy_cancel"), p.get("buy_order"), self._buy_rec(p).get("qty")
+        if not self._buy_open(p) or (whole and p.get("cost_confirmed") and sym in positions
+                                     and min(float(p.get("qty") or 0), float(positions[sym].qty)) >= whole - 1e-6):
+            p.pop("buy_cancel", None)                  # its day is over, or all its shares are there: so is the order
+            p["buy_over"] = True
+            self._save()
+            return
+        if c and self.clock() - c["last"] < CANCEL_AGAIN_S:
+            return
+        st = None if c else self._status(oid)
+        if st is None or st["open"]:
+            ok = self.broker.cancel_order(oid)
+            if not c:
+                log("buy_cancel", ticker=sym, order=oid, taken=ok, why="close" if closing else "paused",
+                    effect="asked again until Robinhood lists the order as ended")
+            c = p["buy_cancel"] = {"asked": self.clock(), **(c or {}), "last": self.clock()}
+            st = self._status(oid)
+        if st and not st["open"]:
+            self._buy_ended(sym, p, positions, closing, st)
+            return
+        if self.clock() - c["asked"] >= UNSURE_HOLD_S and not c.get("told"):
+            c["told"] = True
+            self._buy_cancel_unconfirmed(sym, self._buy_rec(p).get("qty") or p.get("qty"), oid)
+        self._save()
+
+    def _buy_cancel_unconfirmed(self, sym, qty, oid) -> None:
+        log("order_unconfirmed", ticker=sym, side="buy", qty=qty, order=oid,
+            effect="Robinhood does not confirm that this buy is cancelled; the cancel is tried again")
+        _tell(f"CHECK IN THE ROBINHOOD APP: the buy of {sym}, {_shares(qty or 1)}, cannot be cancelled; the trader keeps trying")
+
+    def _buy_ended(self, sym, p, positions, closing, st) -> None:
+        """The buy is listed as ended. What arrived stays a pick (`close` sells it next); nothing arrived: no trade. Its place is
+        free again without a rest, but not during `close`: that must not cause a new buy."""
+        asked = p.pop("buy_cancel", None)
+        p["buy_over"] = True
+        if st["filled"] or p.get("filled") or sym in positions:
+            if st["filled"] and not p.get("cost_confirmed"):        # what will be in the account; it can take some seconds
+                p["qty"] = int(st["filled"]) if float(st["filled"]).is_integer() else st["filled"]
+            if asked:
+                log("buy_cancelled", ticker=sym, order=p.get("buy_order"), filled=st["filled"], effect="what arrived stays a pick")
+        else:
+            self.state["positions"].pop(sym, None)
+            for k_ in () if closing else ("so", "gd"):
+                b_ = (self.state.get(k_) or {}).get("bought") or []
+                if sym in b_:
+                    b_.remove(sym)
+                    if k_ == "so":
+                        SO.reopen(self.state["so"])
+            if st.get("rejected"):                    # Robinhood's refusal, not the pause: it rests (O2)
+                self.state.setdefault("backoff", {})[sym] = self.clock() + FAILED_BUY_BACKOFF_MIN * 60
+            log("buy_cancelled", ticker=sym, order=p.get("buy_order"), filled=0, effect="not bought, no trade"
+                + ("" if closing else "; its place is free again"))
+        self._stale = True                             # read the account again before anything else
+        if hasattr(self.broker, "_pf_time"):
+            self.broker._pf_time = 0.0
+        self._save()
 
     def _look_up_orders(self, positions: dict) -> None:
         """(r162, r164, RULES.md O6) Every loop: what became of the buy orders without an answer? `unsure`: nothing is known yet;
@@ -1484,9 +1591,12 @@ class LearnTrader:
         self._save()
 
     def _not_bought(self, sym, p, u, res, age, pos=None) -> None:
-        """The place is free again. pos: shares in the account that other orders explain: manual (RULES.md X9)."""
+        """The place is free again, but not during `close` (O10): that must not cause a new buy. pos: shares in the account that
+        other orders explain: manual (RULES.md X9)."""
+        from .common import CLOSE_FILE
+        closing = CLOSE_FILE.exists()
         self.state["positions"].pop(sym, None)
-        for k_ in ("so", "gd"):
+        for k_ in () if closing else ("so", "gd"):
             b_ = (self.state.get(k_) or {}).get("bought") or []
             if sym in b_:
                 b_.remove(sym)
@@ -1496,7 +1606,8 @@ class LearnTrader:
         log("order_not_placed", ticker=sym, side="buy", order=res.get("id"), after_s=round(age),
             why="listed as rejected or cancelled" if res["state"] == "no" else "not in Robinhood's order list, "
                 + ("its shares come from another order" if pos else "no shares"),
-            effect="not bought; the next pick may take its place" + ("; the shares are manual" if pos else ""))
+            effect="not bought; " + ("its place stays used, because of `close`" if closing else "the next pick may take its place")
+                + ("; the shares are manual" if pos else ""))
         if pos:
             self._adopt(sym, pos)
         self._save()
@@ -1994,7 +2105,7 @@ class LearnTrader:
         fits. Losers and younger positions are never sold for this (they still recover: data/research/review/
         day5_odds.out). Regular hours only. Returns True if anything was sold."""
         from . import selloff as _SO
-        if (session or "regular") != "regular":
+        if (session or "regular") != "regular" or self._paused():         # (r165, RULES.md B6)
             return False
         if any(str((p_.get("selling") or {}).get("why")).startswith("making room") for p_ in self.state["positions"].values()):
             return False                               # (r164, RULES.md L5) that sale is open or without an answer: no other stock
@@ -2082,8 +2193,8 @@ class LearnTrader:
     def _drop_unfilled(self, sym, p, why) -> bool:
         """(r141) Cancels the open buy order of a position that never filled and drops it (no trade record).
         False if it filled after all (the caller keeps it)."""
-        if p.get("unsure"):
-            return False                               # (r162, RULES.md O6) no id to cancel it with yet: kept
+        if p.get("unsure") or p.get("buy_cancel"):
+            return False                               # (r162, RULES.md O6) no id to cancel it with yet: kept (r165: cancel under way)
         ok = self.broker.cancel_order(p.get("buy_order")) if hasattr(self.broker, "cancel_order") else False
         if hasattr(self.broker, "_pf_time"):
             self.broker._pf_time = 0.0
@@ -2102,6 +2213,8 @@ class LearnTrader:
         for sym, p in list(self.state["positions"].items()):
             if p.get("filled") or not p.get("passive_until") or self.clock() < p["passive_until"]:
                 continue
+            if self._paused() or p.get("buy_cancel"):
+                continue                                 # (r165, RULES.md B6) `_cancel_buys` cancels it
             ok = self.broker.cancel_order(p.get("buy_order")) if hasattr(self.broker, "cancel_order") else False
             if hasattr(self.broker, "_pf_time"):
                 self.broker._pf_time = 0.0
@@ -2542,15 +2655,19 @@ class LearnTrader:
         self._login_watch()
         if session not in self.cfg["sessions"]:
             return
+        from .common import CLOSE_FILE
+        closing = CLOSE_FILE.exists()                  # (r165) one answer for the whole loop: buys are cancelled before the sales
         try:
-            positions = self.broker.positions()
+            positions = self._read_positions()
         except Exception:
             self._look_up_orders({})                   # (r162, O6) the user is told also when the account cannot be read
+            self._cancel_buys({}, closing)
             self._check_pending_sells(None)
             raise
         self._stale = False
         self._look_up_orders(positions)
         self._late_orders(positions)
+        self._cancel_buys(positions, closing)
         self._late_sales(positions)
         # adopt shares in the account that the trader isn't tracking (e.g. bought before a restart)
         for sym, pos in positions.items():
@@ -2566,7 +2683,7 @@ class LearnTrader:
         self._check_pending_sells(positions)
         if self._stale:                                # a sale was booked or given up: compare with the account as it is now
             try:
-                positions = self.broker.positions()
+                positions = self._read_positions()
             except Exception as e:
                 self._trouble("account", e)
         self._missed_sales()
@@ -2596,7 +2713,8 @@ class LearnTrader:
                     if p.get("ekind") in SU.BY_EKIND and got_ < float(p.get("qty") or 1):
                         # (r107) a setup buy of several shares filled only in part: keep what filled, cancel the rest
                         # (setups do not chase: the gap-down edge is gone within minutes of the open)
-                        ok_ = self.broker.cancel_order(p.get("buy_order")) if hasattr(self.broker, "cancel_order") else False
+                        ok_ = bool(p.get("buy_over")) or (
+                            self.broker.cancel_order(p.get("buy_order")) if hasattr(self.broker, "cancel_order") else False)
                         log("buy_partial", ticker=sym, wanted=p.get("qty"), filled=got_, rest_cancelled=ok_)
                         p["qty"] = int(got_) if got_.is_integer() else got_
                     self._save()
@@ -2607,13 +2725,9 @@ class LearnTrader:
                         self._sync_manual(sym, p, positions[sym])
                 p["filled"] = True
                 continue
-            if not p.get("filled") and self.clock() - p.get("at", 0) < 600:
+            if not p.get("filled") and (p.get("buy_cancel") or self.clock() - p.get("at", 0) < 600):
                 continue                              # order still filling: don't treat it as closed
-            p["missing"] = p.get("missing", 0) + 1
-            if p["missing"] < 3:                      # confirm on several fresh reads before believing it
-                if hasattr(self.broker, "_pf_time"):
-                    self.broker._pf_time = 0.0
-                self._save()
+            if not self._gone(p):                     # confirm on several fresh reads before believing it
                 continue
             if not p.get("filled"):
                 # (r141) a buy that never filled is not a trade: cancel its order at Robinhood (it stayed open
@@ -2637,7 +2751,7 @@ class LearnTrader:
             picks.pop(s_)
         wanted = list(self.state["positions"]) + list(picks) + ["SPY", "QQQ"]
         self._px = self.broker.quotes(list(dict.fromkeys(wanted))) if wanted else {}   # ONE request per loop
-        if self._close_all(session, positions):
+        if closing and self._close_all(session, positions):
             return                                    # (r118) closing everything: nothing else this loop
         if pb:
             self._rollover(session)
@@ -2707,6 +2821,24 @@ class LearnTrader:
             if len(self.state["positions"]) > n0:
                 break
 
+    def _read_positions(self) -> dict:
+        """The positions, and which account reading they come from (`_read_at`; 0: an old one, no new one was possible)."""
+        got = self.broker.positions()
+        self._reads = getattr(self, "_reads", 0) + 1   # a broker that does not say when it read: always new
+        self._read_at = getattr(self.broker, "_pf_time", self._reads)
+        return got
+
+    def _gone(self, p) -> bool:
+        """(r165, RULES.md X12) The last reading does not show this position's shares. True once 3 new readings in a row did not."""
+        if self._read_at and self._read_at != p.get("missing_at"):
+            p["missing"], p["missing_at"] = p.get("missing", 0) + 1, self._read_at
+        if p.get("missing", 0) >= 3:
+            return True
+        if hasattr(self.broker, "_pf_time"):
+            self.broker._pf_time = 0.0
+        self._save()
+        return False
+
     def _late_is_ours(self, sym, late, pos) -> bool:
         """(r162, r164, RULES.md O6) Shares of a stock whose order was given up: the pick's, unless other orders explain all of them,
         or the pick has sold all that the order bought."""
@@ -2746,7 +2878,8 @@ class LearnTrader:
 
     def _close_all(self, session, positions) -> bool:
         """(r118) `python -m trader close`: sell every position at the bid (protective); the setups then carry on
-        as usual. Returns True while closing."""
+        as usual. Returns True while closing. (r165, RULES.md O10) A buy that is not known to have ended is cancelled first
+        (`_cancel_buys`), then what arrived is sold; done only when no buy is open any more."""
         from .common import CLOSE_FILE
         if not CLOSE_FILE.exists():
             return False
@@ -2757,6 +2890,8 @@ class LearnTrader:
             log("CLOSE_ALL", by="you (python -m trader close)", positions=sorted(self.state["positions"]))
         left = [s_ for s_ in self.state["positions"]] + [s_ for s_ in positions if s_ not in self.state["positions"]]
         if not left:
+            if any(self._late_open(x.get("given_up") or {}) for x in (self.state.get("gave_up") or {}).values()):
+                return True                            # `_late_buy` is cancelling it
             CLOSE_FILE.unlink(missing_ok=True)
             log("close_all_done", effect="every position sold; the setups carry on as usual")
             return False
@@ -2764,6 +2899,13 @@ class LearnTrader:
             p_ = self.state["positions"].get(sym)
             if p_ is None or p_.get("selling"):
                 continue
+            seek = p_.get("seek")                      # shares there, the order not listed: looked for as long as O6 does
+            if p_.get("unsure") or self._buy_open(p_) or (seek and self.clock() - seek["since"] < UNSURE_GIVE_UP_S):
+                if p_.get("filled"):
+                    self._hold_safe(sym, p_, session)  # what arrived waits for the cancel, its stop doesn't
+                continue
+            if not p_.get("filled"):
+                continue                               # the shares of an ended buy are not in the account yet
             px = (self._px or {}).get(sym) or (self.broker.quotes([sym]) or {}).get(sym)
             if px:
                 self._sell(sym, px, "closed by you (python -m trader close)", session or "regular", protective=True)
@@ -3044,6 +3186,8 @@ class LearnTrader:
 
     def _maybe_enter(self, pk, session=None):
         sym = pk["symbol"]
+        if self._buy_paused(sym):
+            return                                       # (r165, RULES.md B6)
         px = (getattr(self, "_px", {}) or {}).get(sym)
         if px is None:
             px = self.broker.quotes([sym]).get(sym)           # a new pick, not in this loop's batch
@@ -3372,9 +3516,16 @@ class LearnTrader:
                 pos0.setdefault("sale_due", {"kind": kind_, "why": why, "day": day_})
         if pos0.get("selling") or self._sale_blocked(sym):
             return                                        # (r164, RULES.md O5, O7) an earlier sale may still be open at Robinhood
+        if pos0.get("missing"):
+            return                                        # (r165, RULES.md X12) this loop's reading does not show the shares either
         if hasattr(self.broker, "_pf_time"):
             self.broker._pf_time = 0.0                # force a fresh portfolio read
-        held = self.broker.positions().get(sym)
+        held = self._read_positions().get(sym)
+        if not held and pos0:
+            log("sell_skipped", ticker=sym, why="this account reading does not show the shares: nothing sent. Back at the next "
+                "readings: sold then; 3 new readings without them: the position is over")
+            self._gone(pos0)                              # the first of the three; the next ones are the loop's
+            return
         if not held or held.qty < 1:
             log("sell_skipped", ticker=sym, why="share no longer in the account (closed outside?); nothing sold")
             self._closed(sym, None, "closed outside the trader")
@@ -3600,6 +3751,12 @@ class LearnTrader:
         p = self.state["positions"].pop(sym, None)
         if p and p.get("seek"):
             self._give_up_buy(sym, dict(p), p["seek"])          # (r164, O6) its buy order was not found yet: a rest is still cancelled
+        elif p and p.get("buy_cancel"):
+            # (r165, RULES.md B6) sold (a stop) while the cancel of its buy is not confirmed: it is cancelled on
+            rec, late = self._buy_rec(p), {k_: v for k_, v in p.items() if k_ != "buy_cancel"}
+            self._give_up_buy(sym, late, {"sent": rec.get("sent") or p["at"], "limit": rec.get("limit"), "ref": rec.get("ref"),
+                                          "qty": rec.get("qty")})
+            late["given_up"].update(id=p["buy_order"], cancel_since=p["buy_cancel"]["asked"], cancel_told=p["buy_cancel"].get("told"))
         self.state.setdefault("cooldown", {})[sym] = self.clock()   # no immediate re-entry in this stock
         won = bool(p and exit_px and exit_px > p["entry"])
         self.state.setdefault("exit_won", {})[sym] = cycle_of(self.clock()) if won else None

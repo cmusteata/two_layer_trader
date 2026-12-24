@@ -2,6 +2,15 @@
 
 Older entries (r162 and before) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## r165 (2026-12-23)
+P32, P37 and P38 (user). `pause`, `close` and shares missing from one reading.
+- B6, new: `pause` holds back every buy and every sale for room; before, it did nothing for the setups. A buy still open is cancelled until Robinhood lists it as ended; the same picks go on after `resume`. Both status screens show the pause.
+- O10, new: `close` cancels open and unanswered buys first, then sells what arrived; before, it forgot them and recorded a trade of 0.
+- X12, new: one account reading without the shares no longer ends a position when its sale is due; three new ones do. An old reading looked at again does not count.
+- B2: `resume` during a pause ends only the pause; a -15% stop needs a second one.
+- You may notice: a pause set before r165 counts from its first start on; `resume` from about 15:56 on buys nothing that day, as before; `close` can take longer, because it waits until every open buy has ended, and shares of such a buy that have arrived are sold only then (their stop works meanwhile). While Robinhood refuses account readings, a position missing from the last one waits, its sale and stop too; and if a day-4 position is missing when room is needed (L5), the next one can be sold instead.
+- Corrections to the entry handoff-split below: not every other text file has the limit of 10,000 bytes, RULES.md and log-analyst.md have higher ones. CLAUDE.md now says that weaker results are "logged as a record"; that follows from the split of HANDOFF.md. Open item 8 in HANDOFF.md now says that X3 is looked at again after "10 NEW rallies" (before: "10 or more noted"); the older text already meant new ones.
+
 ## Build tools (2026-12-23, after r164, no version change: no trading code changed): handoff-split
 HANDOFF.md and CHANGELOG.md are short now (user): at most 10,000 bytes each, like every other text file; `tools/records.py` no longer has them on its list of exceptions. HANDOFF.md holds what a new session needs first; its old text, word for word, is in the records. The open items keep their numbers. The eight rules that count but are missing in RULES.md are named in HANDOFF.md until they are added there. CLAUDE.md: what a new session reads first, and that the number of slots is chosen again each time a strategy is added (user). README.md and `builder.md` no longer point to parts of HANDOFF.md that moved. RULES.md is unchanged.
 
