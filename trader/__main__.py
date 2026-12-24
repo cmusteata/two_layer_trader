@@ -982,6 +982,11 @@ def cmd_show(cycle: str | None = None):
     print(f"\nOther cycles: python -m trader show YYYY-MM-DD   ({', '.join(r['cycles'][-6:])})")
 
 
+# (r165, RULES.md B6) on both status screens
+PAUSED_TEXT = ("PAUSED: no new buys, and a buy that is still open is cancelled. Exits and stops go on. "
+               "To buy again: python -m trader resume")
+
+
 def cmd_status_learning():
     """Status for learning mode (no strategy-mode plans, challenger, shadow or activity levels)."""
     from . import learnmode as LM, usage, __version__
@@ -997,7 +1002,7 @@ def cmd_status_learning():
           + (f"   (RUNNING {running_ver}: restart to use the new code)" if running_ver else ""))
     print(f"Trader:      {'RUNNING' if h == 'running' else 'NOT RESPONDING' if h == 'stalled' else 'not running'}")
     print(f"Sessions:    {', '.join(sess) or '?'}   (now: {now_s}, {'ACTIVE' if now_s in sess else 'inactive'})")
-    print(f"Orders:      {'PAUSED' if PAUSE_FILE.exists() else 'allowed'}")
+    print(f"Orders:      {PAUSED_TEXT if PAUSE_FILE.exists() else 'allowed'}")
     try:
         from .universe import UNIVERSE_FILE
         u = read_json(UNIVERSE_FILE) or {}
@@ -1105,6 +1110,9 @@ def cmd_dashboard():
         if crash:
             print(f"Last crash: {crash}")
     learn = bool(info.get("learn"))
+    from .common import PAUSE_FILE
+    if PAUSE_FILE.exists():
+        print(PAUSED_TEXT)
     if learn:
         from . import learnmode as _lm
         _pos = (read_json(_lm.STATE_FILE) or {}).get("positions", {})
@@ -2002,10 +2010,16 @@ def main():
         if a.command == "pause":
             PAUSE_FILE.touch()
         else:
+            was_paused = PAUSE_FILE.exists()
             PAUSE_FILE.unlink(missing_ok=True)
             for mode in ("paper", "live"):              # clear a drawdown halt; peak restarts now
                 pf = ROOT / "data" / mode / "peak.json"
                 pk = read_json(pf)
+                if was_paused:                          # (r165, RULES.md B2, B6) ends only the pause
+                    if any((read_json(f_) or {}).get("halted") for f_ in (pf, ROOT / "data" / mode / "guard.json")):
+                        print(f"{mode}: the pause is over. The stop after a big loss is STILL ON: no buys. To end it too, run a "
+                              "second time:  python -m trader resume")
+                    continue
                 if pk and pk.get("halted"):
                     write_json(pf, {})
                     print(f"{mode}: drawdown halt cleared; the peak restarts from current equity.")

@@ -5,8 +5,9 @@ Then CLAUDE.md (how we work), RULES.md only for the rule IDs you need (47 KB), a
 IDs such as `ev-061` are records, private, in `../records`: `python tools/records.py show ev-061`. More under "How to find the rest".
 
 ## Current state (2026-12-23)
-- **r164 is live since 2026-12-23, 16:49** (`chg-r164`): orders saved with an own number and looked up after a restart, safe state file. `dev` also has build tools
-  (`chg-006`) and this split: no trading code, they go to main with the next release.
+- **r164 is live since 2026-12-23, 16:49** (`chg-r164`): orders saved with an own number and looked up after a restart, safe state file.
+- **r165 is built, not released** (CHANGELOG.md): `pause` works, `close` cancels open buys, one bad account reading ends no position. Until it runs live, `pause` holds back
+  nothing and `close` forgets open buys. `dev` also has build tools (`chg-006`) and the split of this file; they go to main with the next release.
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
 - No positions, no open orders. Last sell-off signal: 12-10. Closed trades: sell-off 29 (16 won), gap-down 16 (8 won), all modes 339.
 - Thu 12-24: the market closes at 13:00, sell-off check at 12:50. The Robinhood login expires at 14:59 ET: the user logs in before. 12-25: closed.
@@ -21,9 +22,10 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
   the user), `keep.py` (cost file, backup; old copies go only after the user's `delete_ok.txt`), `records.py`. What they can't catch: `fact-034`, `fact-035`.
 
 ## Commands (`python -m trader ...`)
-- Only the user: `start` (always live), `restart`, `stop`, `resume` (ends a -15% stop, B2), and the next two:
-- `close` sells everything, at any hour; the setups go on. **After every `close`, look in the Robinhood app for open buys and cancel them (P32).**
-- `pause` **does not hold back setup buys: don't rely on it** (`chg-059`).
+- Only the user: `start` (always live), `restart`, `stop`, and the next three:
+- `close` cancels open buys and sells everything, at any hour, but only while the trader runs (O10); the setups go on.
+- `pause` stops all buys until `resume`, also over a restart; exits and stops go on (B6).
+- `resume` ends a pause; without a pause it ends a -15% stop (B2). Both on: a second `resume` for the stop.
 - `money`: open questions about deposits and withdrawals (B5); `money deposit`, `withdrawal` or `neither` answers; `money record ...` counts an old one in `report` only.
 - `why` (today's picks, orders, exits), `watch` (live feed), `report`, `lessons`, `show [date]`, `stats`, `bars --live`.
 - `shadowhold` (sold positions followed as if kept), `rallies` (SPY +3% days; `rallies note ...`).
@@ -34,13 +36,14 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - **Sell-off** (`selloff.py`): list and betas from 8:00 (E2; E3: only stocks that trade 24 hours). SPY at -1% or lower from 15:50 (E1): the 5 highest betas of the
   20 biggest losers (E4). Sold on day 5, or day 10 if SPY is under its level at the buy (X1, X2), on a SPY +3% day (X3), or at -20% (X4). Missed sale: X11.
 - **Gap-down** (`gapdown.py`, on hold): G1 to G5, X6, X7; handover X5. **P31 must be fixed before the hold is lifted.**
-- Size: 1/23 of the account (S1 to S4); ceilings L4; room for a new pick L5. Breakers: B1 to B3. Shares bought by hand: X9, X10.
-- Regular hours only (H1). Evidence: extended hours lost under every exit in the replays of 11-06 to 11-10 (`old-014`), and live overnight 8 small losses, about
-  the spread (`ev-002`).
+- Size: 1/23 of the account (S1 to S4); ceilings L4; room for a new pick L5. Breakers: B1 to B3. Shares bought by hand: X9, X10; the user does not trade by hand in
+  this account (2026-12-23).
+- Regular hours only (H1). Evidence: in the replays of 11-06 to 11-10 extended hours lost under every exit; only the replay with premarket at 9:25 was +1.6%
+  (`old-014`); live overnight 8 small losses, about the spread (`ev-002`).
 - A new setup: evidence first, then module, registry (`setups.SETUPS`, `MAX_OPEN`) and self-tests; the number of slots is chosen again (`fact-021`).
 - Exchange calendar in `common.py`: ends with 2027, extend it before (`fact-006`).
-- **Eight rules count but are not in RULES.md yet** (`fact-054`, `chg-059`, `fact-055`): buys are limited to the ask, at most 0.6% above the price used; stops count from
-  Robinhood's average cost; a position is gone only after 3 readings without it; `close` works after hours too; an S&P 1500 list under 1,400 names is refused; betas
+- **Seven rules count but are not in RULES.md yet** (`fact-054`, `chg-059`, `fact-055`): buys are limited to the ask, at most 0.6% above the price used; stops count from
+  Robinhood's average cost; a position is gone only after 3 readings without it, also when no sale is due (X12 names only that case); an S&P 1500 list under 1,400 names is refused; betas
   missing for more than half of the 20 biggest losers are read once at 15:50; a stock sold for room is not bought back for 30 minutes; a stock split adjusts the position, no trade.
 
 ## For the next builder: orders, `ref_id`, state file (O5 to O9; full text: `chg-r164-2`)
@@ -50,11 +53,13 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - Order states: only `robinhood.OPEN_ORDER` and `ENDED_ORDER`. A state in neither counts as open.
 - Position fields: `unsure`, `seek`, `selling`, `cancel`, `gone`, `sell_refused`, `sale_try`, `sale_due`, `part_sold`, `no_ref`. State: `orders`, `gave_up`, `late_sales`,
   `no_buys_day`, `tell`. What each means: `chg-r164-2`.
+- Pause and close (r165): `_cancel_buys`, every loop. `buy_cancel`: a cancel under way, also after `resume`; `buy_over`: the buy is known to have ended. Sold meanwhile:
+  the order goes on in `gave_up`. `missing`, `missing_at`: new readings without the shares (`_gone`, X12); read positions there only by `_read_positions`.
 - State file: only `_load_state`, `_save`, `_write_whole`. `learn_state.copy.json` is the copy, `*.unreadable-*.json` were set aside.
 - After an order nothing is bought and no peak is set until cash and positions both show it (S6, `fact-032`).
 - `ref_id` refused without naming it: no buys that day, and no message says why. "Duplicate order" counts as a clear refusal (`chg-049`).
-- Next build: P24 to P37 as one build (`chg-059`). The user's order: P32 first, then P37, then the rest; for the rest first a proposal for simpler order code, then
-  cases, then code. P23 is still without a decision (RULES.md).
+- Next (user, `chg-065`): the order book in 7 steps, not one build. r165 was step 1; step 2: random stories in the gate, then the user decides on the rebuild. P23 is still
+  without a decision (RULES.md).
 
 ## Open items (the numbers stay, RULES.md names item 1; rule changes wait for the user)
 1. Watch both setups live against the replays; after about 30 setup trades compare the fill cost and decide the spread cap. Re-run `data/research/review/*.py` monthly.
@@ -65,9 +70,9 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 5. Next research: short gap-ups; premarket volume and float. `ev-064`
 6. Beta picks (E4) and the +3% exit (X3, the user's exception): re-test after every 5 or so live signals; negative with t <= -2: tell the user. `ev-059`
 7. Gap-down comes back only when its rolling 6 months are positive (12-22: negative), P31 is fixed and the user decides. Re-run monthly. `ev-060`
-8. After each SPY +3% day: note its driver (`rallies note`); look at X3 again at 10 or more noted. Due: 2026-12-17 (+3.3%). `ev-065`
+8. After each SPY +3% day: note its driver (`rallies note`); look at X3 again after 10 NEW rallies with a noted driver. Due: 2026-12-17 (+3.3%). `ev-065`
 9. For the user to decide: option D (slots), pattern-day-trader status. A cap on very expensive shares: decided 12-18, no cap (`ev-054`). `ev-066`
-10. Problems P23 to P34: RULES.md, "Open problems"; P35 to P37: `chg-059`. Until P34 is fixed: no trading by hand in a stock with an open or unanswered order.
+10. Problems P23 to P31, P33, P34: RULES.md, "Open problems"; P35, P36: `chg-059`. Until P34 is fixed: no trading by hand in a stock with an open or unanswered order.
 11. Does the trader's Claude API backup work? The user checks the balance. `fact-040`
 
 ## Robinhood traps

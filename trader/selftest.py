@@ -4408,9 +4408,21 @@ def _learnmode_tests(base, LM):
     sb.acct["positions"]["OTHER"]["qty"] = 0                             # you close it yourself
     sb.prices.px["OTHER"] = 40.0
     ts.state["positions"]["OTHER"]["last_assess"] = 0
-    ts._sell("OTHER", 40.0, "test", "regular")
-    check("closed by you: the trader notices and sells nothing (no short)",
-          "OTHER" not in ts.state["positions"] and sb.acct["positions"]["OTHER"]["qty"] == 0)
+    # (r165) RULES.md X12, the user's decision of 2026-12-23: replaces "closed by you: the trader notices and sells nothing
+    # (no short)", which wanted the position gone after ONE reading without the shares. It now ends with the 3rd new one.
+    sent_, real_place = [], sb.place_order
+    sb.place_order = lambda s_, side, *a, **k: (sent_.append((s_, side)), real_place(s_, side, *a, **k))[1]
+    ts._sell("OTHER", 40.0, "test", "regular")                           # the 1st reading without the shares
+    there = ["OTHER" in ts.state["positions"]]
+    for _ in range(2):                                                   # the 2nd and the 3rd: one a loop
+        clock["t"] += 10
+        ts.tick("regular", ["CHEAP", "OTHER"])
+        there.append("OTHER" in ts.state["positions"])
+    sb.place_order = real_place
+    sold_ = [x for x in sent_ if x == ("OTHER", "sell")]
+    check("(r165) [C22] closed by you: still there after the 1st and 2nd new reading without the shares, gone after the 3rd, "
+          "nothing sold (X12)", there == [True, True, False] and sold_ == [] and sb.acct["positions"]["OTHER"]["qty"] == 0,
+          str((there, sold_, sb.acct["positions"]["OTHER"]["qty"])))
     # adopted positions: entry context rebuilt at the real fill time
     import datetime as _dtt
     hist = []
@@ -8771,6 +8783,588 @@ def sys_argv(new=None) -> list:
     return list(sys.argv)
 
 
+# ---- (r165) helpers: pause, close and missing shares on the pretend Robinhood (_Shop)
+class _Shop165(_Shop):
+    """_Shop plus: an account reading without a stock, a refused account reading, a hook before a cancel is taken."""
+
+    def __init__(self, *a, **k):
+        self.before_cancel = None                    # hook(order) when a cancel arrives, before it is taken
+        self.blank_sym, self.blank_left = None, 0    # the next `blank_left` account readings don't show blank_sym
+        self.blank_at_sale = 0                       # start that at the reading made right before a sale (inside _sell)
+        self.at_sale = None                          # hook() at that reading, before it is answered
+        self.refuse_after_blank, self.refuse_until = 0.0, 0.0    # seconds of refused account readings after the blank one
+        self.missed, self.back_at = 0, None          # readings that lacked the stock; time of the first that had it again
+        self.seen_at_miss = []                       # was the stock still a position of the trader when reading k lacked it?
+        super().__init__(*a, **k)
+
+    def call(self, name, args):
+        import sys
+        if name == "cancel_equity_order" and self.before_cancel:
+            for o in self.orders:
+                if o["id"] == args["order_id"] and o["state"] in self.open_states:
+                    self.before_cancel(o)
+        if name in ("get_portfolio", "get_equity_positions") and self.now < self.refuse_until:
+            self.now += 0.2
+            raise RuntimeError(f"{name}: API error 429: Request was throttled. Expected available in "
+                               f"{int(self.refuse_until - self.now) + 1} seconds.")
+        if name == "get_equity_positions" and (self.blank_at_sale or self.at_sale):
+            frame = sys._getframe(1)
+            while frame is not None and frame.f_code.co_name != "_sell":
+                frame = frame.f_back
+            if frame is not None:
+                if self.at_sale:
+                    hook, self.at_sale = self.at_sale, None
+                    hook()
+                if self.blank_at_sale:
+                    self.blank_left, self.blank_at_sale = self.blank_at_sale, 0
+        out = super().call(name, args)
+        if name == "get_equity_positions" and self.blank_sym:
+            rows = out["data"]["positions"]
+            if self.blank_left or not any(r_["symbol"] == self.blank_sym for r_ in rows):
+                self.blank_left = max(0, self.blank_left - 1)
+                out["data"]["positions"] = [r_ for r_ in rows if r_["symbol"] != self.blank_sym]
+                if not self.sent(self.blank_sym, "sell"):    # up to the trader's sale: after it the stock is rightly gone
+                    self.missed += 1                         # (a sale by hand is not in `sent`: C22, C23 count on)
+                self.seen_at_miss.append(self.blank_sym in self.t.state["positions"])
+                if self.refuse_after_blank:
+                    self.refuse_until, self.refuse_after_blank = self.now + self.refuse_after_blank, 0.0
+            elif self.missed and self.back_at is None:
+                self.back_at = self.now
+        return out
+
+
+def _clear165():
+    """The control files, in the tests' own temporary folder."""
+    from .common import CLOSE_FILE, PAUSE_FILE
+    PAUSE_FILE.unlink(missing_ok=True)
+    CLOSE_FILE.unlink(missing_ok=True)
+
+
+def _cmd165(*argv):
+    """`python -m trader <word>` as the user types it; returns what it prints."""
+    import contextlib
+    import io
+    import sys
+    from . import __main__ as M
+    real, mode, out = list(sys.argv), os.environ.get("TRADER_MODE"), io.StringIO()
+    try:
+        sys.argv = ["trader", *argv]
+        with contextlib.redirect_stdout(out):
+            M.main()
+    finally:
+        sys.argv = real
+        if mode is None:
+            os.environ.pop("TRADER_MODE", None)
+        else:
+            os.environ["TRADER_MODE"] = mode
+    return out.getvalue()
+
+
+def _close165(w):
+    """What `python -m trader close` leaves for the running trader (no trader process runs in the tests)."""
+    from .common import CLOSE_FILE, write_json
+    write_json(CLOSE_FILE, {"requested": w.now})
+
+
+def _events165(name, since):
+    from .common import JOURNAL as _J
+    rows = _J.read_text().splitlines()[since:] if _J.exists() else []
+    return [json.loads(x) for x in rows if f'"event": "{name}"' in x]
+
+
+def _mark165():
+    from .common import JOURNAL as _J
+    return len(_J.read_text().splitlines()) if _J.exists() else 0
+
+
+def _at_l3(w, then=None, pause=True):
+    """The moment L3's order arrives: `pause`, then `then(order)`."""
+    def hook(o):
+        if o["sym"] == "L3" and o["side"] == "buy":
+            w.on_place = None
+            if pause:
+                _cmd165("pause")
+            if then:
+                then(o)
+    w.on_place = hook
+
+
+def _signal_paused(base, restart=False, resume=False):
+    """(C1, C2) `pause` at 15:40 on 12-15; resume: at 15:53."""
+    w = _Shop165(base)
+    w.at(15, 40)
+    w.go(15, 40, 5)
+    _cmd165("pause")
+    if restart:
+        w.go(15, 49)
+        w.restart(15, 49)
+    if resume:
+        w.go(15, 53)
+        _cmd165("resume")
+    w.go(15, 58)
+    return w
+
+
+def _close_with_l3(base, l3="rests ok", cancel=None, hook=None, each=None, until=(15, 58)):
+    """(C14 to C17) L1, L2, L4, L5 fill, L3's order is answered and stays open (or fills in part); `close` at 15:52.
+    Returns (w, L3's order, journal mark, what was so when close_all_done was first written)."""
+    w = _Shop165(base)
+    w.trouble = {"L3": l3}
+    if cancel:
+        w.cancel_mode = (cancel[0], cancel[1](w))                # also for a cancel asked before `close`
+    w.at(15, 50).go(15, 52)
+    o = w.sent("L3", "buy")[0]
+    w.before_cancel = hook(w, o) if hook else None
+    mark, done = _mark165(), {}
+
+    def watch():
+        if each:
+            each(w, o)
+        if not done and _events165("close_all_done", mark):
+            done.update(at=w.now, l3=o["state"], open=[x["sym"] for x in w.orders if x["state"] in w.open_states], held=w.held())
+    _close165(w)
+    w.go(*until, each=watch)
+    return w, o, mark, done
+
+
+def _missing_at_sale(base, readings):
+    """(C20, C21) 10 L1 bought 12-15 at $100; the reading before the sale, and `readings` - 1 after it, don't show L1.
+    readings 1 at day 5 (C20): 12-22 15:50."""
+    w = _day5_165(base)
+    w.blank_sym, w.blank_at_sale = "L1", readings
+    mark = _mark165()
+    w.at(15, 50, day=22).go(16, 0, day=22)
+    return w, mark
+
+
+def _owns165(base, **k):
+    """_owns on _Shop165."""
+    plain = _owns(base, **k)
+    plain.__class__ = _Shop165
+    plain.before_cancel, plain.blank_sym, plain.blank_left, plain.blank_at_sale, plain.at_sale = None, None, 0, 0, None
+    plain.refuse_after_blank, plain.refuse_until, plain.missed, plain.back_at, plain.seen_at_miss = 0.0, 0.0, 0, None, []
+    return plain
+
+
+def _day5_165(base, px=100.0):
+    """10 L1, day 5 on 12-22; SPY at its level of the buy (600: no new signal)."""
+    w = _owns165(base, spy=600.0)
+    w.px.update(SPY=600.0, L1=px)
+    return w
+
+
+def r165_tests(base):
+    """(r165) RULES.md B6, O10, X12, B2: `pause`, `close` with a buy open, shares missing when a sale is due. Cases C1 to C25 of
+    trader_work/reports/r165-close-pause-sale/cases.json; the expected values are the cases' and the approved rule text's."""
+    import contextlib
+    import io
+    from . import __main__ as M, learnmode as LM
+    from .common import CLOSE_FILE, PAUSE_FILE, read_json, write_json
+    print(chr(10) + "Pause, close and missing shares (r165):")
+    five, four = _R164_FIVE, ["L1", "L2", "L4", "L5"]
+
+    def case(cid, rule, text, fn):
+        _clear165()
+        try:
+            ok, detail = fn()
+        except (Exception, _Killed) as e:
+            ok, detail = False, repr(e)
+        finally:
+            _clear165()
+        check(f"(r165) [{cid}] {text} ({rule})", ok, str(detail)[:500])
+
+    def syms(orders):
+        return [o["sym"] for o in orders]
+
+    def pos(w):
+        return w.t.state["positions"]
+
+    def trades(w):
+        return [t_[:4] for t_ in _closed_trades(w)]
+
+    def told(w, sym):
+        return [t_ for t_, line in w.told if sym in line]
+
+    # ---- B6: pause
+    def c1(restart):
+        mark = _mark165()
+        w = _signal_paused(base, restart=restart)
+        got = [len(_events165("selloff_signal", mark)) > 0, syms(w.sent()), w.held(), sorted(pos(w))]
+        return got == [True, [], {}, []], got
+    case("C1", "B6", "(a) paused at 15:40, never resumed: the signal is logged, no buy order, no position", lambda: c1(False))
+    case("C1", "B6", "(b) the same with a restart at 15:49: the signal is logged, no buy order, no position", lambda: c1(True))
+
+    def c2():
+        w = _signal_paused(base, resume=True)
+        early = [o["sym"] for o in w.sent() if o["sent_at"] < w.ts(15, 53)]
+        late = [o["sym"] for o in w.sent() if o["sent_at"] >= w.ts(15, 57)]
+        got = [early, syms(w.sent(side="buy")), late, w.held()]
+        return got == [[], five, [], _tens(five)], got
+    case("C2", "B6, E6", "`resume` at 15:53: nothing before it, then L1 to L5, 10 shares each, before 15:57", c2)
+
+    def paused_at_l3(l3="rests ok", then=None, hook=None, cancel=None):
+        w = _Shop165(base)
+        w.trouble = {"L3": l3}
+        if cancel:
+            w.cancel_mode = ("fail", w.ts(*cancel))
+        _at_l3(w, then=(lambda o: then(w, o)) if then else None)
+        w.before_cancel = hook(w) if hook else None
+        mark = _mark165()
+        w.at(15, 50).go(15, 58)
+        return w, mark
+
+    def l3_state(w):
+        return [o["state"] for o in w.orders if o["sym"] == "L3"]
+
+    def c3():
+        w, _m = paused_at_l3()
+        got = [syms(w.sent()), l3_state(w), sorted(pos(w)), w.held(), [t_ for t_ in trades(w) if t_[0] == "L3"]]
+        return got == [["L1", "L2", "L3"], ["cancelled"], ["L1", "L2"], _tens(["L1", "L2"]), []], got
+    case("C3", "B6", "paused as L3's order arrives, L3 open: no order after it, L3 cancelled, no L3 position or trade", c3)
+
+    def c4(n):
+        def all_fill(w):
+            def hook(o):
+                if o["sym"] == "L3":
+                    w.before_cancel = None
+                    w.fill(o)
+            return hook
+        w, _m = paused_at_l3(("part ok", 4)) if n == 4 else paused_at_l3(hook=all_fill)
+        first = [syms(w.sent()), l3_state(w), pos(w).get("L3", {}).get("qty"), w.held().get("L3"), w.setup("L3")]
+        w.px["L3"] = 80.5
+        w.at(11, 0, day=16).go(11, 1, day=16)
+        above = len(w.sent("L3", "sell"))
+        w.px["L3"] = 79.9
+        w.go(11, 3, day=16)
+        got = first + [above, [o["q"] for o in w.sent("L3", "sell")], "L4" in syms(w.sent())]
+        want = [["L1", "L2", "L3"], ["cancelled" if n == 4 else "filled"], n, n, "selloff", 0, [float(n)], False]
+        return got == want, got
+    case("C4", "B6, X4", "(a) 4 of L3's 10 filled: the rest of 6 cancelled, a pick of 4 with the stop at $80, no L4", lambda: c4(4))
+    case("C4", "B6, X4", "(b) all 10 fill just before the cancel: a pick of 10 with the stop at $80, no L4", lambda: c4(10))
+
+    def c5():
+        w = _Shop165(base)
+        w.trouble = {"L3": "rests ok"}
+        _at_l3(w)
+        w.at(15, 50).go(15, 53)
+        _cmd165("resume")
+        w.go(15, 58)
+        before = [o["sym"] for o in w.sent() if o["sent_at"] < w.ts(15, 53)]
+        after = [o["sym"] for o in w.sent() if o["sent_at"] >= w.ts(15, 53)]
+        refs = [o["sent_ref"] for o in w.sent("L3", "buy")]
+        got = [before, after, len(refs) == len(set(refs)) == 2 and all(refs), l3_state(w), w.held(), sorted(pos(w))]
+        return got == [["L1", "L2", "L3"], ["L3", "L4", "L5"], True, ["cancelled", "filled"], _tens(five), five], got
+    case("C5", "B6, L1", "`resume` at 15:53: L3 again with its own ref_id (no 1h rest), L4, L5: 5 picks, no sixth", c5)
+
+    def c6():
+        w, _m = paused_at_l3(cancel=(15, 53, 30))
+        o = w.sent("L3", "buy")[0]
+        asked, t_ = w.cancel_asked(o), told(w, "L3")
+        got = [syms(w.sent()), len(t_), bool(asked and t_ and t_[0] - asked[0] >= 90), len(asked) >= 2, o["state"], "L3" in pos(w)]
+        return got == [["L1", "L2", "L3"], 1, True, True, "cancelled", False], (got, len(asked))
+    case("C6", "B6", "cancels fail until 15:53:30: told once after 90 s, asked again until cancelled, no L4, no L3", c6)
+
+    def c7(how):
+        w, _m = paused_at_l3(how)
+        got = [syms(w.sent()), l3_state(w), "L3" in pos(w), w.held(), [t_ for t_ in trades(w) if t_[0] == "L3"]]
+        return got == [["L1", "L2", "L3"], ["cancelled"] if how == "rests" else [], False, _tens(["L1", "L2"]), []], got
+    case("C7", "B6, O6", "(a) no answer, open at Robinhood: found, cancelled; no other stock, no L3, no trade", lambda: c7("rests"))
+    case("C7", "B6, O6", "(b) no answer, never arrived: given up by O6; no other stock, no L3, no trade", lambda: c7("lost"))
+
+    def c8():
+        w = _owns165(base, syms=("L9",), bought=9, cash=50.0)
+        w.avg["L9"] = 90.0
+        pos(w)["L9"]["entry"] = 90.0
+        with w.quiet():
+            w.t._save()
+        w.at(15, 40).go(15, 40, 5)
+        _cmd165("pause")
+        mark = _mark165()
+        w.go(15, 58)
+        got = [len(_events165("selloff_signal", mark)) > 0, [(o["sym"], o["side"]) for o in w.sent()], w.held()]
+        return got == [True, [], {"L9": 10.0}], got
+    case("C8", "B6, L5", "paused, $50 cash, L9 on day 4 in profit: no sale to make room and no buy", c8)
+
+    def c9():
+        w = _owns165(base, syms=("L1", "L2"), spy=600.0)
+        w.px["SPY"] = 600.0                          # at its level of the buy, and no new signal
+        w.at(9, 0, day=16)
+        _cmd165("pause")
+        w.go(9, 2, day=16)
+        w.at(10, 59, day=17).go(11, 0, day=17)
+        w.px["L2"] = 79.9
+        w.go(11, 3, day=17)
+        w.at(15, 49, day=22).go(16, 0, day=22)
+        sales = [(o["sym"], o["q"]) for o in w.sent()]
+        when = [o["sent_at"] for o in w.sent()]
+        ok = (sales == [("L2", 10.0), ("L1", 10.0)] and w.ts(11, 0, day=17) <= when[0] <= w.ts(11, 1, day=17)
+              and w.ts(15, 50, day=22) <= when[1] < w.ts(16, 0, day=22) and w.held() == {} and PAUSE_FILE.exists())
+        return ok, (sales, [dt.datetime.fromtimestamp(x, w.ny).strftime("%d %H:%M:%S") for x in when])
+    case("C9", "B6, X1, X4", "paused: L2 stopped out on 12-17 at 11:00, L1 sold on day 5 from 15:50", c9)
+
+    def c10():
+        text = ("PAUSED: no new buys, and a buy that is still open is cancelled. Exits and stops go on. "
+                "To buy again: python -m trader resume")
+        _Shop165(base)
+
+        def screens():
+            out = []
+            for show in (M.cmd_status_learning, M.cmd_dashboard):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    show()
+                out.append(buf.getvalue())
+            return out
+        _cmd165("pause")
+        paused = [text in s_ for s_ in screens()]
+        _cmd165("resume")
+        after = [text in s_ or "PAUSED:" in s_ for s_ in screens()]
+        return [paused, after] == [[True, True], [False, False]], {"status, dashboard paused": paused, "after resume": after}
+    case("C10", "B6", "both status screens show the PAUSED sentence while paused, not after `resume`", c10)
+
+    def guarded(peak, halted, pause):
+        """Account 23,000, day's start 23,000, the peak and the stop as given; `pause` or not, `resume` once before 15:50."""
+        w = _Shop165(base)
+        g = read_json(LM.GUARD_FILE(), {}) or {}
+        g.update({"day": "2026-12-15", "start": 23000.0, "peak": peak, "halted": halted, "day_halted": False})
+        write_json(LM.GUARD_FILE(), g)
+        w.at(15, 30).go(15, 30, 5)
+        if pause:
+            _cmd165("pause")
+        answer = _cmd165("resume")
+        w.at(15, 50).go(15, 58)
+        return w, answer
+
+    def guard_now():
+        g = read_json(LM.GUARD_FILE(), {}) or {}
+        return [bool(g.get("halted")), g.get("peak")]
+
+    def c11():
+        w, answer = guarded(27500.0, True, True)
+        a = answer.lower()
+        first = [PAUSE_FILE.exists(), guard_now(), syms(w.sent()),
+                 "still" in a and "resume" in a and ("second" in a or "again" in a)]
+        _cmd165("resume")
+        got = first + [guard_now()[0]]
+        return got == [False, [True, 27500.0], [], True, False], (got, answer[:200])
+    case("C11", "B2, B6", "paused and -15% stop: one `resume` ends only the pause and says so, a second one ends the stop", c11)
+
+    def c12():
+        w, _a = guarded(27500.0, True, False)
+        got = [guard_now(), w.held()]
+        return got == [[False, 23000.0], _tens(five)], got
+    case("C12", "B2", "-15% stop, not paused: one `resume` ends it, the peak starts at $23,000, L1 to L5", c12)
+
+    def c13():
+        w, _a = guarded(25000.0, False, True)
+        got = [guard_now(), w.held()]
+        return got == [[False, 25000.0], _tens(five)], got
+    case("C13", "B2, B6", "no stop: `pause` then `resume` leaves the peak at $25,000, L1 to L5", c13)
+
+    # ---- O10: close
+    def closed_ok(w, o, mark, done, names, shares=None):
+        shares = shares or _tens(names)
+        return [sorted(trades(w)) == sorted((s_, shares[s_], 100.0, 0.0) for s_ in names),
+                sorted((x["sym"], x["q"]) for x in w.sent(side="sell")) == sorted((s_, shares[s_]) for s_ in names),
+                w.held() == {}, bool(done) and done["open"] == [] and done["held"] == {}, not CLOSE_FILE.exists(),
+                len(w.sent("L3", "buy")) == 1]
+
+    def c14():
+        w, o, mark, done = _close_with_l3(base)
+        got = closed_ok(w, o, mark, done, four) + [o["state"] == "cancelled"]
+        return all(got), (got, trades(w), o["state"], done)
+    case("C14", "O10", "`close` with L3's order open: cancelled; L1, L2, L4, L5 sold, 4 trades, nothing open or held", c14)
+
+    def c15(which):
+        def fill_at_cancel(w, o):
+            def hook(x):
+                if x["id"] == o["id"]:
+                    w.before_cancel = None
+                    w.fill(x)
+            return hook
+
+        def fill_later(w, o):
+            asked = w.cancel_asked(o)
+            if asked and w.now >= asked[0] + 10 and o["state"] == "confirmed":
+                w.fill(o)
+        w, o, mark, done = (_close_with_l3(base, hook=fill_at_cancel) if which == "a" else
+                            _close_with_l3(base, cancel=("slow", lambda w: 20), each=fill_later))
+        got = closed_ok(w, o, mark, done, five) + [o["got"] == 10.0, not _events165("learn_adopt", mark)]
+        return all(got), (got, trades(w), o["state"], o["got"], done)
+    case("C15", "O10", "(a) L3 fills just before the cancel: its 10 shares are sold too, 5 trades, none manual", lambda: c15("a"))
+    case("C15", "O10", "(b) L3 fills 10 s after the cancel was taken: sold too, 5 trades, none manual", lambda: c15("b"))
+
+    def c16():
+        w, o, mark, done = _close_with_l3(base, l3=("part ok", 4), cancel=("fail", lambda w: w.ts(15, 52, 30)))
+        names = five
+        got = closed_ok(w, o, mark, done, names, {**_tens(four), "L3": 4.0}) + [o["state"] == "cancelled",
+                                                                              len(w.cancel_asked(o)) >= 2]
+        return all(got), (got, trades(w), o["state"], len(w.cancel_asked(o)), done)
+    case("C16", "O10", "4 of L3 filled, cancels fail until 15:52:30: asked again, the 4 are sold, nothing left open", c16)
+
+    def c17():
+        w, o, mark, done = _close_with_l3(base, cancel=("fail", lambda w: w.ts(15, 55)))
+        sales = w.sent(side="sell")
+        asked, t_ = w.cancel_asked(o), told(w, "L3")
+        got = [sorted(syms(sales)) == four and all(x["sent_at"] < w.ts(15, 53) for x in sales),
+               len(t_) == 1 and bool(asked) and t_[0] - asked[0] >= 90,
+               bool(done) and done["at"] >= w.ts(15, 55) and done["l3"] == "cancelled"]
+        return all(got), (got, syms(sales), len(t_), len(asked), o["state"], done)
+    case("C17", "O10", "cancels fail until 15:55: the four sold at once, told once, close_all_done only after L3 is cancelled", c17)
+
+    def c18():
+        w = _Shop165(base)
+        w.trouble = {"L3": "rests"}                  # no answer: the error is 30 s after the order
+        box = []
+
+        def unlisted(o):
+            o["from"] = o["at"] + 90                 # listed only 60 s after the error
+            box.append(o)
+        _at_l3(w, then=unlisted)
+        mark, done, asked_close = _mark165(), {}, []
+
+        def watch():
+            if box and not asked_close and w.now >= box[0]["at"] + 60:      # `close` 30 s after the error
+                asked_close.append(w.now)
+                _close165(w)
+            if not done and _events165("close_all_done", mark):
+                done.update(l3=box[0]["state"])
+        w.at(15, 50).go(15, 58, each=watch)
+        o = box[0]
+        got = [sorted(syms(w.sent(side="sell"))), o["state"], bool(w.cancel_asked(o)),
+               [t_ for t_ in trades(w) if t_[0] == "L3"], done.get("l3"), syms(w.sent(side="buy")), w.held()]
+        return got == [["L1", "L2"], "cancelled", True, [], "cancelled", ["L1", "L2", "L3"], {}], got
+    case("C18", "O10, B6, O6", "L3 without answer, listed late, then `close`: looked for, cancelled, done only after that", c18)
+
+    def c19(hour):
+        w = _owns165(base, bought=14)
+        w.pos["L9"] = 7.0
+        mark = _mark165()
+        w.at(hour, 0).go(hour, 1)
+        _close165(w)
+        w.go(hour, 3)
+        got = [sorted((o["sym"], o["side"], o["q"]) for o in w.sent()), sorted(t_[:2] for t_ in trades(w)), w.held(),
+               len(_events165("close_all_done", mark))]
+        return got == [[("L1", "sell", 10.0), ("L9", "sell", 7.0)], [("L1", 10.0), ("L9", 7.0)], {}, 1], got
+    case("C19", "O10, X9", "(a) `close` at 11:00: 10 L1 and 7 L9 of the user sold, one trade each, done", lambda: c19(11))
+    case("C19", "O10, X9", "(b) `close` at 17:00: 10 L1 and 7 L9 of the user sold, one trade each, done", lambda: c19(17))
+
+    # ---- X12: shares missing when a sale is due
+    def manual(w, mark):
+        return [e for e in _events165("learn_adopt", mark) if e.get("ticker") == "L1"]
+
+    def c20():
+        w, mark = _missing_at_sale(base, 1)
+        s_ = w.sent("L1")
+        got = [w.missed, [(o["side"], o["q"]) for o in s_], all(w.ts(15, 50, day=22) <= o["sent_at"] < w.ts(16, 0, day=22)
+               for o in s_), trades(w), len(manual(w, mark)), sorted(pos(w))]
+        return got == [1, [("sell", 10.0)], True, [("L1", 10.0, 100.0, 0.0)], 0, []], got
+    case("C20", "X12, X1", "one reading before the day-5 sale lacks L1: sold that day, one trade, never manual", c20)
+
+    def c21(n):
+        w = _owns165(base)
+        w.at(10, 59, day=17).go(11, 0, day=17)
+        w.px["L1"] = 79.9
+        w.blank_sym, w.blank_at_sale = "L1", n
+        mark = _mark165()
+        w.go(11, 5, day=17)
+        s_, rows = w.sent("L1"), _closed_trades(w)
+        got = [w.missed, [(o["side"], o["q"]) for o in s_],
+               bool(s_) and w.back_at is not None and 0 <= s_[0]["sent_at"] - w.back_at < 10,
+               [t_[:4] for t_ in rows], ["stop" in t_[4] for t_ in rows], len(manual(w, mark))]
+        return got == [n, [("sell", 10.0)], True, [("L1", 10.0, 79.9, -201.0)], [True], 0], got
+    case("C21", "X12, X4", "(a) 1 reading at the stop lacks L1: one stop sale as soon as a reading shows it", lambda: c21(1))
+    case("C21", "X12, X4", "(b) 2 readings at the stop lack L1: one stop sale as soon as a reading shows it", lambda: c21(2))
+
+    def c22():
+        w = _day5_165(base, px=104.0)
+        w.blank_sym = "L1"
+        w.at_sale = lambda: w.other("L1", "sell", 10, 104.0, state="filled")
+        gone = []
+
+        def watch():
+            if not gone and "L1" not in pos(w):
+                gone.append(w.missed)
+        w.at(15, 50, day=22).go(15, 55, day=22, each=watch)
+        rows = _closed_trades(w)
+        got = [syms(w.sent()), w.seen_at_miss[:3], gone, [t_[:4] for t_ in rows], ["by hand" in t_[4] for t_ in rows]]
+        return got == [[], [True, True, True], [3], [("L1", 10.0, 104.0, 40.0)], [True]], got
+    case("C22", "X12", "the user sells at $104 just before the sale: nothing sent, ends at the 3rd reading, +$40 by hand", c22)
+
+    def c23():
+        w = _owns165(base)
+        w.blank_sym = "L1"
+        w.at(10, 59, day=17).go(11, 0, day=17)
+        w.px["L1"] = 104.0
+        w.other("L1", "sell", 10, 104.0, state="filled")
+        gone = []
+
+        def watch():
+            if not gone and "L1" not in pos(w):
+                gone.append(w.missed)
+        w.go(11, 5, day=17, each=watch)
+        rows = _closed_trades(w)
+        got = [syms(w.sent()), gone, [t_[:4] for t_ in rows], ["by hand" in t_[4] for t_ in rows]]
+        return got == [[], [3], [("L1", 10.0, 104.0, 40.0)], [True]], got
+    case("C23", "X12", "sold by hand while no sale is due: after 3 readings one trade of +$40, no order", c23)
+
+    def c24():
+        w = _owns165(base)
+        w.at(10, 59, day=17).go(11, 0, day=17)
+        w.blank_sym, w.blank_left, w.refuse_after_blank = "L1", 1, 60.0
+        w.go(11, 5, day=17)
+        got = [w.missed, w.setup("L1"), pos(w).get("L1", {}).get("qty"), trades(w), syms(w.sent())]
+        return got == [1, "selloff", 10, [], []], got
+    case("C24", "X12", "1 reading without L1, then 60 s refused: an old reading does not count, L1 stays a pick", c24)
+
+    def c25():
+        w = _owns165(base, bought=14)
+        w.px["L1"] = 103.0
+        w.at(11, 0).go(11, 1)
+        w.blank_sym, w.blank_at_sale = "L1", 1
+        mark = _mark165()
+        _close165(w)
+        w.go(11, 3)
+        got = [w.missed, [(o["sym"], o["side"], o["q"]) for o in w.sent()], trades(w),
+               len(_events165("close_all_done", mark)), w.held()]
+        return got == [1, [("L1", "sell", 10.0)], [("L1", 10.0, 103.0, 30.0)], 1, {}], got
+    case("C25", "O10, X12", "`close`, the reading before the sale lacks L1: one sale, one trade, then close_all_done", c25)
+
+    # ---- O10, O6: `close` while L3's buy is still without an answer; its place stays used
+    def close_unanswered(rejected):
+        """(C26, C27) Never paused; `close` at 15:52, L3 not given up yet. It never arrived; rejected: the order list shows
+        it as rejected from 10 s after `close` on. Run on to 15:58. Returns (w, was L3 still unanswered at `close`)."""
+        w = _Shop165(base)
+        w.trouble = {"L3": "rejected" if rejected else "lost"}
+
+        def hidden(o):
+            if o["sym"] == "L3" and o["side"] == "buy":
+                w.on_place = None
+                o["from"] = w.ts(15, 58, 30)             # not listed before `close` is known
+        w.on_place = hidden
+        w.at(15, 50).go(15, 52)
+        unsure = bool(pos(w).get("L3", {}).get("unsure"))
+        _close165(w)
+        w.sent("L3", "buy")[0]["from"] = w.now + 10
+        w.go(15, 58)
+        return w, unsure
+
+    def c26(rejected):
+        w, unsure = close_unanswered(rejected)
+        got = [unsure, sorted((o["sym"], o["q"]) for o in w.sent(side="sell")), syms(w.sent(side="buy")), w.held()]
+        return got == [True, [(s_, 10.0) for s_ in four], five, {}], got
+
+    def c27(rejected):
+        w, unsure = close_unanswered(rejected)
+        got = [unsure, sorted(t_[:2] for t_ in trades(w))]
+        return got == [True, [(s_, 10.0) for s_ in four]], got
+    case("C26", "O10, O6", "(a) `close`, L3 never arrived: the four sold, no further buy (no L6), no share left", lambda: c26(False))
+    case("C26", "O10, O6", "(b) `close`, L3 listed as rejected 10 s later: the four sold, no further buy (no L6)", lambda: c26(True))
+    case("C27", "O10", "(a) `close`, L3 never arrived: 4 trade records, none for L3", lambda: c27(False))
+    case("C27", "O10", "(b) `close`, L3 listed as rejected 10 s later: 4 trade records, none for L3", lambda: c27(True))
+    _Shop165(base).clean()
+
+
 def worked_example_tests(base):
     """(r158, user) One worked example per rule of RULES.md, through the trader's own loop with a pretend broker. Every
     expected number is calculated by hand from the rule's text (the sum stands next to it), never taken from the code."""
@@ -9212,6 +9806,27 @@ def worked_example_tests(base):
             return [len(early), ["rally" in t_[4] for t_ in _closed_trades(w)], sorted(w.held())]
         ex("X11", "[C35] rally sale on 12-17 not through, SPY +0.1% on 12-18: sold at 15:50 as the rally sale, not before",
            shot(x11), [0, [True], []])
+        _Shop(base).clean()
+
+        # ---- (r165) B6, O10, X12: on the pretend Robinhood
+        def b6():
+            w = _signal_paused(base)
+            return [len(w.sent()), w.held()]
+
+        def o10():
+            w, o, _mark, _done = _close_with_l3(base)
+            return [o["state"], w.held()]
+
+        def x12():
+            w, _mark = _missing_at_sale(base, 1)
+            return [[o["q"] for o in w.sent("L1", "sell")], len(_closed_trades(w))]
+        for rule, text, fn, want in (
+                ("B6", "[C1] paused at 15:40, signal at 15:50: 0 orders, no position", b6, [0, {}]),
+                ("O10", "[C14] `close` with L3's buy open: it is cancelled, 4 x 10 shares sold, none left", o10, ["cancelled", {}]),
+                ("X12", "[C20] one reading before the day-5 sale lacks L1: the sale of 10 goes later, 1 trade", x12, [[10.0], 1])):
+            _clear165()
+            ex(rule, text, shot(fn), want)
+            _clear165()
         _Shop(base).clean()
 
         # ---- (r161, E1) the signal is decided once
@@ -9874,6 +10489,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     r162_record_tests()
     r163_tests(base)
     r164_tests(base)
+    r165_tests(base)
     worked_example_tests(base)
     rally_tests()
     calendar_tests(base)

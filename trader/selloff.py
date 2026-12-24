@@ -503,6 +503,14 @@ def _buy_picks(t, session, st, q, spy_day, hm_c, keep) -> None:
             beta_record(t, sorted(order, key=lambda x: chg[x]), chg, spy_day, bought,
                         {x: v[0] for x, v in keep.items()}, known=betas)
     if st.get("done"):
+        if any(s_ in bought and not p_.get("filled") for s_, p_ in t.state["positions"].items()):
+            st["open_buys"] = {"order": order, "chg": chg}      # (r165, RULES.md B6) a `pause` can still cancel one: `reopen`
         st.pop("order", None)
         st.pop("chg", None)
     t._save()
+
+
+def reopen(st: dict) -> None:
+    """(r165, RULES.md B6) `pause` cancelled a buy after the fifth order was out: its place is free, the ranking stays the same."""
+    if st.get("done") and st.get("open_buys"):
+        st.update(st.pop("open_buys"), done=False)
