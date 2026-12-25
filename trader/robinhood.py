@@ -1026,6 +1026,15 @@ class RobinhoodBroker(Broker):
                 o.update(unsure=False, id=order_id, cancelled=not arrived)
         self._pf_time = 0.0
 
+    def order_ended(self, order_id: str | None, filled: float) -> None:
+        """(r166) An answered order is listed as ended: the account reading (S6) expects only what filled, and keeps no money for the rest."""
+        for o in self._sent:
+            if order_id and o["id"] == order_id:
+                if filled <= 0:
+                    o["cancelled"] = True
+                elif filled < o["qty"]:
+                    o["qty"] = float(filled)
+
     def cancel_order(self, order_id: str) -> bool:
         if not order_id:
             return False

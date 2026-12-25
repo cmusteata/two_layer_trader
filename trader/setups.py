@@ -74,7 +74,7 @@ class _SellOff:
                     if hasattr(t, "_save"):
                         t._save()
                 elif late:
-                    extended = hm < SO.BUY_UNTIL - 1       # closing price not readable yet: ask again up to 15:57
+                    extended = hm < SO.BUY_UNTIL           # closing price not readable yet: ask again up to 15:57
         return SO.exit_reason(p["entry"], px, p.get("at") or 0, now_.date(), hm, spy_now, spy_entry, spy_day, extended)
 
     @staticmethod

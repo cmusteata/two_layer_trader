@@ -28,7 +28,7 @@ N_PICKS = 5
 MIN_DOLLAR_VOL = 20e6        # 20-day average close x volume
 MIN_PRICE = 5.0
 PREP_FROM = 8 * 60           # liquid list built once a day from 8:00
-BUY_FROM, BUY_UNTIL = 15 * 60 + 50, 15 * 60 + 58      # buy near the close (the backtest bought at the close)
+BUY_FROM, BUY_UNTIL = 15 * 60 + 50, 15 * 60 + 57      # buy near the close (the backtest bought at the close); (r166, E6) none from 15:57:00
 HOLD_DAYS = 5                # trading days
 EXT_DAYS = 10                # (r121) hold to day 10 if SPY is below its entry level on day 5
 SELL_FROM = 15 * 60 + 50     # sold near the close of the last day
@@ -373,9 +373,12 @@ def run(t, session) -> None:
                  f"of the {TOP_LOSERS} biggest losers")
         record("selloff_list", names=liq, betas=betas, not_24h=dropped, unknown_24h=unknown)      # (r160) for the audit
         t._save()
-    if session != "regular" or st.get("done") or not (BUY_FROM <= hm_c < BUY_UNTIL):
+    if session != "regular" or st.get("done") or hm_c < BUY_FROM:
         return
     if st.get("cycle") != cyc or not st.get("liquid"):
+        return
+    if hm_c >= BUY_UNTIL:
+        _buying_over(t, st)
         return
     q = t.broker.quotes(["SPY"]) or {}
     spy_day = GD.gap_pct(q.get("SPY"), t.broker.prev_close("SPY"))
@@ -389,7 +392,7 @@ def run(t, session) -> None:
     syms = st["liquid"]
     keep = t.__dict__.setdefault("_so_quotes", {})      # {stock: (price or None, time read)}
     if st.get("order"):
-        _buy_picks(t, session, st, q, spy_day, hm_c, keep)      # (r155) ranked once: only the buys are left
+        _buy_picks(t, session, st, q, spy_day, keep)      # (r155) ranked once: only the buys are left
         return
     errs = _read_missing(t, keep, syms)
     px = {s: keep[s][0] for s in syms if s in keep and keep[s][0] and t.clock() - keep[s][1] <= QUOTE_KEEP_S}
@@ -403,10 +406,7 @@ def run(t, session) -> None:
             st["wait_logged"] = t.clock()
             log("selloff_wait", spy_day=round(spy_day, 2), quotes=have, of=len(syms), errors=errs[:2],
                 effect=f"picks decided only with quotes for >= {MIN_COVERAGE:.0%} of the list; retrying")
-        if hm_c >= BUY_UNTIL - 1:
-            st["done"] = True
-            log("selloff_missed", spy_day=round(spy_day, 2), quotes=have, of=len(syms),
-                effect="no sell-off buys today: the quotes never covered the list")
+        st["waiting"] = {"spy_day": round(spy_day, 2), "quotes": have, "of": len(syms)}
         t._save()
         return
     losers = picks(chg, syms, n=len(syms))
@@ -426,15 +426,16 @@ def run(t, session) -> None:
         log("selloff_signal", spy_day=round(spy_day, 2), first=[f"{s} {chg[s]:+.1f}%" for s in losers[:8]],
             picks_by_beta=[f"{s} beta {betas[s]:.2f} {chg[s]:+.1f}%" for s in order[:N_PICKS] if s in betas])
         st["signal_logged"] = True
-    _buy_picks(t, session, st, q, spy_day, hm_c, keep)
+    _buy_picks(t, session, st, q, spy_day, keep)
 
 
-def _buy_picks(t, session, st, q, spy_day, hm_c, keep) -> None:
+def _buy_picks(t, session, st, q, spy_day, keep) -> None:
     """The buys, in the order ranked once at the signal (r155), each at a price just read."""
     from .brokers import AccountUnknown
     from .common import log
     order, chg, betas = st["order"], st["chg"], st.setdefault("betas", {})
     bought = st.setdefault("bought", [])
+    st["spy_day"] = spy_day
     t._so_read_errors = 0
     for i_, s in enumerate(order):
         if len(bought) >= N_PICKS:
@@ -496,21 +497,37 @@ def _buy_picks(t, session, st, q, spy_day, hm_c, keep) -> None:
                                                        # (r155) account guard / waiting for cash: no pick can be bought now
     unsure = any((p_.get("unsure") or p_.get("seek")) and s_ in bought          # (r162, O6) may still drop out
                  for s_, p_ in t.state["positions"].items())
-    if (len(bought) >= N_PICKS and not unsure) or hm_c >= BUY_UNTIL - 1:
-        st["done"] = True
-        if bought and not st.get("beta_logged"):
-            st["beta_logged"] = True
-            beta_record(t, sorted(order, key=lambda x: chg[x]), chg, spy_day, bought,
-                        {x: v[0] for x, v in keep.items()}, known=betas)
-    if st.get("done"):
+    if len(bought) >= N_PICKS and not unsure:
         if any(s_ in bought and not p_.get("filled") for s_, p_ in t.state["positions"].items()):
             st["open_buys"] = {"order": order, "chg": chg}      # (r165, RULES.md B6) a `pause` can still cancel one: `reopen`
-        st.pop("order", None)
-        st.pop("chg", None)
+        _picks_done(t, st)
+    t._save()
+
+
+def _picks_done(t, st) -> None:
+    order, chg, bought = st.pop("order"), st.pop("chg"), st.get("bought") or []
+    st["done"] = True
+    if bought and st.get("spy_day") is not None and not st.get("beta_logged"):
+        st["beta_logged"] = True
+        beta_record(t, sorted(order, key=lambda x: chg[x]), chg, st.get("spy_day"), bought,
+                    {x: v[0] for x, v in t.__dict__.setdefault("_so_quotes", {}).items()}, known=st.setdefault("betas", {}))
+
+
+def _buying_over(t, st) -> None:
+    """(r166, RULES.md E6) The first look from 15:57:00 on (12:57:00 on a 13:00 close): no buy order any more today."""
+    from .common import log
+    if st.get("order"):
+        _picks_done(t, st)
+    else:
+        st["done"] = True
+        if st.get("waiting"):
+            log("selloff_missed", **st["waiting"], effect="no sell-off buys today: the quotes never covered the list")
+    st.pop("open_buys", None)
     t._save()
 
 
 def reopen(st: dict) -> None:
-    """(r165, RULES.md B6) `pause` cancelled a buy after the fifth order was out: its place is free, the ranking stays the same."""
+    """(r165, RULES.md B6) `pause` cancelled a buy after the fifth order was out: its place is free, the ranking stays the same.
+    (r166, RULES.md O2) The same for a buy that was answered and then listed as rejected."""
     if st.get("done") and st.get("open_buys"):
         st.update(st.pop("open_buys"), done=False)
