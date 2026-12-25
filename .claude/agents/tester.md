@@ -19,7 +19,7 @@ inputs, the calculation, the expected value and a type:
 - `replaces` (only when the user approved a rule change): the names of old checks that no longer hold. Remove exactly those; the case's
   own check, with its own name, takes their place.
 
-The cases come from spec. Until spec exists, the main session writes them from RULES.md before any code is written, and the user sees them.
+The cases come from analyst, from the rule texts and before any code is written, and the user has approved them.
 
 ## Steps
 1. For each case, work out the expected value yourself from RULES.md. If it differs, or the case can be read two ways, don't write that

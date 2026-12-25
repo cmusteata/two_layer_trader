@@ -2,6 +2,11 @@
 
 Older entries (r164, r162 and before) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## Agents (2026-12-25, after r166, no version change: no trading code changed): analyst, keeper
+- `analyst`, new (user): turns a rule into cases with expected values before any code is written, from the texts of all rules. `tester.md`: the cases come from it.
+- `keeper`, new (user): looks for the cause of repeated failures in the rules first; keeps the map of rules and the list of failures. It changes nothing.
+- HANDOFF.md: r166 is live.
+
 ## r166 (2026-12-24)
 P25 with P26, O2 and E6 (user). What happens to a buy after it was sent, and when buying ends.
 - O3, O4 (P25): the cancel of an open buy, or of its rest, is asked again until Robinhood lists the order as ended; before, it was asked once and a failure was ignored. After 90 seconds the user is told once. Same mechanism as `pause` and `close`.
