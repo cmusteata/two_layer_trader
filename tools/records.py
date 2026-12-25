@@ -24,6 +24,7 @@ KEYS = ("id", "group", "date", "title", "result", "state", "rules", "links", "re
 NEEDED, SETTABLE = ("id", "group", "date", "title", "from"), KEYS[3:9]
 LIMIT, NEAR, INDEX_LINES = 10_000, 8_500, 80
 LIMITS = {"RULES.md": 46940, ".claude/agents/log-analyst.md": 12839}
+DRAFTS = {}                                        # {repo path: new text}: the drafts of a build, which count in place of the repo's files
 SKIP = {".git", ".venv", "data", "logs"}
 ID = r"(?:chg|ev|fact|old)-[a-z0-9]+(?:-[a-z0-9]+)*"
 SECRET = [re.compile(x) for x in (                 # 900000000 to 900000009 are the fake account numbers of the tests
@@ -178,7 +179,8 @@ def record_files(files):
 
 def rule_ids():
     f = ROOT / "RULES.md"
-    return set(re.findall(r"^\|\s*([A-Z]+[0-9]+)\s*\|", f.read_text(encoding="utf-8", errors="replace"), re.M)) if f.is_file() else set()
+    raw = DRAFTS["RULES.md"] if "RULES.md" in DRAFTS else f.read_bytes() if f.is_file() else b""
+    return set(re.findall(r"^\|\s*([A-Z]+[0-9]+)\s*\|", raw.decode("utf-8", "replace"), re.M))
 
 
 def state_fault(state):
@@ -300,25 +302,28 @@ def folder_faults(files):
 
 # ---- check
 
-def check(files=None):
-    """(faults of the records folder, faults of the other files' sizes, notes)"""
+def check(files=None, drafts=None):
+    """(faults of the records folder, faults of the other files' sizes, notes). drafts: from gate.py and release.py."""
+    DRAFTS.clear()
+    DRAFTS.update(drafts or {})
     files = snapshot() if files is None else files
     folder, left = folder_faults(files)
     sizes, notes = [], []
     frozen = frozen_lines(files)
     near = {f"records/{n}": size(raw) for n, raw in files.items() if raw and not n.startswith("source/")}
+    texts = {}
     for d, dirs, names in os.walk(ROOT):
         dirs[:] = sorted(x for x in dirs if x not in SKIP)
-        for f in (Path(d) / x for x in sorted(names) if x.lower().endswith(".md")):
-            name = f.relative_to(ROOT).as_posix()
-            try:
-                near[name] = n = size(f.read_bytes())
-            except OSError:
-                sizes.append(f"{name}: can't be read")
-                continue
-            most = LIMITS.get(name, LIMIT)
-            if n > most:
-                sizes.append(f"{name}: {n} bytes, over its limit of {most}")
+        texts |= {f.relative_to(ROOT).as_posix(): f for f in (Path(d) / x for x in sorted(names)) if f.name.lower().endswith(".md")}
+    for name, f in {**texts, **DRAFTS}.items():
+        try:
+            near[name] = n = size(f if name in DRAFTS else f.read_bytes())
+        except OSError:
+            sizes.append(f"{name}: can't be read")
+            continue
+        most = LIMITS.get(name, LIMIT)
+        if n > most:
+            sizes.append(f"{name}: {n} bytes, over its limit of {most}")
     try:
         near["../PLAN.md"] = n = size(PLAN.read_bytes())
         if n > LIMIT:                              # a fault only when all its old lines are cut (user, 2026-12-23)

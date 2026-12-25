@@ -1,6 +1,11 @@
 """gate.py: runs the tests of a build on the old and the new code (no AI, changes nothing in the repo).
 
   python tools/gate.py        on the build branch, with everything staged (git add -A)
+  python tools/gate.py suite  in any copy: only the suite, on the files of the script's folder as they are on disk (never ignored ones), in a
+                              temporary copy with the example settings. No gate result, no reports
+
+CLAUDE.md, RULES.md and .claude/agents/*.md change as whole files in ../reports/<build>/draft/, under their repo path. What is tested, audited
+and released is the staged tree with these drafts laid over it; the repo's own files change only after the user's yes (release.py).
 
 First the check of the records and the file sizes (records.py). Then three runs of the whole suite, in temporary copies with the example
 settings: old code with its own tests, old code with the new tests, new code with the new tests. Then the 16 replays on the new code.
@@ -48,8 +53,10 @@ json.dump({"code": code, "checks": seen, "why": why, "crashed": crashed}, open("
 """
 
 
-def git(*a, ok=True, raw=False):
-    r = subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True)
+def git(*a, ok=True, raw=False, stdin=None, index=None):
+    """index: another index file than the repo's."""
+    r = subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True, input=stdin,
+                       env={**os.environ, "GIT_INDEX_FILE": str(index)} if index else None)
     if ok and r.returncode:
         sys.exit(f"refused: git {' '.join(a)}: {r.stderr.decode('utf-8', 'replace').strip()}")
     return r.stdout if raw else r.stdout.decode("utf-8", "replace").strip()
@@ -63,12 +70,48 @@ def folder():
     return WORK / "reports" / branch().split("/")[-1]
 
 
-def staged_tree():
-    """The tree a commit would have. Nothing may be left out of it."""
+def drafts():
+    """{repo path: text as git stores it, with LF} of the build's draft folder."""
+    d, out, odd = folder() / "draft", {}, []
+    if not branch().startswith(("build/", "docs/")) or not d.exists():
+        return {}
+    for f in sorted(d.rglob("*")) if d.is_dir() else [d]:
+        name = f.relative_to(d).as_posix()
+        if f.is_dir() and not f.is_symlink():
+            continue
+        if f.is_symlink() or not re.fullmatch(r"CLAUDE\.md|RULES\.md|\.claude/agents/[a-z0-9-]+\.md", name):
+            odd.append(name)
+            continue
+        out[name] = f.read_bytes().replace(b"\r\n", b"\n")
+        try:
+            out[name].decode("utf-8")
+        except UnicodeDecodeError:
+            odd.append(f"{name} (not UTF-8 text)")
+    if odd:
+        sys.exit(f"refused: only CLAUDE.md, RULES.md and .claude/agents/*.md can be drafts, not: {', '.join(odd)}")
+    return out
+
+
+def staged_tree(again=False):
+    """The tree a commit would have, with the drafts laid over it. Nothing may be left out of it. The repo and its index stay as they are.
+    again: a release that broke off may have staged the drafts already, exactly these texts."""
     left = git("diff", "--name-only") + "\n" + git("ls-files", "-o", "--exclude-standard")
     if left.strip():
         sys.exit("refused: not staged: " + ", ".join(left.split()))
-    return git("write-tree")
+    tree, new = git("write-tree"), drafts()
+    if not new:
+        return tree
+    with tempfile.TemporaryDirectory(prefix="index_", ignore_cleanup_errors=True) as t:
+        blobs = {n: git("hash-object", "-w", "--no-filters", "--stdin", stdin=raw) for n, raw in new.items()}
+        both = [n for n in git("diff", "--cached", "--name-only", "--no-renames", "HEAD").splitlines() if n in new
+                and not (again and git("rev-parse", "--verify", "-q", f"{tree}:{n}", ok=False) == blobs[n])]
+        if both:
+            sys.exit(f"refused: changed in the repo and in draft/ too: {', '.join(both)}. Only the draft may change: "
+                     f"git restore --source=dev --staged --worktree -- {' '.join(both)}")
+        git("read-tree", tree, index=Path(t) / "index")
+        for n, blob in blobs.items():
+            git("update-index", "--add", "--cacheinfo", f"100644,{blob},{n}", index=Path(t) / "index")
+        return git("write-tree", index=Path(t) / "index")
 
 
 def base_commit():
@@ -113,6 +156,22 @@ def failures(s):
            (["the suite did not pass"] if s["code"] else [])
 
 
+def suite_here():
+    """The suite on this folder's files, tracked and new ones. The settings and other ignored files are never read, even if git tracks one."""
+    names = lambda *a: {n for n in git("ls-files", "-z", *a, "--exclude-standard", raw=True).decode("utf-8", "surrogateescape").split("\0") if n}
+    with tempfile.TemporaryDirectory(prefix="suite_", ignore_cleanup_errors=True) as t:
+        for n in names("-c", "-o") - names("-c", "-i") - {"config.yaml"}:
+            if (ROOT / n).is_file() and not (ROOT / n).is_symlink():
+                (Path(t) / n).parent.mkdir(parents=True, exist_ok=True)
+                (Path(t) / n).write_bytes((ROOT / n).read_bytes())
+        (Path(t) / "config.yaml").write_bytes((Path(t) / "config.example.yaml").read_bytes())
+        s = suite(Path(t))
+    bad = failures(s)
+    print(f"SUITE {'FAIL' if bad else 'PASS'}: {len(s['checks'])} checks, {sum(not ok for ok in s['checks'].values())} failed. No gate result. {ROOT}",
+          *(b + (f"  [{s['why'][b[7:]]}]" if s["why"].get(b[7:]) else "") for b in bad), sep="\n")
+    return 1 if bad else 0
+
+
 def replays(d):
     """December 10 and a normal day, also with one timed-out order: 5 positions, or 4 when nobody can say what happened (O6)."""
     r = subprocess.run([sys.executable, str(WORK / "d2/grid_timeout.py"), str(d)], capture_output=True, text=True, encoding="utf-8",
@@ -154,7 +213,7 @@ def main():
     cases, this = json.loads(f.read_text(encoding="utf-8")) if f.exists() else [], diff_id(base, tree)
     (out / "gate.json").unlink(missing_ok=True)
     (out / "diff.patch").write_bytes(git("diff", "--binary", base, tree, raw=True))
-    folder_bad, size_bad, _ = records.check()
+    folder_bad, size_bad, _ = records.check(drafts=drafts())
     with tempfile.TemporaryDirectory(prefix="gate_", ignore_cleanup_errors=True) as t:
         a, b, c = (export(ref, Path(t) / n) for ref, n in ((base, "before"), (base, "old"), (tree, "new")))
         (b / "trader/selftest.py").write_bytes((c / "trader/selftest.py").read_bytes())
@@ -174,4 +233,5 @@ def main():
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
-    sys.exit(main())
+    what = {(): main, ("suite",): suite_here}.get(tuple(sys.argv[1:]))
+    sys.exit(what() if what else __doc__)
