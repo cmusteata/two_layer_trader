@@ -2,6 +2,10 @@
 
 Older entries (r164, r162 and before) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## Agents (2026-12-25, after r166, no version change: no trading code changed): reconciler
+- `reconciler`, new (user): compares what the rules say should have happened on a trading day with what the records show, one line per difference. It changes nothing. It replaces `log-analyst`, whose file stays until the next audited build because `tools/records.py` names it.
+- CLAUDE.md: the rules audit names the reconciler instead of the log-analyst.
+
 ## Agents (2026-12-25, after r166, no version change: no trading code changed): analyst, keeper
 - `analyst`, new (user): turns a rule into cases with expected values before any code is written, from the texts of all rules. `tester.md`: the cases come from it.
 - `keeper`, new (user): looks for the cause of repeated failures in the rules first; keeps the map of rules and the list of failures. It changes nothing.
