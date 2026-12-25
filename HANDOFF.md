@@ -4,14 +4,13 @@ A new session reads this file first, all of it. LIVE trading system, real money.
 Then CLAUDE.md (how we work), RULES.md only for the rule IDs you need (47 KB), and `../PLAN.md` (private: what is next, the user's decisions).
 IDs such as `ev-061` are records, private, in `../records`: `python tools/records.py show ev-061`. More under "How to find the rest".
 
-## Current state (2026-12-24)
-- **r165 is live since 2026-12-24, 13:56** (CHANGELOG.md): `pause` works, `close` cancels open buys, one bad account reading ends no position.
-- **r166 is built, not released** (CHANGELOG.md; P25, P26, O2, E6). Until it runs live: after `buy_partial` or `buy_unfilled` check in the Robinhood app that no
-  buy is open.
+## Current state (2026-12-25)
+- **r166 is live since 2026-12-24** (CHANGELOG.md; P25, P26, O2, E6).
+- Agents: `analyst` (cases from the rule texts, before any code) and `keeper` (causes of repeated failures) are new; next: reconciler, then quant.
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
 - No positions, no open orders. Last sell-off signal: 12-10. Closed trades: sell-off 29 (16 won), gap-down 16 (8 won), all modes 339.
 - Fri 12-25: market closed. The Robinhood login expires on Tue 12-29 at 15:14 ET: the user logs in before.
-- No order has gone out with r164 or r165 yet. After the first one, look for the event `ref_id_kept` or `ref_id_not_kept`.
+- No order has gone out since r164. After the first one, look for the event `ref_id_kept` or `ref_id_not_kept`.
 - `python -m trader` (live folder) shows version, positions, login expiry and results. No account amounts in this file.
 
 ## How we work
