@@ -1,6 +1,15 @@
 # Changelog
 
-Older entries (r162 and before) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+Older entries (r164, r162 and before) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+
+## r166 (2026-12-24)
+P25 with P26, O2 and E6 (user). What happens to a buy after it was sent, and when buying ends.
+- O3, O4 (P25): the cancel of an open buy, or of its rest, is asked again until Robinhood lists the order as ended; before, it was asked once and a failure was ignored. After 90 seconds the user is told once. Same mechanism as `pause` and `close`.
+- O3, O6 (P26): this goes on when the position is sold or stopped meanwhile, and after a restart. Shares that still arrive are the pick's, with their own cost, stop and exits; before, they became manual or stayed unnoticed.
+- O2: a buy that is accepted and then listed as rejected with nothing filled frees its place: that stock rests 1 hour, the next pick is bought. Before, the place stayed taken. The order list is asked 10 seconds after sending, then every 20 seconds.
+- E6: no sell-off buy order from 15:57:00 on (12:57:00 on a 13:00 close); the time is looked at right before each order. Before, it could be 15:58. User's decision, unproven.
+- You may notice: new events `buy_rejected` and `buy_blocked` "(r166, E6)"; `buy_cancel` and `buy_cancelled` also without `pause` or `close`; a few more order list requests while a buy is open; late shares have no stop for up to about 30 seconds after the sale of the first part.
+- RULES.md: P25 and P26 closed, P27 to P31 "in a later build".
 
 ## r165 (2026-12-23)
 P32, P37 and P38 (user). `pause`, `close` and shares missing from one reading.
@@ -16,18 +25,6 @@ HANDOFF.md and CHANGELOG.md are short now (user): at most 10,000 bytes each, lik
 
 ## Build tools (2026-12-23, after r164, no version change: no trading code changed)
 `tools/records.py`, new (user): the old text of HANDOFF.md, CHANGELOG.md and PLAN.md will move, word for word, into small files ("records") outside the repository. The tool finds, shows, adds and checks them; `check` finds lost lines, changed records, broken links, missing index lines, account numbers and keys, and text files over 10,000 bytes. Files that are not split yet may not grow; PLAN.md only gives a note until all its old lines are cut. `tools/gate.py` runs this check and the 16 replays on the new code, and fails if one is bad. `tools/release.py dev` runs the check for every build, also text-only; for a rollback it only prints the faults. `tools/keep.py backup` copies the records too, and none of them if the records folder has a fault, so that a good copy is never overwritten by a damaged one.
-
-## r164 (2026-12-23)
-P17 to P22 (user). Orders, restarts and the state file.
-- O8, new: every order is saved with an own `ref_id` before it goes out. Before, the picks of a round were saved only at its end: killed in the middle, the trader took them for manual shares without the day-5 exit and bought up to 5 more. Now it looks every order without an answer up after a restart, before anything is bought or that stock is sold. An order is the trader's by its number or `ref_id`; the user's own orders marked `agentic` are no longer taken for the trader's. A sale never fails because of the `ref_id`: refused because of it, it is sent again at once without it; after any other refusal or two lost sales the next one goes without it. A buy goes again without it only after a clear refusal that names it, once; the other picks of the signal then go without it. "Already used" is looked up, not sent again. Whether Robinhood keeps the `ref_id` is proved only by its order list, never by the reply to an order; another `ref_id` in the list wins for good, also over an earlier proof (saved, told once).
-- O6: a buy given up is looked for to the end of its 15 minutes, also when the user buys that stock by hand meanwhile (manual). Before, the search ended there: an open order was never cancelled, and its shares missed the setup's exits. An open rest of a late order is cancelled until it is listed as ended.
-- O7, new: a sale without an answer is looked up like a buy (O6). Before, it counted as failed and was sent a second time without a look.
-- Trade records: each trade gets the share count of its own sale (two rare cases are still open: P29, P30). Until r163, trades recorded as sold by hand may have a wrong share count, and so a wrong profit or loss: the count of a sale of another stock that was still open or without an answer. Old records are not corrected.
-- O5: a sale is sent again only when the old one is listed as cancelled, and only for the shares not sold yet. The record names the real wait (P21). One list of open and one of ended order states, from Robinhood's tool text: `partially_filled_rest_cancelled` has ended (its shares are booked, the rest is sold), an unknown state counts as open and is told once. The price of a sale by hand is the average fill price, no longer the order's limit.
-- X11, new: a sale missed at the close is made at 15:50 on the next trading day (a stop from 9:30), and the user is told.
-- O9, new: `learn_state.json` is never written in place and has a copy (`learn_state.copy.json`). Unreadable: set aside, the copy is used, no setup buys that day. Not saved: nothing is bought, sales go on.
-- L4: an open buy counts with its whole order once. L5: one sale for room at a time. X9: 4 decimals for a stop under $1. S6: also after a sale without an answer.
-- RULES.md: P17 to P22 closed, P24 (`guard.json` unreadable), P25 (a buy whose cancel fails), P26 (the open rest of a found buy), P27 (an open sale forgotten when the shares turn out to be the user's), P28 (a rejected buy that can claim shares bought by hand), P29 and P30 (two cases of a wrong share count in the record of a sale by hand), P31 (a gap-down buy cut off by a kill loses its place among the picks; to be fixed before the hold on gap-down is lifted), P32 (`close` forgets a buy that is still open: check the Robinhood app after every `close`), P33 (a buy waiting for room is cut or skipped after 20 seconds) and P34 (trading a stock by hand while the trader has an open or unanswered order in it: the added shares can become manual, in one case worse than in r163) new, not fixed here. The log-analyst knows the new files and events.
 
 ## Build tools (2026-12-23, after r163, no version change: no trading code changed)
 `auditor.md` (user): limit 250k tokens instead of 80k, which was too little for r164. Fixed order of work: order code, exits and state file, new tests, texts. "Not finished" stays a FAIL, now with a list of what was not read.
