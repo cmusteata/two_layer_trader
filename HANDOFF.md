@@ -6,19 +6,24 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 
 ## Current state (2026-12-25)
 - **r166 is live since 2026-12-24** (CHANGELOG.md; P25, P26, O2, E6).
-- New agents: `analyst` (cases from rules), `keeper` (causes of failures), `reconciler` (a day against the rules, not log-analyst), `quant` (studies).
+- Agents: `analyst` (cases), `keeper` (causes of failures), `reconciler` (a day against the rules, not log-analyst), `quant` (studies).
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
 - No positions, no open orders. Last sell-off signal: 12-10. Closed trades: sell-off 29 (16 won), gap-down 16 (8 won), all modes 339.
 - Fri 12-25: market closed. The Robinhood login expires on Tue 12-29 at 15:14 ET: the user logs in before.
 - No order has gone out since r164. After the first one, look for the event `ref_id_kept` or `ref_id_not_kept`.
-- `python -m trader` (live folder) shows version, positions, login expiry and results. No account amounts in this file.
+- `python -m trader` (live folder): version, positions, login expiry, results. No account amounts here.
 
 ## How we work
-- CLAUDE.md counts. In short: no rule change without the user; only the user starts, stops, restarts, pauses, resumes or closes the trader or touches its control
-  files; no orders; a blocked command: stop and tell the user.
+- CLAUDE.md counts (its build routine is older than the scripts; new text to come): no rule change without the user; only the user starts, stops, restarts, pauses,
+  resumes or closes the trader; no orders; a blocked command: stop and tell the user.
 - Work only in the clone `trader_work/repo`, never in the live folder `two_layer_trader` (the Python `.venv` is there).
-- Scripts: `gate.py` (suite on old and new code, 16 replays, records check), `audit.py` (separate audit session), `release.py` (`dev` after a PASS; `main` only
-  the user), `keep.py` (cost file, backup; old copies go only after the user's `delete_ok.txt`), `records.py`. What they can't catch: `fact-034`, `fact-035`.
+- **Drafts:** CLAUDE.md, RULES.md and `.claude/agents/*.md` change only as whole files in `../reports/<build>/draft/`, under their repo path. The scripts use them
+  in place of the repo's files.
+- `gate.py`: suite on old and new code, 16 replays, records check. `gate.py suite`: only the suite, in any copy.
+- `audit.py`: after a gate PASS the audit (PASS, FAIL, or NOT FINISHED, which blocks nothing); after a gate FAIL a short check (`check.md`).
+- `release.py dev`: a build without drafts, after both PASSes. `release.py main`, only the user, on dev or on a build branch: shows the changed
+  sentences, one yes, approves them, releases, restarts if `trader/` changed.
+- `keep.py`: cost file, backup. `records.py`: records. What the scripts can't catch: `fact-034`, `fact-035`.
 
 ## Commands (`python -m trader ...`)
 - Only the user: `start` (always live), `restart`, `stop`, and the next three:
@@ -28,7 +33,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - `money`: open questions about deposits and withdrawals (B5); `money deposit`, `withdrawal` or `neither` answers; `money record ...` counts an old one in `report` only.
 - `why` (today's picks, orders, exits), `watch` (live feed), `report`, `lessons`, `show [date]`, `stats`, `bars --live`.
 - `shadowhold` (sold positions followed as if kept), `rallies` (SPY +3% days; `rallies note ...`).
-- `macro`, `mag7`: market readings, no effect on trades; their fallback, the trader's last reading, is out of date (`fact-016`).
+- `macro`, `mag7`: market readings, no effect on trades (`fact-016`).
 - `test --price 25`: self-tests, only in the clone. `config.yaml` is the user's, never read it; defaults: `common.load_config` (`fact-041`).
 
 ## The setups in short (the rules are in RULES.md)
@@ -37,10 +42,9 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - **Gap-down** (`gapdown.py`, on hold): G1 to G5, X6, X7; handover X5. **P31 must be fixed before the hold is lifted.**
 - Size: 1/23 of the account (S1 to S4); ceilings L4; room for a new pick L5. Breakers: B1 to B3. Shares bought by hand: X9, X10; the user does not trade by hand in
   this account (2026-12-23).
-- Regular hours only (H1). Evidence: in the replays of 11-06 to 11-10 extended hours lost under every exit; only the replay with premarket at 9:25 was +1.6%
-  (`old-014`); live overnight 8 small losses, about the spread (`ev-002`).
+- Regular hours only (H1). Evidence: `old-014`, `ev-002`.
 - A new setup: evidence first, then module, registry (`setups.SETUPS`, `MAX_OPEN`) and self-tests; the number of slots is chosen again (`fact-021`).
-- Exchange calendar in `common.py`: ends with 2027, extend it before (`fact-006`).
+- Exchange calendar (`common.py`) ends with 2027 (`fact-006`).
 - **Seven rules count but are not in RULES.md yet** (`fact-054`, `chg-059`, `fact-055`): buys are limited to the ask, at most 0.6% above the price used; stops count from
   Robinhood's average cost; a position is gone only after 3 readings without it, also when no sale is due (X12 names only that case); an S&P 1500 list under 1,400 names is refused; betas
   missing for more than half of the 20 biggest losers are read once at 15:50; a stock sold for room is not bought back for 30 minutes; a stock split adjusts the position, no trade.
@@ -62,7 +66,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - After an order nothing is bought and no peak is set until cash and positions both show it (S6, `fact-032`).
 - `ref_id` refused without naming it: no buys that day, and no message says why. "Duplicate order" counts as a clear refusal (`chg-049`).
 - Next (user, `chg-065`): the order book in 7 steps, not one build. r165 was step 1; step 2, the random stories, is built but
-  parked in the second work folder `trader_work/stories`, not in the gate; then the user decides on the rebuild. P23: no decision yet.
+  parked in `trader_work/stories`; then the user decides on the rebuild. P23: no decision yet.
 
 ## Open items (the numbers stay, RULES.md names item 1; rule changes wait for the user)
 1. Watch both setups live against the replays; after about 30 setup trades compare the fill cost and decide the spread cap. Re-run `data/research/review/*.py` monthly.
@@ -74,7 +78,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 6. Beta picks (E4) and the +3% exit (X3, the user's exception): re-test after every 5 or so live signals; negative with t <= -2: tell the user. `ev-059`
 7. Gap-down comes back only when its rolling 6 months are positive (12-22: negative), P31 is fixed and the user decides. Re-run monthly. `ev-060`
 8. After each SPY +3% day: note its driver (`rallies note`); look at X3 again after 10 NEW rallies with a noted driver. Due: 2026-12-17 (+3.3%). `ev-065`
-9. For the user to decide: option D (slots), pattern-day-trader status. A cap on very expensive shares: decided 12-18, no cap (`ev-054`). `ev-066`
+9. For the user to decide: option D (slots), pattern-day-trader status. `ev-066`
 10. Problems P23, P24, P27 to P31, P33, P34: RULES.md, "Open problems"; P35, P36: `chg-059`. Until P34 is fixed: no trading by hand in a stock with an open or unanswered order.
 11. Does the trader's Claude API backup work? The user checks the balance. `fact-040`
 
