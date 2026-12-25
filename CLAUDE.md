@@ -41,7 +41,7 @@ This is a LIVE trading system (Robinhood agentic account, real money). A new ses
 - (User, 2026-12-22) RULES.md is the reference for every live rule. A build that changes a live rule updates RULES.md in
   the same commit. No test's expected value is changed without naming the rule (RULES.md ID) that justifies it. RULES.md
   is public: no account numbers, balances or trade amounts.
-- (User, 2026-12-22) Rules audit: the log-analyst recalculates each trading day from RULES.md. For each confirmed
+- (User, 2026-12-22) Rules audit: the reconciler recalculates each trading day from RULES.md. For each confirmed
   contradiction report: the root cause and why tests and audit missed it; the fix (live code differs from the tested rule:
   fix the code; the rule itself should change: propose it and wait for the user); a test from the tester whose expected
   value comes from RULES.md, never from the code's output; one process improvement for the whole kind of mistake
