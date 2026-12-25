@@ -2,6 +2,10 @@
 
 Older entries (r164, r162 and before) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## Agents (2026-12-25, after r166, no version change: no trading code changed): quant
+- `quant`, new (user): tests one question about a setup on saved prices. The plan with its variants, costs and what counts as proven is written before any result; it writes only into its report folder. Its result is a proposal, the user decides.
+- First study: gap-down only when SPY opens 1.0% or more lower (G1), 2007 to 2023: not proven. G1 stays at -0.5%, gap-down stays on hold (user).
+
 ## Agents (2026-12-25, after r166, no version change: no trading code changed): reconciler
 - `reconciler`, new (user): compares what the rules say should have happened on a trading day with what the records show, one line per difference. It changes nothing. It replaces `log-analyst`, whose file stays until the next audited build because `tools/records.py` names it.
 - CLAUDE.md: the rules audit names the reconciler instead of the log-analyst.
