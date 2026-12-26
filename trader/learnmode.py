@@ -3033,11 +3033,6 @@ class LearnTrader:
     def _run_setups(self, session, rule) -> None:
         """(r101) Each enabled setup checks its own signal; Friday's no-buy/flatten window only lets setups that
         hold overnight buy (their entry is at the close)."""
-        try:                                          # (r139, user) SPY +3% rally record, once a day after the close
-            from . import rallies as RL
-            RL.daily(self)
-        except Exception as e:
-            log("rally_error", error=repr(e)[:160])
         if "gapdown" in SU.ON_HOLD:
             self._gapdown_housekeeping()              # (r154) the sell-off list needs the daily member-list refresh
         for name in SU.enabled(self.cfg):
@@ -3850,7 +3845,7 @@ class LearnTrader:
         """A sale of a part of the position: its own trade record, the rest stays managed."""
         pnl = round((fill - p["entry"]) * sold, 2)
         t = {"status": "closed", "ticker": sym, "id": f"{p['id']}-{tag}{int(self.clock())}", "kind": p["kind"],
-             "ekind": p.get("ekind"),             # (r148) setup of the position (shadowhold needs it)
+             "ekind": p.get("ekind"),             # (r148) setup of the position
              "entry": p["entry"], "qty": sold, "exit": fill, "pnl": pnl,
              "return_pct": round((fill / p["entry"] - 1) * 100, 2), "why": why,
              "entry_context": p.get("entry_context"), "assessments": [], "approx_context": False,

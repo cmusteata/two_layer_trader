@@ -2,6 +2,11 @@
 
 Older entries (r165, r164, r162 and before) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## r168 (2026-12-26): research helpers and the start record removed
+The user wants smaller code. No rule and no trade changes; r167 was never released.
+- Gone: `levels.py`, `m1collect.py`, `shadowhold.py`, `rallies.py`, `whoasked.py`, the commands `stats`, `shadowhold`, `rallies`, and the two collections at 17:00.
+- The event `started` no longer has branch and commit; the event `asked` is gone. The rally exit (X3) stays. Files in data/ stay.
+
 ## Build tools (2026-12-25, after r166, no version change: no trading code changed): loop
 From the user's order for builds that need fewer steps by hand.
 - Drafts: CLAUDE.md, RULES.md and `.claude/agents/*.md` change as whole files in `../reports/<build>/draft/`. `gate.py`, `audit.py` and `release.py` test, audit and release the staged tree with the drafts laid over it, and the id covers them. The repo's own files stay as approved until the user's yes. The auditor always works by the instructions in dev.
