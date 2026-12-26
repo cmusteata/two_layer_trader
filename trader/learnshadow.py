@@ -67,23 +67,14 @@ def _rule(kind, a, b, lim, ret, hi_ret, held):
     return None
 
 
-def step(sh: dict, t: float, px: float, regime: str, regime_exit, now_hm: int | None = None,
-         regular_now: bool = True, roll: bool = False) -> bool:
+def step(sh: dict, t: float, px: float, regime: str, regime_exit) -> bool:
     """Advance one shadow by one price; True once every rule has closed (or the horizon is reached)."""
-    from . import playbook as PB
     held = (t - sh["t"]) / 60
     sh["hi"] = max(sh["hi"], px)
     ret, hi_ret = (px / sh["px"] - 1) * 100, (sh["hi"] / sh["px"] - 1) * 100
     for name, (kind, a, b, lim) in RULES.items():
         if sh["rules"][name] is None:
             sh["rules"][name] = _rule(kind, a, b, lim, ret, hi_ret, held)
-    for name in POLICY_RULES:
-        if name in sh["rules"] and sh["rules"][name] is None:
-            ps = sh.setdefault("pstate", {}).setdefault(name, {})
-            if PB.policy_exit(name, sh["px"], px, held, now_hm if now_hm is not None else 0, ps,
-                              stop_px=sh.get("stop_px"), regular_now=regular_now and now_hm is not None,
-                              roll=roll):
-                sh["rules"][name] = ret
     if sh.get("live_policy") in sh["rules"]:
         sh["rules"][LIVE_RULE] = sh["rules"][sh["live_policy"]]
     elif sh["rules"][LIVE_RULE] is None and regime_exit(sh["px"], px, sh["hi"], held, regime) is not None:

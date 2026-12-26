@@ -34,7 +34,7 @@ class Broker:
         return None                       # unknown (paper): spread guard not applied
 
     def prev_close(self, t):
-        return None                       # unknown (paper): leader / breadth checks not applied
+        return None                       # unknown (paper): no market signal for the setups
     def equity(self, prices):
         return self.cash() + sum(p.qty * prices.get(t, p.avg_cost) for t, p in self.positions().items())
 

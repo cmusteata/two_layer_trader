@@ -1263,16 +1263,12 @@ class RobinhoodBroker(Broker):
                 if v:
                     cands.setdefault(sym, []).append((rank, _timestamp(d), key, v))
                     break
-        bids, asks, prevs, regs = {}, {}, {}, {}
+        bids, asks, prevs = {}, {}, {}
         for d, sym, path in _walk_ctx(data):
             if sym in tickers and not any(h in path.lower() for h in OLD_PRICE_HINTS):
                 b, a = _num(d, ["bid_price"]), _num(d, ["ask_price"])
                 if b and a:
                     bids[sym], asks[sym] = b, a
-                if "last_trade_price" in d and "last_non_reg_trade_price" in d:
-                    r_ = _num(d, ["last_trade_price"])     # (r87) the last regular-hours trade = the 16:00 close
-                    if r_:
-                        regs[sym] = r_
             if sym in tickers and ("adjusted_previous_close" in d or "previous_close" in d):
                 pc = _num(d, ["adjusted_previous_close", "previous_close"])
                 if pc:
@@ -1290,54 +1286,17 @@ class RobinhoodBroker(Broker):
             age = None if ts is None else max(0.0, __import__("time").time() - ts)
             self.quote_info[sym] = {"price": px, "field": key, "age_seconds": age,
                                     "bid": bids.get(sym), "ask": asks.get(sym), "t": __import__("time").time(),
-                                    "prev_close": prevs.get(sym), "reg_last": regs.get(sym)}
+                                    "prev_close": prevs.get(sym)}
             if age is not None and session_open and age > self.max_quote_age:
                 import time as _t
                 last = self._stale_logged.get(sym, 0)
-                if len(tickers) <= 10 and not getattr(self, "quiet_stale", False) and _t.time() - last > 1800:
-                    # trading requests only (r71: not scans; r89: not macro/overnight readings)
+                if len(tickers) <= 10 and _t.time() - last > 1800:      # trading requests only (r71: not scans)
                     log("stale_quote", ticker=sym, price=px, age_min=round(age / 60, 1),
                         effect="ignored; no orders on this price (logged at most every 30 min)")
                     self._stale_logged[sym] = _t.time()
                 continue
             out[sym] = px
         return out
-
-    def index_change(self, symbol: str = "VIX") -> float | None:
-        """(r69) % change of an index (e.g. VIX) vs its previous daily close; ids and closes cached."""
-        import datetime as _dt
-        cache = self.__dict__.setdefault("_index_cache", {})
-        c = cache.get(symbol) or {}
-        if not c.get("id"):
-            d = self._rh("get_indexes", {"symbols": symbol})
-            for x in _walk(d):
-                if str(x.get("symbol", "")).upper() == symbol.upper() and x.get("id"):
-                    c["id"] = x["id"]
-            cache[symbol] = c
-        if not c.get("id"):
-            return None
-        today = _dt.date.today().isoformat()
-        if c.get("prev_day") != today:
-            end = _dt.datetime.now(_dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-            h = self._rh("get_index_historicals", {"instrument_ids": [c["id"]], "interval": "day",
-                                                   "start_time": (end - _dt.timedelta(days=10)).isoformat().replace("+00:00", "Z"),
-                                                   "end_time": end.isoformat().replace("+00:00", "Z")})
-            closes = [(_get(x, ["begins_at"]), _num(x, ["close_value", "close_price", "close", "value"]))
-                      for x in _walk(h) if not x.get("interpolated")]
-            closes = sorted((t, v) for t, v in closes if t and v)
-            c["prev"], c["prev_day"] = (closes[-1][1] if closes else None), today
-        q = self._rh("get_index_quotes", {"instrument_ids": [c["id"]]})
-        val = next((_num(x, ["value"]) for x in _walk(q) if x.get("instrument_id") == c["id"]), None)
-        return (val / c["prev"] - 1) * 100 if val and c.get("prev") else None
-
-    def crypto_change(self, pair: str = "BTC-USD") -> float | None:
-        """(r69) % change of a crypto pair: mark price vs the day's open."""
-        d = self._rh("get_crypto_quotes", {"symbols": [pair]})
-        for x in _walk(d):
-            m, o = _num(x, ["mark_price"]), _num(x, ["open_price"])
-            if m and o:
-                return (m / o - 1) * 100
-        return None
 
     def prev_close(self, t):
         """Previous session's close from the latest quote (for the day's % change)."""

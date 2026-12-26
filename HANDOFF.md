@@ -32,7 +32,6 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - `resume` ends a pause; without a pause it ends a -15% stop (B2). Both on: a second `resume` for the stop.
 - `money`: open questions about deposits and withdrawals (B5); `money deposit`, `withdrawal` or `neither` answers; `money record ...` counts an old one in `report` only.
 - `why` (today's picks, orders, exits), `watch` (live feed), `report`, `status`, `show [date]`, `bars` (SPY).
-- `macro`, `mag7`: market readings, no effect on trades (`fact-016`).
 - `test --price 25`: self-tests, only in the clone. `config.yaml` is the user's, never read it; defaults: `common.load_config` (`fact-041`).
 
 ## The setups in short (the rules are in RULES.md)
@@ -89,5 +88,5 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - `python tools/records.py find "rate limit"`: quotes = the phrase, else each word alone; 20 hits at most; `find stop "group: evidence"` searches one group. No hit: other
   words. Groups: `chg-` builds and decisions, `ev-` research, `fact-` how things work, `old-` rules no longer used.
 - A build's record: `chg-r104`. Its working notes: `../reports/<build>/`.
-- Code map: `fact-056`. Start with `learnmode.py` (loop, orders, exits), `setups.py`, `selloff.py`, `robinhood.py`, `money.py`, `__main__.py`.
+- Code map: `fact-056` (files it names and `trader/` lacks went in r168 to r170). Start with `learnmode.py` (loop, orders, exits), `setups.py`, `selloff.py`, `robinhood.py`, `money.py`, `__main__.py`.
 - Research data and its weekly collector: `fact-019`. Suite and replays on a copy: `fact-037`, `chg-031`.

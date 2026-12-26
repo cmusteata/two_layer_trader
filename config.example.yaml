@@ -2,6 +2,5 @@
 management:
   robinhood_lists: ["Swing"]     # your Robinhood list(s); remove the line to use all lists
   # learn_max_stocks: 15
-  # min_5m_dollar_volume: {regular: 50000, premarket: 10000, afterhours: 10000, overnight: 5000}
 
 paper_cash: 5000
