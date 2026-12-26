@@ -12,7 +12,7 @@ Everyday use:
   python -m trader mag7      the 7 largest stocks now: each one's move, the MAG7 score, news shocks today
 
 Everything else below is optional, for inspection or manual control:
-  shadowhold (sold sell-off positions followed as if kept) | symbol GRML | scan | setup | analyze | run | status | log | report | lessons | review |
+  symbol GRML | scan | setup | analyze | run | status | log | report | lessons | review |
   backtest | tune | evolve | quote | tools | test | pause | resume
   Options: --paper (paper records), --api (API only), --auto, --sessions ..., --rounds N, --apply, --price X
   (--live and --code are the defaults now; still accepted and ignored)
@@ -25,7 +25,7 @@ import tempfile
 import threading
 import time
 
-COMMANDS = ("close", "shadowhold", "rallies", "stats", "start", "restart", "watch", "why", "show", "macro", "mag7", "money", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
+COMMANDS = ("close", "start", "restart", "watch", "why", "show", "macro", "mag7", "money", "bars", "symbol", "scan", "tools", "lessons", "review", "backtest", "tune", "evolve", "quote", "stop", "log", "report", "test", "setup", "analyze", "run", "status", "pause", "resume")
 
 
 def get_broker(cfg, live):
@@ -247,7 +247,7 @@ def cmd_start(live, code=True, auto=False, learn=True):
             + (["--code"] if code else ["--api"]) + (["--auto"] if auto else [])
             + (["--learn"] if learn and auto else []))
     kw = {"cwd": str(ROOT), "stdout": out, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL,
-          "env": {**os.environ, "PYTHONUNBUFFERED": "1", "TRADER_ASKED": "1"}}     # feed appears live, not only at exit
+          "env": {**os.environ, "PYTHONUNBUFFERED": "1"}}     # feed appears live, not only at exit
     if os.name == "nt":
         kw["creationflags"] = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
                                | subprocess.CREATE_NO_WINDOW)
@@ -319,14 +319,6 @@ def cmd_close(yes: bool = False):
         if ans.strip() != "CLOSE":
             print("Cancelled; nothing sold.")
             return
-    try:                                                # (r123) follow sold sell-off positions as if kept
-        import datetime as _dt
-        from . import shadowhold
-        n_ = shadowhold.record_close(pos, _dt.datetime.now(shadowhold.SO.NY).date())
-        if n_:
-            print(f"{n_} sell-off/gap-down position(s) go to the shadow hold (python -m trader shadowhold).")
-    except Exception as e:
-        print(f"(shadow hold not recorded: {e})")
     write_json(CLOSE_FILE, {"requested": time.time()})
     print("Sent. The trader sells every position within a few seconds (at the bid, also outside regular hours); "
           "the strategies carry on as usual. Follow it with:  python -m trader log")
@@ -555,8 +547,6 @@ def cmd_go(code: bool = True, restart: bool = True):
     from .common import write_json  # noqa: F401
     from . import __version__
     print(f"Trader version {__version__}")
-    from . import whoasked
-    print(whoasked.code_text(whoasked.code_state()))        # (r162) shown and warned about, never a reason not to start
     t0 = time.time()
     import hashlib
     from pathlib import Path as _P
@@ -1503,11 +1493,7 @@ def _run(cfg, live, auto=False, learn=False):
                                  "output": str(ROOT / "data" / ("live" if live else "paper") / "run_output.log"),
                                  "sessions": cfg["sessions"], "auto": auto, "started": __import__("time").time()})
     from . import __version__
-    from . import whoasked
-    cs = whoasked.code_state()
-    print(whoasked.code_text(cs))
-    log("started", version=__version__, branch=cs["branch"], commit=cs["commit"], not_committed=cs["changed"],
-        mode="LIVE" if live else "paper",
+    log("started", version=__version__, mode="LIVE" if live else "paper",
         stocks=[] if learn else cfg["tickers"], sessions=cfg["sessions"],
         planner=cfg["analyst"]["engine"], entries=entries_text(cfg, learn, auto))
     free = cfg["analyst"]["engine"] == "claude_code"
@@ -1515,7 +1501,6 @@ def _run(cfg, live, auto=False, learn=False):
         _strategy_footer(cfg, free)
     next_analysis, last_session, last_pause_log = 0.0, "start", 0.0
     last_scan_day, last_fc_day, last_activity_day = None, None, None
-    last_levels_day = None
     last_list_refresh = time.time()                  # `go` just built the universe
     try:
         while True:
@@ -1543,22 +1528,6 @@ def _run(cfg, live, auto=False, learn=False):
                         except Exception as e:
                             log("universe_refresh_error", error=repr(e)[:160])
                 threading.Thread(target=do_refresh, daemon=True).start()
-            if live and et_now.weekday() < 5 and et_now.hour >= 17 and last_levels_day != today_et:
-                last_levels_day = today_et              # (r117) level statistics: add the new days (research only)
-                def do_levels():
-                    try:
-                        from . import levels as _lv
-                        _lv.update_live(today=today_et)
-                    except Exception as e:
-                        log("levels_error", error=repr(e)[:160])
-                threading.Thread(target=do_levels, daemon=True).start()
-                def do_m1():
-                    try:
-                        from . import m1collect as _m1
-                        _m1.collect(broker, today=today_et)       # (r120) 1-minute bars of a gap-down signal day
-                    except Exception as e:
-                        log("m1_error", error=repr(e)[:160])
-                threading.Thread(target=do_m1, daemon=True).start()
             if (lt is None and auto and et_now.weekday() < 5 and et_now.hour >= 16 and last_activity_day != today_et):
                 last_activity_day = today_et
                 def do_shadow():
@@ -1906,18 +1875,6 @@ def main():
     if argv[0] == "close":
         cmd_close("--yes" in argv)
         return
-    if argv[0] == "shadowhold":                         # (r123) sold sell-off positions followed as if kept
-        from . import shadowhold
-        shadowhold.cli(argv[1:])
-        return
-    if argv[0] == "rallies":                            # (r139) SPY +3% days: driver and what followed
-        from . import rallies
-        rallies.cli(argv[1:])
-        return
-    if argv[0] == "stats":                              # (r117) level statistics (research only)
-        from . import levels
-        levels.cli(argv[1:])
-        return
     if argv[0] == "watch":
         cmd_watch()
         return
@@ -1950,8 +1907,6 @@ def main():
             sys.exit(f"{argv[0]} takes no options (live, Claude Code first, API backup). "
                      f"Unknown: {' '.join(unknown)}")
         os.environ["TRADER_MODE"] = "live"            # before any module computes file paths
-        from . import whoasked
-        whoasked.record(argv)                         # (r162) who asked: also when it is then refused
         cmd_go(restart=argv[0] == "restart")
         return
     if argv and argv[0] == "test":
@@ -1992,8 +1947,6 @@ def main():
     a = ap.parse_args(argv)
 
     if a.command == "stop":
-        from . import whoasked
-        whoasked.record(argv)
         cmd_stop()
         return
     if a.command == "log":
@@ -2072,9 +2025,6 @@ def main():
         analyst.run(cfg, broker)
         cmd_status(cfg)
     elif a.command == "run":
-        if not os.environ.get("TRADER_ASKED"):        # (r162) by hand; `start` has recorded its own
-            from . import whoasked
-            whoasked.record(argv)
         cmd_run(cfg, a.live, a.auto, a.learn)
     elif a.command == "status":
         cmd_status(cfg)

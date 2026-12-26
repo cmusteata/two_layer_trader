@@ -99,16 +99,11 @@ any sell-off position is open, the pick size is capped at its value when that ep
 
 Reference commands:
 
-    python -m trader shadowhold   positions sold early (by you or by rule) followed as if kept
-                                  (--verbose: per stock with beta)
-    python -m trader rallies      every SPY +3% day since 2008: driver, macro or not, SPY after 1/5/10 days
-                                  (rallies note YYYY-MM-DD driver="..." macro=yes|no why="...")
     python -m trader macro        market reading for the current session (--all: full detail)
     python -m trader mag7         the 7 largest stocks: prices, votes, shocks
     python -m trader report       results, win rate, fill cost per setup
     python -m trader lessons      Claude's lessons from closed trades
     python -m trader show [date]  what was learned this cycle
-    python -m trader stats        support/resistance level statistics
     python -m trader test --price 25   self-tests (no live services, no money)
 
 The macro, MAG7 and overnight readings are recorded for research; they do not decide trades.

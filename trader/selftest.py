@@ -2736,71 +2736,6 @@ def close_tests(base):
         f.unlink(missing_ok=True)
 
 
-def m1_tests(base):
-    """(r120) 1-minute bars of a gap-down signal day are saved for research (fake loader, temp folder)."""
-    import tempfile
-    from . import m1collect as M1
-    print(chr(10) + "1-minute research bars (r120):")
-    tmp = Path(tempfile.mkdtemp())
-    bars = {"AAA": [("2026-11-20T14:29:00Z", (9, 9, 9, 9, 100)), ("2026-11-20T14:30:00Z", (10, 10.2, 9.8, 10.1, 500)),
-                    ("2026-11-20T14:31:00Z", (10.1, 10.1, 9.9, 10.0, 0)), ("2026-11-20T20:55:00Z", (10.5, 10.6, 10.4, 10.5, 300)),
-                    ("2026-11-20T21:05:00Z", (10.5, 10.5, 10.5, 10.5, 50))]}
-    st = {"gd": {"cycle": "2026-11-20", "order": ["AAA", "BBB"], "spy_gap": -0.8, "gaps": {"AAA": -4.1}, "ranges": {"AAA": 9.0}}}
-    r = M1.collect(today="2026-11-20", loader=lambda s_: bars, state=st, folder=tmp)
-    saved = json.loads((tmp / "rh1m_gd.json").read_text()); days = json.loads((tmp / "rh_days.json").read_text())
-    check("signal day: only 9:30-16:00 bars with trades are kept (premarket, gap-fill, after-hours dropped), the day is listed",
-          r["saved"] and [x[0] for x in saved["AAA"]] == ["2026-11-20T14:30:00Z", "2026-11-20T20:55:00Z"]
-          and days["2026-11-20"]["stocks"][0] == {"s": "AAA", "gap": -4.1, "rng": 9.0}, str((r, saved, days)))
-    r2 = M1.collect(today="2026-11-21", loader=lambda s_: bars, state=st, folder=tmp)
-    check("no signal that day: nothing fetched or written", not r2["saved"] and "2026-11-21" not in json.loads((tmp / "rh_days.json").read_text()), str(r2))
-
-    class _B:                                       # (r140) the real broker's rows had no time: every save failed
-        def __init__(self):
-            self.kw = None
-
-        def historicals(self, symbols, days=5, interval="5minute", lookback_hours=None, with_ts=False):
-            self.kw = (interval, with_ts)
-            return bars if with_ts else {"AAA": [b + ("regular",) for _, b in bars["AAA"]]}
-    tmp2 = Path(tempfile.mkdtemp())
-    b_ = _B()
-    r3 = M1.collect(b_, today="2026-11-20", state=st, folder=tmp2)
-    check("(r140) with the broker: 1-minute bars asked with their timestamps, and saved",
-          r3["saved"] and b_.kw == ("minute", True) and len(json.loads((tmp2 / "rh1m_gd.json").read_text())["AAA"]) == 2,
-          str((r3, b_.kw)))
-
-
-def levels_tests(base):
-    """(r117) Level statistics: outcome rules, no look-ahead, live update with a fake loader (no Yahoo)."""
-    from . import levels as LV
-    from .common import write_json
-    print(chr(10) + "Level statistics (r117):")
-    o1 = LV._outcome(1, 100.0, 2.0, [101, 102, 104], [99.6, 100.5, 101], [100.8, 101.5, 103])
-    o2 = LV._outcome(1, 100.0, 2.0, [100.5, 99.0, 98.5], [99, 98.5, 97], [99.2, 98.8, 97.5])
-    o3 = LV._outcome(1, 100.0, 2.0, [100.5, 99.9, 99.95], [99, 98.5, 98], [99.2, 99.0, 99.5])
-    check("outcome: held with a 0.2 ATR dip; broke on a close 0.4 ATR under; flip when the retest is rejected",
-          o1[0] == "held" and abs(o1[1] - 0.2) < 1e-9 and o2[0] == "broke" and o3[0] == "flip", str((o1, o2, o3)))
-    import datetime as _d
-    days = [(_d.date(2025, 1, 1) + _d.timedelta(days=k)).isoformat() for k in range(260)]
-    daily = [(d, 100.0, 101.0, 99.0, 100.0 + (k % 7) * 0.3, 1e6) for k, d in enumerate(days)]
-    t_all = LV.daily_touches("ZZZ", daily)
-    t_cut = LV.daily_touches("ZZZ", daily[:200])
-    same = [r for r in t_all if r["d"] <= daily[200 - LV.WINDOW - 1][0]]
-    check("daily touches use only past data: the same touches whether or not later days exist",
-          bool(t_all) and same == [r for r in t_cut], f"{len(t_all)} {len(same)} {len(t_cut)}")
-    LV.STOCKS.parent.mkdir(parents=True, exist_ok=True)
-    write_json(LV.STOCKS, {"stocks": ["ZZZ"]})
-    write_json(LV.CURSOR, {"ZZZ": {"daily": daily[200][0], "vwap": None}})
-    LV.TOUCHES.unlink(missing_ok=True)
-    n = LV.update_live(loader=lambda syms: {"ZZZ": (daily, [], [])}, today="2025-09-18")
-    rows = LV.load("live")
-    n2 = LV.update_live(loader=lambda syms: {"ZZZ": (daily, [], [])}, today="2025-09-19")
-    check("live update adds only days after the cursor, once (a second run adds nothing), and the report shows them",
-          n > 0 and len(rows) == n and all(r["d"] > daily[200][0] for r in rows) and n2 == 0
-          and "recorded live" in LV.report(), f"{n} {n2}")
-    for f in (LV.TOUCHES, LV.STOCKS, LV.CURSOR, LV.SNAPS):
-        f.unlink(missing_ok=True)
-
-
 def banner_tests(base):
     """(r115) Playbook startup header shows only current rules."""
     import io, contextlib
@@ -5100,7 +5035,7 @@ def r155_tests(base):
 def x2_tests(base):
     """RULES.md X1, X2, X3 (and the X4 stop) where they meet: the sell-off exit walked day by day through the call the
     live loop makes, with one position dict. Expected days come from RULES.md and the NYSE calendar, not from the code."""
-    from . import setups as SU, shadowhold as SH
+    from . import setups as SU
     print(chr(10) + "Sell-off hold (RULES.md X1-X3): day 5 decides once, then day 10; only a +3% SPY day or the stop is earlier:")
     ny, D = _ZoneInfo("America/New_York"), dt.date
     # Trading days 1..10 after the buy, by hand (11-26 Thanksgiving closed, 11-27 closes at 13:00: 15:50 -> 12:50).
@@ -5228,35 +5163,6 @@ def x2_tests(base):
     ws = [walk(days(), px={n: 80.5}) for n in range(6, 10)]
     check("(X2/X4) -19.5% on one of days 6-9 is not a stop: held to day 10",
           all(sold(w, 10, "15:50") for w in ws), str([w[:1] for w in ws]))
-
-    # The same cases in the shadow hold (daily bars), replayed every evening as the bars come in.
-    def shadow(spy, low=None):
-        d0, ds = cal_a
-        p = {"sym": "Z1", "qty": 1, "entry": 100.0, "entry_date": d0.isoformat(), "spy_entry": LEVEL}
-        bars, sb = {d0: (101.0, 99.0, 100.0)}, {d0: (LEVEL, LEVEL, LEVEL)}
-        for n, (day, s) in enumerate(zip(ds, spy), 1):
-            bars[day], sb[day] = (95.0, (low or {}).get(n, 94.0), 95.0 + n / 10), (s, s, s)
-            ex, x_px, _ = SH.replay(p, bars, sb)
-            if ex:
-                return n, ex, round(x_px, 2)
-        return None
-
-    ws = [shadow(days(d5=v)) for v in (OVER, LEVEL)]
-    check("shadowhold (X1): SPY above, or exactly at, its level on day 5: exit at the close of day 5 (11-23)",
-          ws == [(5, D(2026, 11, 23), 95.5)] * 2, str(ws))
-    w = shadow(days())
-    check("shadowhold (X2): SPY under its level on day 5 and after: exit at the close of day 10 (12-01)",
-          w == (10, D(2026, 12, 1), 96.0), str(w))
-    for n in range(6, 10):
-        ws = [shadow(days(**{f"d{k}": OVER for k in range(n, 11)}))] + [shadow(days(**{f"d{n}": v})) for v in (OVER, LEVEL)]
-        check(f"shadowhold (X2): under on day 5, SPY back at or above its level on day {n}: exit on day 10 (12-01)",
-              ws == [(10, D(2026, 12, 1), 96.0)] * 3, str(ws))
-    ws = [shadow(days(), low={n: 79.0}) for n in range(6, 10)]
-    check("shadowhold (X4): the -20% stop on each of days 6-9: exit that day at 80",
-          ws == [(n, cal_a[1][n - 1], 80.0) for n in range(6, 10)], str(ws))
-    ws = [shadow(days(**{f"d{n - 1}": 660.0, f"d{n}": 681.0})) for n in range(6, 10)]
-    check("shadowhold (X3): SPY +3.2% on one of days 6-9: exit at that day's close, as the live exit does",
-          ws == [(n, cal_a[1][n - 1], round(95.0 + n / 10, 2)) for n in range(6, 10)], str(ws))
 
 
 def r156_tests(base):
@@ -6101,82 +6007,11 @@ def r162_tests(base):
             w.clean()
 
 
-def r162_record_tests():
-    """(r162, user) Who asked for a start, restart or stop; branch and commit at the start: shown, never a reason not to start."""
-    import contextlib
-    import io
-    import subprocess
-    import tempfile
-    from . import __main__ as M, whoasked as W
+def r162_cash_tests():
+    """(r162, S7) The first account reply at a start without a cash figure."""
+    from . import __main__ as M
     from .brokers import AccountUnknown
-    from .common import JOURNAL as _J
-    print(chr(10) + "Who asked, and which code runs (r162):")
-    table = {1: (0, "System"), 5: (1, "claude.exe"), 6: (5, "powershell.exe"), 7: (6, "python.exe"), 8: (7, "python.exe")}
-    check("(r162) the programs above this one, nearest first", W.parents(table, 8) ==
-          ["python.exe 7", "powershell.exe 6", "claude.exe 5", "System 1"], str(W.parents(table, 8)))
-    check("(r162) process numbers in a circle or a parent that is gone: it ends", W.parents({3: (4, "a"), 4: (3, "b")}, 3) == ["b 4"]
-          and W.parents({3: (9, "a")}, 3) == [], "")
-    me = W.asked(["restart", "--code", "--key=sk-12345"])
-    check("(r162) no secrets: an unknown word of the command line is recorded as (hidden)",
-          me["command"] == "python -m trader restart --code (hidden)" and "sk-12345" not in str(me), str(me))
-    check("(r162) the real user and at least one program above are found", me["user"] not in ("", "unknown")
-          and (os.name != "nt" or len(me["parents"]) > 0), str(me))
-
-    # main() itself, with the work behind it replaced: nothing is started or stopped
-    old = M._ensure_packages, M.cmd_go, M.cmd_stop, M.cmd_run, W.asked, sys_argv(), dict(os.environ), M.active_symbol
-    order = []
-    n0 = len(_J.read_text().splitlines()) if _J.exists() else 0
-    rows = lambda: [json.loads(x) for x in (_J.read_text().splitlines() if _J.exists() else [])[n0:] if '"event": "asked"' in x]
-    try:
-        M._ensure_packages, M.active_symbol = (lambda: None), (lambda: "SPY")
-        M.cmd_go = lambda **k: order.append(("go", len(rows())))
-        M.cmd_stop = lambda: order.append(("stop", len(rows())))
-        M.cmd_run = lambda *a: order.append(("run", len(rows())))
-        os.environ.pop("TRADER_ASKED", None)
-        for words in (["start"], ["restart"], ["stop"], ["run", "--paper", "--sessions", "regular"]):
-            sys_argv(["trader", *words])
-            with contextlib.redirect_stdout(io.StringIO()):
-                M.main()
-        check("(r162) start, restart, stop and a run by hand each leave one record, written before anything else happens",
-              [r_["action"] for r_ in rows()] == ["start", "restart", "stop", "run"]
-              and order == [("go", 1), ("go", 2), ("stop", 3), ("run", 4)], str((rows(), order)))
-        check("(r162) each record has user, parent, command line and time", all(r_.get("user") and r_.get("parent") and r_.get("ts")
-              and r_["command"].startswith("python -m trader ") for r_ in rows()), str(rows()))
-        os.environ["TRADER_ASKED"] = "1"
-        sys_argv(["trader", "run", "--paper"])
-        with contextlib.redirect_stdout(io.StringIO()):
-            M.main()
-        check("(r162) the background run that `start` opens is not recorded a second time", len(rows()) == 4 and len(order) == 5, "")
-
-        def broken(argv):
-            raise OSError("no access")
-        W.asked = broken
-        sys_argv(["trader", "start"])
-        with contextlib.redirect_stdout(io.StringIO()):
-            M.main()
-        check("(r162) the record cannot be made: it starts all the same", order[-1][0] == "go" and len(order) == 6, str(order))
-    finally:
-        M._ensure_packages, M.cmd_go, M.cmd_stop, M.cmd_run, W.asked = old[:5]
-        M.active_symbol = old[7]
-        sys_argv(old[5])
-        os.environ.clear()
-        os.environ.update(old[6])
-
-    def fake(branch="main", dirty="", fail=None):
-        def git(folder, *a):
-            if fail:
-                raise fail
-            return {"rev-parse": "abc1234", "branch": branch, "status": dirty}[a[0]]
-        return W.code_text(W.code_state("x", git))
-    check("(r162) on main, all committed: branch and commit, no warning", fake() == "Code: branch main, commit abc1234", fake())
-    check("(r162) another branch: warned", "commit abc1234" in fake("dev") and "WARNING: this folder is not on main (branch dev)" in fake("dev"), fake("dev"))
-    check("(r162) no branch at all (an old version checked out): warned", "not on main" in fake(""), fake(""))
-    check("(r162) uncommitted changes: warned, with their number", "WARNING: 2 file(s)" in fake(dirty=" M a.py\n?? b.py"), fake(dirty=" M a\n?? b"))
-    check("(r162) git missing, too slow or not a repository: a warning, no error", all("WARNING" in fake(fail=e_) for e_ in
-          (FileNotFoundError("git"), subprocess.TimeoutExpired("git", 10), RuntimeError("not a git repository"))), "")
-    with tempfile.TemporaryDirectory() as d_:
-        st = W.code_state(d_)
-        check("(r162) a real folder without git: no error", st["problem"] and st["commit"] == "unknown", str(st))
+    print(chr(10) + "The cash figure at a start (r162):")
 
     class B:
         def __init__(self, bad): self.bad = bad
@@ -10093,187 +9928,11 @@ def r149_tests(base):
         f.unlink(missing_ok=True)
 
 
-def shadowhold_tests(base):
-    """(r123) Sold sell-off positions followed as if kept: live exit rule on daily bars, sold price from the journal."""
+def daily_bars_tests(base):
+    """(r128) Beta at purchase and Robinhood's daily bars."""
     import datetime as _d
-    from . import shadowhold as SH, selloff as SO_
-    print("\n[shadow hold of sold sell-off positions]")
-    import tempfile
-    f = Path(tempfile.mkdtemp()) / "shadow_hold.json"
-    ts = _d.datetime(2026, 11, 16, 15, 50, tzinfo=SO_.NY).timestamp()
-    sp = {"A": {"ekind": SO_.EKIND, "entry": 10.0, "qty": 3, "at": ts, "spy_entry": 100.0},
-          "B": {"ekind": SO_.EKIND, "entry": 20.0, "qty": 1, "at": ts, "spy_entry": 100.0},
-          "C": {"ekind": SO_.EKIND, "entry": 50.0, "qty": 2, "at": ts, "spy_entry": 100.0},
-          "X": {"ekind": "gapdown", "entry": 5.0, "qty": 1, "at": ts}}
-    n = SH.record_close(sp, _d.date(2026, 11, 23), path=f)
-    n2 = SH.record_close(sp, _d.date(2026, 11, 23), path=f)
-    check("close: sell-off and gap-down positions copied to the shadow hold once (others not)",
-          (n, n2) == (4, 0), str((n, n2)))
-    _jl = ['{"event": "TRADE closed", "ticker": "Q", "ts": "2026-11-25T15:04:37+00:00", "exit": 4.89, '
-           '"why": "closed by you (python -m trader close)"}', '{"event": "ORDER sent", "ticker": "Q"}', 'not json closed by you']
-    check("shadow (r135): sale prices read from the real journal text 'closed by you (python -m trader close)'",
-          SH._sold_prices(SH._journal_closes(_jl)) == {("Q", "2026-11-25"): 4.89})
-    _lt = ['{"status": "closed", "ticker": "R1", "id": "R1-1795530697", "ekind": "gapdown", "entry": 5.32, "qty": 42, '
-           '"exit": 5.41, "why": "time: gap-down day trade sold 5 min before the close", "closed": "2026-11-24T21:00+00:00"}',
-           '{"status": "closed", "ticker": "R2", "id": "R2-1795617016", "ekind": "gapdown", "entry": 180.0, "qty": 1, '
-           '"exit": 179.0, "why": "closed by you (python -m trader close)", "closed": "2026-11-25T15:04+00:00"}',
-           '{"status": "closed", "ticker": "R3", "id": "R3-1795530697", "ekind": "momentum", "entry": 1, "qty": 1, '
-           '"exit": 2, "why": "x", "closed": "2026-11-24T21:00+00:00"}']
-    _rc_ = SH.rule_closed(_lt)
-    _rt = "\n".join(SH.report({"positions": _rc_}, {}, today=_d.date(2026, 11, 25)))
-    _rl = [x for x in _rt.splitlines() if x.startswith("11-24 GD")]
-    check("shadow (r136): batches the trader closed by its rule are listed too (By 'rule', Kept = Sold); "
-          "your closes and other setups are not taken from this file",
-          len(_rc_) == 1 and _rc_[0]["entry_date"] == "2026-11-24" and _rc_[0]["exit_date"] == "2026-11-24"
-          and len(_rl) == 1 and " rule " in _rl[0] and "+3.78" in _rl[0] and _rl[0].rstrip().endswith("+0.00"),
-          str((_rc_, _rt[:500])))
-    # (r134) gap-down sold by hand: followed to 15:55 that day, -10% emergency stop
-    _fg = Path(tempfile.mkdtemp()) / "sh_gd.json"
-    _tg = _d.datetime(2026, 11, 25, 9, 35, tzinfo=SO_.NY).timestamp()
-    _gp = {"G1": {"ekind": "gapdown", "entry": 10.0, "qty": 5, "at": _tg},
-           "G2": {"ekind": "gapdown", "entry": 20.0, "qty": 1, "at": _tg},
-           "Z": {"ekind": "other", "entry": 5.0, "qty": 1, "at": _tg}}
-    _ng = SH.record_close(_gp, _d.date(2026, 11, 25), path=_fg)
-    _gb = lambda syms, start: {"SPY": {_d.date(2026, 11, 25): (100, 99, 99.5)},
-                               "G1": {_d.date(2026, 11, 25): (10.2, 9.8, 10.6)},
-                               "G2": {_d.date(2026, 11, 25): (19.5, 17.5, 19.0)}}
-    _gr = [{"event": "TRADE closed", "ticker": "G1", "ts": "2026-11-25T15:00:00+00:00", "exit": 10.1,
-            "why": "closed by you (python -m trader close)"}]
-    _g1 = SH.update(path=_fg, loader=_gb, journal_rows=_gr, now=_d.datetime(2026, 11, 25, 12, 0, tzinfo=SO_.NY))
-    _Pg1 = {p_["sym"]: dict(p_) for p_ in _g1["positions"]}
-    _g2 = SH.update(path=_fg, loader=_gb, journal_rows=_gr, now=_d.datetime(2026, 11, 25, 16, 30, tzinfo=SO_.NY))
-    _Pg = {p_["sym"]: p_ for p_ in _g2["positions"]}
-    _txg = "\n".join(SH.report(_g2, {}, today=_d.date(2026, 11, 25)))
-    check("shadow (r134): gap-down sold by hand -> open until the close, then the 15:55 sale (day close); "
-          "-10% emergency stop; own batch line (GD)",
-          _ng == 2 and _Pg1["G1"].get("kind") == "gapdown" and not _Pg1["G1"].get("exit_date")
-          and _Pg["G1"].get("exit_date") == "2026-11-25" and _Pg["G1"]["exit_px"] == 10.6
-          and _Pg["G2"]["exit_why"].startswith("stop") and abs(_Pg["G2"]["exit_px"] - 18.0) < 1e-9
-          and _Pg["G1"]["sold_px"] == 10.1 and "11-25 GD" in _txg, str((_Pg1, _Pg, _txg[:400])))
-    days = [_d.date(2026, 11, d) for d in (17, 18, 19, 20, 23, 24, 25, 27, 30)] + [_d.date(2026, 12, 1), _d.date(2026, 12, 2)]
-    def loader(syms, start):
-        spy = {d: (100, 98, 99.0) for d in days}               # SPY still below 100 on day 5 -> hold to day 10
-        a = {d: (10, 9.5, 10 + i * 0.1) for i, d in enumerate(days)}
-        b = {d: (20, 19, 20.0) for d in days}
-        b[days[2]] = (19, 15.0, 16.0)                          # day 3 low under -20% (16.0): stopped at 16.0
-        return {"SPY": spy, "A": a, "B": b, "C": {d: (50, 49, 51.0) for d in days[:7]}}
-    rows = [{"event": "TRADE closed", "ticker": t, "ts": "2026-11-23T14:22:00+00:00", "exit": x, "why": "closed by you (python -m trader close)"}
-            for t, x in (("A", 11.0), ("B", 19.0), ("C", 52.0))]
-    import copy as _cp
-    _f2 = f.with_name("sh2.json"); _f2.write_text(f.read_text())
-    def loader_d5(syms, start):                     # data up to day 5 (11-23); SPY back above 100 that day
-        b_ = {k_: {dd: v for dd, v in m_.items() if dd <= _d.date(2026, 11, 23)} for k_, m_ in loader(syms, start).items()}
-        b_["SPY"][_d.date(2026, 11, 23)] = (100, 99, 101.0)
-        return b_
-    _e = SH.update(path=_f2, loader=loader_d5, journal_rows=rows, now=_d.datetime(2026, 11, 23, 11, 0, tzinfo=SO_.NY))
-    _P = {p["sym"]: dict(p) for p in _e["positions"]}
-    _e2 = SH.update(path=_f2, loader=loader_d5, journal_rows=rows, now=_d.datetime(2026, 11, 23, 16, 30, tzinfo=SO_.NY))
-    _P2 = {p["sym"]: p for p in _e2["positions"]}
-    check("shadow: during day 5 the unfinished bar only marks the price; the day-5 exit is taken after the close",
-          not _P["A"].get("exit_date") and _P["A"]["mark"] == 10.4 and _P["B"].get("exit_date") == "2026-11-19"
-          and _P2["A"].get("exit_date") == "2026-11-23", str((_P["A"], _P2["A"])))
-    d = SH.update(path=f, loader=loader, journal_rows=rows, now=_d.datetime(2026, 12, 3, 17, 0, tzinfo=SO_.NY))
-    P = {p["sym"]: p for p in d["positions"]}
-    check("shadow: SPY below entry on day 5 -> held to day 10 (12-01, Thanksgiving skipped), sold at that close",
-          P["A"].get("exit_date") == "2026-12-01" and abs(P["A"]["exit_px"] - 10.9) < 1e-6, str(P["A"]))
-    check("shadow: -20% stop on day 3", P["B"].get("exit_date") == "2026-11-19" and P["B"]["exit_px"] == 16.0, str(P["B"]))
-    check("shadow: still open after 7 days of bars, marked at the last close; sold prices from the journal",
-          not P["C"].get("exit_date") and P["C"]["mark"] == 51.0 and P["A"]["sold_px"] == 11.0, str(P["C"]))
-    spy_up = lambda syms, start: {**loader(syms, start), "SPY": {d: (100, 99, 101.0) for d in days}}
-    p5 = dict(P["C"]); p5.pop("mark", None)
-    ex = SH.replay(p5, {dd: (50, 49, 51.0) for dd in days}, spy_up(None, None)["SPY"])
-    check("shadow: SPY back above entry on day 5 -> sold at the day-5 close (11-23)", ex[0] == _d.date(2026, 11, 23), str(ex))
-    def _bl(syms, start):                           # before purchase: A moves 2x SPY, C 0.5x SPY
-        out_ = {"SPY": {}, "A": {}, "C": {}}
-        x, lv, a_, c_ = _d.date(2026, 8, 3), 100.0, 10.0, 50.0
-        i = 0
-        while x < _d.date(2026, 11, 16):
-            if x.weekday() < 5:
-                r = 0.01 if i % 2 else -0.008
-                lv, a_, c_ = lv * (1 + r), a_ * (1 + 2 * r), c_ * (1 + 0.5 * r)
-                out_["SPY"][x], out_["A"][x], out_["C"][x] = (lv, lv, lv), (a_, a_, a_), (c_, c_, c_)
-                i += 1
-            x += _d.timedelta(days=1)
-        return out_
-    _g = [dict(p_) for p_ in d["positions"]]
-    for p_ in _g:
-        p_.pop("beta", None)
-    SH._add_betas(_g, _bl)
-    _B = {p_["sym"]: p_.get("beta") for p_ in _g}
-    _rf = f.parent / "rb.json"
-    _calls = []
-    _rr = [{"sym": "A", "entry_date": "2026-11-16", "kind": "gapdown"}]
-    SH.rule_betas(_rr, _rf, lambda sy, st_: _calls.append(1) or _bl(sy, st_))
-    _rr2 = [{"sym": "A", "entry_date": "2026-11-16", "kind": "gapdown"}]
-    SH.rule_betas(_rr2, _rf, lambda sy, st_: _calls.append(1) or _bl(sy, st_))
-    check("shadowhold (r138): trader-closed (rule) rows get their beta at purchase, fetched once and cached",
-          _rr[0].get("beta") is not None and abs(_rr[0]["beta"] - 2) < 0.05 and _rr2[0].get("beta") == _rr[0]["beta"]
-          and len(_calls) == 1, str((_rr, _rr2, _calls)))
-    _dv = {"positions": [dict(p_, beta=_B[p_["sym"]]) for p_ in d["positions"]]}
-    _v = "\n".join(SH.report(_dv, {}, today=_d.date(2026, 11, 25), verbose=True)).splitlines()
-    _ra = [x for x in _v if x.strip().startswith("A ")]
-    _rc = [x for x in _v if x.strip().startswith("C ")]
-    check("shadowhold (r131): beta at purchase stored once; high-beta stocks marked in --verbose",
-          _B["A"] is not None and abs(_B["A"] - 2) < 0.05 and _B["C"] is not None and _B["C"] < 1.5
-          and _B["B"] is None and _ra and _ra[0].split()[1] == SH.BMARK and "2.00" in _ra[0]
-          and _rc and _rc[0].split()[1] != SH.BMARK, str((_B, _ra, _rc)))
-    txt = "\n".join(SH.report(d, {"C": (55.0, "11-23 18:30")}, today=_d.date(2026, 11, 25)))
-    _lines = [x for x in txt.splitlines() if x.startswith("11-16 SO")]
-    check("shadow report (default): one line per batch (SPY level, stocks, day 7/10, sell date, Sold/Kept/Now/Diff) "
-          "and a total; Now uses the current price",
-          len(_lines) == 1 and "100.00" in _lines[0] and " 7/10   12-01 |" in _lines[0] and "ALL" in txt
-          and "(latest 11-23 18:30 ET" in txt and "--verbose" in txt, txt[:700])
-    txt2 = "\n".join(SH.report(d, {"C": (55.0, "11-23 18:30")}, today=_d.date(2026, 11, 25), verbose=True))
-    check("shadow report (--verbose): per batch a status sentence and a row per stock (stopped out / sold / open)",
-          "Sell-off batch bought Mon 11-16: 3 stocks, SPY at purchase 100.00" in txt2
-          and "day 7 of 10: SPY was below 100.00 on day 5, sells at the close on Tue 12-01" in txt2
-          and "stopped out Thu 11-19" in txt2 and "sold Tue 12-01" in txt2 and "+10.00" in txt2
-          and "ALL BATCHES" in txt2, txt2[:900])
-    # (r146) sales by hand in the Robinhood app are followed as if kept; open setup positions are listed
-    _hf = f.parent / "hand.json"
-    _hl = ['{"status": "closed", "ticker": "MU", "id": "MU-1796676611", "ekind": "selloff", "entry": 675.87, "qty": 1, '
-           '"exit": 725.87, "why": "closed outside the trader (sold by hand)", "closed": "2026-12-09T15:05+00:00"}',
-           '{"status": "closed", "ticker": "CO", "id": "CO-1796308209", "ekind": "gapdown", "entry": 95.55, "qty": 2, '
-           '"exit": null, "why": "no longer in the account (closed outside the trader, or never filled)", '
-           '"closed": "2026-12-03T15:00+00:00"}',
-           '{"status": "closed", "ticker": "MX", "id": "MX-1796417410-hand1796850036", "kind": "market sell-off day (SPY -1.47%)", "entry": 46.5, '
-           '"qty": 1.0, "exit": 45.1, "why": "sold by hand (part)", "closed": "2026-12-09T21:00:36+00:00"}',
-           '{"status": "closed", "ticker": "MX", "id": "MX-1796417410-hand1796850693", "ekind": "selloff", "entry": 46.5, '
-           '"qty": 1.0, "exit": 45.5, "why": "sold by hand (part)", "closed": "2026-12-09T21:11:33+00:00"}',
-           '{"status": "closed", "ticker": "RL", "id": "RL-1796394613", "ekind": "gapdown", "entry": 5.32, "qty": 42, '
-           '"exit": 4.98, "why": "Friday close: no positions over the weekend", "closed": "2026-12-04T20:50+00:00"}']
-    _asked = []
-    _n1 = SH.record_outside(_hl, _hf, spy_close=lambda d_: _asked.append(d_) or 721.0,
-                            known_spy={("MX", "2026-12-04"): 728.35})
-    _n2 = SH.record_outside(_hl, _hf, spy_close=lambda d_: 721.0)
-    _hp = SH.load(_hf)["positions"]
-    _rc_ = SH.rule_closed(_hl)
-    check("shadowhold (r146): a setup position sold by hand in the Robinhood app is followed as if kept (once, real "
-          "sale price, SPY close of the entry day), not listed as a rule sale; never-filled rows and rule sales are not; "
-          "(r148) each partial hand sale (id SYM-entry-hand<ts>, setup read from its kind when ekind is missing) too, "
-          "with the trader's own SPY level",
-          (_n1, _n2) == (3, 0) and len(_hp) == 3 and _hp[0]["sym"] == "MU"
-          and [(p_["sym"], p_["entry_date"], p_["sold_px"], p_["spy_entry"]) for p_ in _hp[1:]]
-          == [("MX", "2026-12-04", 45.1, 728.35), ("MX", "2026-12-04", 45.5, 728.35)] and _hp[0]["sold_px"] == 725.87
-          and _hp[0]["entry_date"] == "2026-12-07" and _hp[0]["sold_date"] == "2026-12-09" and _hp[0]["spy_entry"] == 721.0
-          and "exit_date" not in _hp[0] and _asked == [_d.date(2026, 12, 7)]
-          and "sold; as if kept until 12-14" in chr(10).join(SH.report({"positions": [dict(_hp[0], beta=None)]}, {},
-                                                               today=_d.date(2026, 12, 9), verbose=True))
-          and [r_["sym"] for r_ in _rc_] == ["RL"], str((_n1, _n2, _hp, _rc_)))
-    _ts7 = _d.datetime(2026, 12, 7, 15, 50, tzinfo=SO_.NY).timestamp()
-    _or = SH.open_rows({"BE": {"ekind": SO_.EKIND, "entry": 195.61, "qty": 1, "at": _ts7, "spy_entry": 720.7, "filled": True},
-                        "PB": {"ekind": "playbook", "entry": 9.0, "qty": 1, "at": _ts7},
-                        "UF": {"ekind": SO_.EKIND, "entry": 9.0, "qty": 1, "at": _ts7, "filled": False}})
-    _do = {"positions": [dict(p_) for p_ in d["positions"]] + _or}
-    _t0 = [x for x in SH.report(d, {}, today=_d.date(2026, 12, 9)) if x.startswith("ALL")]
-    _to = SH.report(_do, {"BE": (200.0, "12-09 10:00")}, today=_d.date(2026, 12, 9))
-    _tv = chr(10).join(SH.report(_do, {"BE": (200.0, "12-09 10:00")}, today=_d.date(2026, 12, 9), verbose=True))
-    _ol = [x for x in _to if x.startswith("12-07 SO")]
-    check("shadowhold (r146): setup positions the trader still holds are listed as open batches (filled sell-off / "
-          "gap-down only), with Now P&L, and left out of the ALL total",
-          [p_["sym"] for p_ in _or] == ["BE"] and len(_ol) == 1 and " open " in _ol[0] and "+4.39" in _ol[0]
-          and [x for x in _to if x.startswith("ALL")][0].split()[2:] == _t0[0].split()[2:]
-          and "still held by the trader (not sold yet)" in _tv and "held" in _tv, str((_ol, _t0, _to[-12:])))
+    from . import selloff as SO_
+    print("\n[daily bars and beta]")
     import random as _rnd
     _rnd.seed(3)
     _days = [_d.date(2026, 8, 3) + _d.timedelta(days=k) for k in range(120)]
@@ -10309,77 +9968,68 @@ def shadowhold_tests(base):
           _bars["AA"][_d.date(2026, 11, 20)] == (10.0, 9.0, 9.5)
           and (_d23 == (9.6, 9.4, 10.2) or (_today - _d.date(2026, 11, 23)).days > 7)
           and _fr.calls[0]["bounds"] == "regular" and _fr.calls[0]["adjustment_type"] == "split", str((_bars, _fr.calls[-1:])))
-    p5_ = {"sym": "Z", "entry": 10.0, "entry_date": "2026-11-16", "spy_entry": 739.95}
-    check("shadow status on day 5 before the close: sells today if SPY >= entry level, else day 10",
-          SH._status(p5_, _d.date(2026, 11, 23), closed=False) == ("5/5", "today*")
-          and SH._status(p5_, _d.date(2026, 11, 23)) == ("5/10", "12-01"),
-          SH._status(p5_, _d.date(2026, 11, 23), closed=False))
 
 
-def rally_tests():
-    """(r139) SPY +3% rally record: found, outcome (held / faded / erased), headlines once, notes, daily hook."""
-    import datetime as _d, tempfile
-    from pathlib import Path
-    from . import rallies as RL
-    f = Path(tempfile.mkdtemp()) / "rallies.json"
-    days, x = [], _d.date(2026, 10, 1)
-    while len(days) < 40:
-        if x.weekday() < 5:
-            days.append(x)
-        x += _d.timedelta(days=1)
-    px = {k: 100.0 for k in days}
-    px[days[10]] = 104.0                                      # +4%: then 105 (held)
-    for k in days[11:21]:
-        px[k] = 105.0
-    px[days[25]] = 103.5                                      # +3.5% from 100, back to 99 on day 2: erased
-    for k in days[26:31]:
-        px[k] = 99.0 if k != days[26] else 102.0
-    px[days[38]] = 103.0                                      # +3.0% today: pending
-    px[days[39]] = 103.0
-    bars = dict(px)
-    del bars[days[39]]
-    news = []
-    nl = lambda: (news.append(1), ["Rally on news A: summary"])[1]
-    d, new = RL.update(f, lambda st: bars, nl, today=days[38])
-    rs = {r["date"]: r for r in d["rallies"]}
-    a, b_, c_ = rs.get(days[10].isoformat()), rs.get(days[25].isoformat()), rs.get(days[38].isoformat())
-    check("rallies (r139): every SPY +3% day found (+4% held, +3.5% erased on day 2, +3.0% today pending); "
-          "headlines captured only for today's",
-          len(rs) == 3 and a["verdict"] == "held" and a["d5"] == round((105 / 104 - 1) * 100, 2)
-          and b_["verdict"] == "erased" and b_["erased_day"] == 2 and c_["verdict"] == "pending"
-          and new == [days[38].isoformat()] and c_["headlines"] == ["Rally on news A: summary"]
-          and not a["headlines"] and len(news) == 1, str(rs))
-    d, new = RL.update(f, lambda st: bars, nl, today=days[38])
-    r_ = RL.note(days[10].isoformat(), {"driver": "CPI below forecast", "macro": "Y", "why": "rates fell"}, f)
-    check("rallies (r139): a second update adds nothing new and keeps headlines; a note sets driver/macro/why",
-          new == [] and len(news) == 1 and r_["macro"] == "yes" and RL.load(f)["rallies"][0]["driver"] == "CPI below forecast",
-          str(r_))
-    txt = chr(10).join(RL.report(RL.load(f), detail=True))
-    check("rallies report: summary by macro / not macro, one row per rally with day 1/5/10 and the result, why",
-          "macro driver        1" in txt and "erased (day 2)" in txt and "CPI below forecast" in txt
-          and "why: rates fell" in txt and "pending" in txt, txt)
+def r168_tests(base):
+    """(r168) "smaller", run 1: the research helpers and the record of who asked are gone; what the commands do stays."""
+    import ast
+    import contextlib
+    import io
+    from . import __main__ as M
+    print(chr(10) + "Research helpers and the start record removed (r168):")
 
-    class _T:
-        def __init__(self, hm):
-            self.state, self.saved, self.hm = {}, 0, hm
-            self.rally_loader, self.rally_news_loader = (lambda st: bars), (lambda: ["N"])
+    def typed(words):
+        """main() with these words as the command line; what it refused with, or "" when it did not refuse."""
+        sys_argv(["trader", *words])
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                M.main()
+        except SystemExit as e:
+            return str(e)
+        except Exception as e:
+            return "error: " + repr(e)
+        return ""
 
-        def et_now(self):
-            return _d.datetime(2026, 11, 25, self.hm // 60, self.hm % 60)
-
-        def _et_hm(self):
-            return self.hm
-
-        def _save(self):
-            self.saved += 1
-    g = Path(tempfile.mkdtemp()) / "rallies.json"
-    t1, t2 = _T(16 * 60 + 5), _T(16 * 60 + 25)
-    RL.daily(t1, g)
-    RL.daily(t2, g)
-    RL.daily(t2, g)
-    check("rallies daily hook: runs once a day after 16:20 ET (not before), with the injected loaders",
-          g.exists() and t1.saved == 0 and t2.saved == 1 and len(RL.load(g)["rallies"]) == 3,
-          str((t1.state, t2.state)))
+    gone = ("levels", "m1collect", "shadowhold", "rallies", "whoasked")
+    folder = Path(__file__).resolve().parent
+    there = [f"{n}.py" for n in gone if (folder / f"{n}.py").exists()]
+    imports = []
+    for f in sorted(folder.glob("*.py")):
+        if f.stem in gone:
+            continue
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8-sig"))):
+            if isinstance(node, ast.Import):
+                named = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                named = [node.module or ""] + [a.name for a in node.names]
+            else:
+                continue
+            imports += [f"{f.name}:{node.lineno} {x}" for x in named if x.split(".")[-1] in gone]
+    old = M._ensure_packages, M.cmd_go, M.cmd_stop, M.cmd_run, sys_argv(), dict(os.environ), M.active_symbol
+    known, went = {}, []
+    try:
+        M._ensure_packages, M.active_symbol = (lambda: None), (lambda: "SPY")
+        M.cmd_go = lambda *a, **k: went.append(("start", k.get("restart")))
+        M.cmd_stop = lambda *a, **k: went.append(("stop",))
+        M.cmd_run = lambda *a, **k: went.append(("run",))
+        if not there and not imports:          # the old commands are only typed once their files are gone (they would run)
+            for word in ("stats", "shadowhold", "rallies"):
+                said = typed([word])
+                if "Unknown command" not in said:
+                    known[word] = said
+        check("(r168) [C1] levels, m1collect, shadowhold, rallies and whoasked are not in trader/, nothing imports them, and "
+              "stats, shadowhold and rallies are unknown commands", not there and not imports and not known,
+              str((there, imports[:8], known)))
+        said = [typed(w) for w in (["start"], ["restart"], ["stop"], ["run", "--paper", "--sessions", "regular"])]
+        check("(r168) [C2] start, restart, stop and run each reach their own function exactly once, restart with its "
+              "restart sign and start without",
+              went == [("start", False), ("start", True), ("stop",), ("run",)] and said == [""] * 4, str((went, said)))
+    finally:
+        M._ensure_packages, M.cmd_go, M.cmd_stop, M.cmd_run = old[:4]
+        M.active_symbol = old[6]
+        sys_argv(old[4])
+        os.environ.clear()
+        os.environ.update(old[5])
 
 
 def _run_lock_held(path) -> bool:
@@ -11149,9 +10799,6 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
         return 1
     from . import selloff as _so_mod
     _so_mod.yahoo_betas = lambda syms: {}              # (r126) never Yahoo in self-tests
-    from . import rallies as _rl_mod
-    _rl_mod.yahoo_spy = lambda start: {}               # (r139) never Yahoo in self-tests
-    _rl_mod.yahoo_news = lambda: []
     from . import gapdown as _gd_mod                   # (r151) the setups' 8:00 lists: never Yahoo in self-tests
     _gd_mod.yahoo_ranges = lambda syms: {}             # (they downloaded ~1,500 stocks per tick: 4 of 5 minutes)
     _so_mod.yahoo_liquid_real = getattr(_so_mod, "yahoo_liquid_real", _so_mod.yahoo_liquid)    # for its own example (E2)
@@ -11203,11 +10850,9 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     manual_tests(base)
     guard_tests(base)
     banner_tests(base)
-    levels_tests(base)
     close_tests(base)
-    m1_tests(base)
     selloff_tests(base)
-    shadowhold_tests(base)
+    daily_bars_tests(base)
     r149_tests(base)
     r150_tests(base)
     r152_tests(base)
@@ -11218,13 +10863,13 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     r156_tests(base)
     r157_tests(base)
     r162_tests(base)
-    r162_record_tests()
+    r162_cash_tests()
     r163_tests(base)
     r164_tests(base)
     r165_tests(base)
     r166_tests(base)
     worked_example_tests(base)
-    rally_tests()
+    r168_tests(base)
     calendar_tests(base)
     print("\nUsage governor (budget, priorities, backoff):")
     usage_tests(base)

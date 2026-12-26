@@ -1073,9 +1073,8 @@ class RobinhoodBroker(Broker):
     MAX_BARS_PER_CALL = 2400        # Robinhood rejects answers over 1 MB (~5,000 bars); stay well under
 
     def historicals(self, symbols: list, days: int = 5, interval: str = "5minute",
-                    lookback_hours: float | None = None, with_ts: bool = False) -> dict:
-        """(r140) with_ts=True: {symbol: [(timestamp, (o, h, l, c, v)), ...]} (the 1-minute research collector).
-        5-minute OHLCV bars from Robinhood (get_equity_historicals), including extended/overnight
+                    lookback_hours: float | None = None) -> dict:
+        """5-minute OHLCV bars from Robinhood (get_equity_historicals), including extended/overnight
         trading when Robinhood provides it. {symbol: [(o, h, l, c, v, session_key), ...]}
         Requests are split so each answer stays under Robinhood's 1 MB limit (10 symbols x 7 days of
         24/5 bars is ~4x too big: before r60 every batch failed silently and Yahoo was used instead,
@@ -1145,7 +1144,7 @@ class RobinhoodBroker(Broker):
         bars = {}
         for sym, rows in out.items():
             rows.sort()
-            bars[sym] = list(rows) if with_ts else [b + (session_key(ts),) for ts, b in rows]
+            bars[sym] = [b + (session_key(ts),) for ts, b in rows]
         return bars
 
     def daily_bars(self, symbols: list, start) -> dict:
