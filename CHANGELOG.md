@@ -2,6 +2,12 @@
 
 Older entries (r165, r164, r162 and before) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## r170 (2026-12-26): the old momentum entries removed
+The user wants smaller code. The setups are the only mode now; no rule changes, and no trade of a setup.
+- Gone: `playbook.py`, `macro.py`, `overnight.py`, `riskview.py`, the momentum buys, exits and guards in `learnmode.py`, the commands `macro` and `mag7`, and their lines in `status`. No more `learn_equity` events: `show` has no day total for new days.
+- Bug fix (X9): for shares bought by hand the trader could replace the average cost with the price of the last buy (`_rebuild`), so the 20% stop counted from the wrong price. New positions count from the average cost, as the rule says. One saved earlier with a replaced price isn't corrected until its number of shares changes; none is open.
+- A position of a kind that no setup knows gets the 20% stop of shares bought by hand and, as before, is sold before a weekend or holiday (shares bought by hand are kept); there is none.
+
 ## Build tools (2026-12-26, after r169): checkguard
 `gate.py` refuses a removed or changed old check without a reason in the report folder's `checks.json` (user; it happened twice in r169).
 
@@ -55,9 +61,3 @@ HANDOFF.md and CHANGELOG.md are short now (user): at most 10,000 bytes each, lik
 
 ## r163 (2026-12-23)
 P14 (user). B5, new: deposits and withdrawals. Before, a deposit raised the peak like a gain and could hide a loss from the breakers, a withdrawal looked like a loss, and `report` counted a deposit as profit. Now each guard check compares the change in cash with the shares bought and sold (`trader/money.py`). Money that no trade explains does not raise the peak; from 1% of the account the status asks what it was. `python -m trader money deposit | withdrawal | neither` answers: the peak and the day's start shift by the amount (not one that already contains it), the order ceilings are recalculated, and `report` adds it to the starting amount. An answer never ends a breaker stop. `money record` counts an old deposit in `report` only. An error in this code never stops exits or the guard; the peak is then not raised. RULES.md: row B5, P14 closed, P23 new (a large purchase by hand looks like a loss; not fixed here). The log-analyst checks deposits before sizes and breakers.
-
-## Build tools (2026-12-23, no version change: no trading code changed)
-`tools/audit.py`, new: the only way to start an audit. It runs the auditor as a separate session on the user's Pro login, without the API key, and refuses any other login; the session can write only its own audit file. `tools/keep.py`, new: the cost file and the backup of PLAN.md to OneDrive. `tools/gate.py`: runs the check that the real records are untouched too (707 checks, as in the suite), better advice when dev moved on, a wrong name under `replaces` fails, `task.md` counts for a build without cases. `tools/release.py`: says ROLLBACK only when the version number goes down, names an audit file with an unclear first line. The build routine in CLAUDE.md no longer has commits, tags or pushes by hand; a deny rule blocks the release to main for Claude. RULES.md, text only: S4 and X9 say what the user decided, P19 to P22 are new open problems for the build of P17 and P18.
-
-## Build tools (2026-12-22, no version change: no trading code changed)
-New helper agents `builder` and `auditor`; the tester works from a case file. `tools/gate.py` runs each new test on the old and the new code. `tools/release.py` commits, merges and pushes a build only with a gate PASS and an audit PASS for exactly that diff; main and the live folder only after the user's typed yes. It never starts, stops or restarts the trader. A rollback is now a release of an earlier version (CLAUDE.md).

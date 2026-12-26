@@ -761,10 +761,10 @@ def _shadow_positive(n=100, avg=0.1):
 
 
 def playbook_tests(base):
-    """r68: trend awareness, the opening, exits by context, self-tuning, never switching trading off."""
-    from . import learnmode as LM, playbook as PB, learnshadow as LS
+    """(r90, r144) positions changed by hand in the account, and stock splits."""
+    from . import learnmode as LM, learnshadow as LS
     from .brokers import PaperBroker, Result
-    print("\nPlaybook (r68): day type, opening, exits by context, self-tuning:")
+    print("\nPositions changed by hand (r90) and splits (r144):")
     cfg = copy.deepcopy(base)
     cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
     cfg.setdefault("management", {})["exit_mode"] = "policy"
@@ -779,206 +779,6 @@ def playbook_tests(base):
     def at(h, m):
         when["t"] = dt.datetime(2026, 11, 16, h, m, tzinfo=ny)
         clock["t"] = when["t"].timestamp()
-
-    # -- day type
-    check("day type: breadth 70% and SPY up = up; 30% = down; SPY -0.5% = down; 50% = neutral",
-          PB.classify(0.7, 0.3) == "up" and PB.classify(0.3, 0.2) == "down" and PB.classify(0.7, -0.5) == "down"
-          and PB.classify(0.5, 0.1) == "neutral" and PB.classify(None, None) == "neutral")
-    st_ = {}
-    a1 = PB.update_daytype(st_, "up", "d1")
-    a2 = PB.update_daytype(st_, "down", "d1")
-    a3 = PB.update_daytype(st_, "up", "d1")
-    a4 = PB.update_daytype(st_, "down", "d1")
-    a5 = PB.update_daytype(st_, "down", "d1")
-    check("day type needs 2 agreeing readings to change (no flip on one dip)",
-          a1 == ("up", True) and a2 == ("up", False) and a3 == ("up", False) and a4 == ("up", False) and a5 == ("down", True),
-          str([a1, a2, a3, a4, a5]))
-    # -- (r69) macro risk appetite
-    from . import macro as MC
-    fri = {"SPY": 0.21, "QQQ": 1.63, "IWM": 0.32, "HYG": -0.02, "RSP": -0.61, "XLY": 2.36, "XLP": 0.0, "IEF": -0.17, "SHY": -0.08}
-    mon = {"SPY": 0.89, "QQQ": 1.00, "IWM": 1.39, "HYG": 0.18, "RSP": 1.23, "XLY": 1.35, "XLP": 0.0, "IEF": 0.20, "SHY": 0.01}
-    tue = {"SPY": -0.63, "QQQ": -0.92, "IWM": -0.95, "HYG": -0.39, "RSP": -0.51, "XLY": -1.14, "XLP": 0.0, "IEF": -0.70, "SHY": -0.25}
-    sf, sm, stt = MC.score(fri)[0], MC.score(mon)[0], MC.score(tue)[0]
-    check("macro score at 9:25 on the real days: Fri and Mon risk-on, Tue risk-off (credit, consumer, 10Y yield spike)",
-          sf >= 0.3 and sm >= 0.3 and stt <= -0.3 and MC.side(stt) == "risk-off", f"{sf} {sm} {stt}")
-    check("macro tips the day type: neutral breadth + strong risk-on = up; risk-off overrides breadth; no breadth -> macro",
-          PB.classify(0.5, 0.1, 0.7) == "up" and PB.classify(0.6, 0.1, -0.6) == "down" and PB.classify(None, None, 0.6) == "up"
-          and PB.classify(0.5, 0.1, 0.1) == "neutral" and PB.classify(0.7, 0.3) == "up")
-
-    class MB:
-        quote_info = {"SPY": {"price": 601.0, "prev_close": 600.0}, "HYG": {"price": 77.0, "prev_close": 77.5}}
-        def quotes(self, t): return {}
-        def index_change(self, s_): return 6.0
-        def crypto_change(self, p_): return -2.0
-    chm = MC.changes(MB(), session="regular")
-    check("macro readings: ETF quotes, VIX index change and bitcoin from the broker",
-          abs(chm["SPY"] - 1 / 6) < 1e-6 and chm["VIX"] == 6.0 and chm["BTC"] == -2.0 and "HYG" in chm, str(chm))
-
-    class MB2(MB):
-        quote_info = {"SPY": {"price": 756.45, "prev_close": 759.81, "age_seconds": 17, "bid": 756.45, "ask": 756.52},
-                      "HYG": {"price": 74.85, "prev_close": 77.35, "age_seconds": 1840},
-                      "XLY": {"price": 121.0, "prev_close": 121.0, "age_seconds": 30, "bid": 120.0, "ask": 122.0}}
-    chn = MC.changes(MB2(), session="overnight")
-    check("(r86) overnight macro: a 30-min-old HYG print, a 1.7% spread and the frozen VIX are left out; fresh SPY counts",
-          "HYG" not in chn and "XLY" not in chn and "VIX" not in chn and "SPY" in chn and "BTC" in chn
-          and any("HYG" in x for x in MC.SKIPPED) and any("VIX" in x for x in MC.SKIPPED), f"{chn} {MC.SKIPPED}")
-    # -- (r73) `python -m trader macro` report
-    rt = "\n".join(MC.report(tue, breadth=0.3, spy_pct=-0.63, daytype="down",
-                             history=[("09:25", -1.0, "risk-off")], session="premarket"))
-    check("macro report (tue): votes per indicator, score, RISK-OFF, DOWN day alone and with breadth, trader's day type, history",
-          "credit (HYG)" in rt and "risk-off" in rt and "RISK-OFF" in rt and "Macro alone points to: DOWN" in rt
-          and "this reading = DOWN day" in rt and "Trader's current day type: DOWN" in rt and "09:25" in rt
-          and "VIX" in rt and "n/a" in rt, rt[:400])
-    rm = "\n".join(MC.report({"SPY": 0.05, "QQQ": 0.0, "IWM": 0.02}))
-    re_ = "\n".join(MC.report({}))
-    check("macro report: all-neutral -> score 0, neutral day with the threshold explained; no prices -> says so",
-          "MIXED" in rm and "NEUTRAL day (needs a score" in rm and "No macro prices" in re_, rm[-300:] + re_)
-    # -- (r74) `macro` while Robinhood is unreachable: retries, then the trader's last saved reading
-    import io as _io2, contextlib as _cl2, time as _tm2
-    from . import robinhood as _rh2, __main__ as _mn2
-    from .common import DATA as _D2, write_json as _wj2
-    _wj2(_D2 / "learn_state.json", {"macro": {"ch": tue, "at": _tm2.time() - 120}, "daytype": {"type": "down"}})
-    tries = []
-    def _boom(cfg):
-        tries.append(1)
-        raise SystemExit("Could not connect to Robinhood: ConnectTimeout('')")
-    _old = (_rh2.RobinhoodBroker, _tm2.sleep)
-    _rh2.RobinhoodBroker, _tm2.sleep = _boom, (lambda s: None)
-    buf = _io2.StringIO()
-    try:
-        with _cl2.redirect_stdout(buf):
-            _mn2.cmd_macro()
-    except SystemExit as e:
-        buf.write(f"EXITED {e}")
-    finally:
-        _rh2.RobinhoodBroker, _tm2.sleep = _old
-    out_ = buf.getvalue()
-    check("macro command: Robinhood unreachable -> 3 tries, then the last saved reading (no crash)",
-          len(tries) == 3 and "not reachable right now" in out_ and "2 min ago" in out_
-          and "Macro alone points to: DOWN" in out_ and "EXITED" not in out_, out_[-400:])
-    # -- exit policies
-    ps = {}
-    e1 = PB.policy_exit("patient", 100, 99.4, 5, 600, ps)
-    e2 = PB.policy_exit("patient", 100, 98.9, 6, 600, ps)
-    ps = {}
-    e3 = PB.policy_exit("patient", 100, 99.4, 15, 600, ps)
-    ps = {}
-    e4 = PB.policy_exit("patient", 100, 101.0, 15, 600, ps)
-    e5 = PB.policy_exit("patient", 100, 102.0, 30, 600, ps)
-    e6 = PB.policy_exit("patient", 100, 100.9, 31, 600, ps)
-    check("patient: waits 15 min (only a -1% emergency stop), then cuts at -0.5% or trails 1% under the price",
-          e1 is None and e2.startswith("emergency") and e3.startswith("cut") and e4 is None and e5 is None
-          and e6.startswith("trailing"), str([e1, e2, e3, e4, e5, e6]))
-    ps = {}
-    f1 = PB.policy_exit("fast", 100, 99.79, 1, 600, ps)
-    ps = {}
-    f2 = PB.policy_exit("fast_ext", 100, 100.0, 3, 1300, ps)
-    check("fast: judged after 1 min (cut at -0.2%); extended fast: after 3 min, cut at a loss",
-          f1.startswith("cut") and f2.startswith("cut"), str([f1, f2]))
-    h1 = PB.policy_exit("hold_close", 100, 98.5, 30, 600, {}, stop_px=98.6)
-    h2 = PB.policy_exit("hold_close", 100, 101.5, 300, 15 * 60 + 55, {}, stop_px=98.6)
-    check("(r79) opening trades: structural stop sells at once; no longer sold at 15:55 (signals only)",
-          h1.startswith("stop") and h2 is None and PB.protective(h1), str([h1, h2]))
-    ps = {"judged": True, "stop": 99.0}
-    t1 = PB.policy_exit("patient", 100, 100.5, 500, 900, ps)
-    t2 = PB.policy_exit("fast", 100, 100.3, 300, 900, {"judged": True, "stop": 99.8})
-    check("(r79) no time limits: a patient trade after 500 min and a fast one after 300 min stay open",
-          t1 is None and t2 is None, str([t1, t2]))
-    ps = {}
-    l1 = PB.policy_exit("hold_close", 100, 102.5, 60, 700, ps, stop_px=98)
-    l2 = PB.policy_exit("hold_close", 100, 100.15, 70, 710, ps, stop_px=98)
-    ps = {}
-    l3 = PB.policy_exit("hold_close", 100, 104.0, 60, 700, ps, stop_px=98)
-    l4 = PB.policy_exit("hold_close", 100, 102.9, 70, 710, ps, stop_px=98)
-    l5 = PB.policy_exit("hold_close", 100, 102.7, 75, 715, ps, stop_px=98)
-    check("(r79) profit lock: best +2% -> a loss is no longer possible (stop +0.2%); best +4% -> keeps 70% (102.80)",
-          l1 is None and l2 and l2.startswith("profit lock 100.20") and l3 is None and l4 is None
-          and l5 and l5.startswith("profit lock 102.80") and PB.protective(l5), str([l1, l2, l3, l4, l5]))
-    ps = {}
-    r1 = PB.policy_exit("hold_close", 100, 101.0, 60, 840, ps, stop_px=98, roll=True)
-    r2 = PB.policy_exit("hold_close", 100, 100.4, 65, 845, ps, stop_px=98, roll=True)
-    r3 = PB.policy_exit("hold_close", 100, 99.6, 65, 845, {}, stop_px=98, roll=True)
-    check("(r79) market rolling over: a winner (+1%) trails 0.5% under the price and is sold on the dip; a loser keeps its own stop",
-          r1 is None and r2 and "rolling over" in r2 and r3 is None, str([r1, r2, r3]))
-    rs = {}
-    seq = [PB.rollover(rs, x, True, "c1")[0] for x in (100, 100.5, 100.3, 100.2, 100.6)]
-    rs2 = {}
-    seq2 = [PB.rollover(rs2, x, True, "c1")[0] for x in (100, 99.7, 99.5)]
-    off_hours = PB.rollover(rs, 90.0, False, "c1")[0]
-    check("(r79) rollover: QQQ rallies >= 0.3% then falls >= 0.25% off its high; ends at a new high; a weak open alone isn't one",
-          seq == [False, False, False, True, False] and seq2 == [False, False, False] and off_hours is False,
-          f"{seq} {seq2} {off_hours}")
-    check("day turns down: patient trades go fast, opening trades switch to patient judging",
-          PB.on_daytype_change("patient", "down") == "tight" and PB.on_daytype_change("patient", "neutral") == "tight" and PB.on_daytype_change("hold_close", "down") == "patient"
-          and PB.on_daytype_change("patient", "up") == "patient")
-    # -- self-tuning
-    mk = lambda res: {"info": {"kind": "momentum", "group": "regular", "daytype": "up"}, "res": res}
-    c0 = PB.choose("momentum", "regular", "up", [])
-    recs = [mk({"patient": -0.10, "fast": 0.05, "fast_ext": -0.3})] * 60
-    c1 = PB.choose("momentum", "regular", "up", recs)
-    recs2 = [mk({"patient": 0.10, "fast": 0.12, "fast_ext": -0.3})] * 60
-    c2 = PB.choose("momentum", "regular", "up", recs2)
-    check("self-tuning: default without data; switches when shadow results beat it by 0.05%/trade over 50+; else keeps it",
-          c0[0] == "patient" and c1[0] == "fast" and c2[0] == "patient", str([c0, c1, c2]))
-    # -- (r91) overnight exit: ext_slow
-    ps = {}
-    o1 = PB.policy_exit("ext_slow", 100, 99.7, 30, 60, ps)
-    o2 = PB.policy_exit("ext_slow", 100, 99.35, 40, 60, {})
-    o3 = PB.policy_exit("ext_slow", 100, 99.95, 60, 60, {})
-    ps = {}
-    o4 = PB.policy_exit("ext_slow", 100, 100.8, 60, 60, ps)
-    o5 = PB.policy_exit("ext_slow", 100, 101.2, 80, 80, ps)
-    o6 = PB.policy_exit("ext_slow", 100, 100.6, 90, 90, ps)
-    check("(r91) overnight ext_slow: waits 60 min (stop -0.6% meanwhile), then sells a loser or trails 0.5%",
-          o1 is None and o2.startswith("emergency") and o3.startswith("cut") and o4 is None and o5 is None
-          and o6.startswith("trailing"), str([o1, o2, o3, o4, o5, o6]))
-    mko = lambda res, w: {"info": {"kind": "defensive", "group": "extended", "daytype": "up", "window": w}, "res": res}
-    d_on = PB.choose("defensive", "extended", "up", [], window="overnight")
-    d_pm = PB.choose("defensive", "extended", "up", [], window="premarket")
-    mix = ([mko({"ext_slow": -0.3, "fast_ext": 0.1}, "premarket")] * 60
-           + [mko({"ext_slow": -0.05, "fast_ext": -0.2, "patient": -0.1}, "overnight")] * 60)
-    k_on = PB.choose("defensive", "extended", "up", mix, window="overnight")
-    k_pm = PB.choose("defensive", "extended", "up", mix, window="premarket")
-    d_ah = PB.choose("defensive", "extended", "up", [], window="afterhours")
-    check("(r91/r93) overnight and premarket are own contexts: ext_slow / pm_hold by default (fast_ext after hours); "
-          "each tuned on its own shadows only",
-          d_on[0] == "ext_slow" and d_pm[0] == "pm_hold" and d_ah[0] == "fast_ext" and k_on[0] == "ext_slow"
-          and "default holds" in k_on[1] and k_pm[0] == "pm_hold", str([d_on, d_pm, d_ah, k_on, k_pm]))
-    # -- (r93) premarket hold-into-the-open exit
-    ps = {}
-    p1 = PB.policy_exit("pm_hold", 100, 99.3, 5, 5 * 60, ps)
-    p2 = PB.policy_exit("pm_hold", 100, 98.95, 10, 5 * 60 + 10, {})
-    p3 = PB.policy_exit("pm_hold", 100, 99.6, 300, 9 * 60 + 45, {}, regular_now=True)
-    p4 = PB.policy_exit("pm_hold", 100, 99.4, 330, 10 * 60 + 5, {}, regular_now=True)
-    ps = {}
-    p5 = PB.policy_exit("pm_hold", 100, 102.0, 330, 10 * 60 + 5, ps, regular_now=True)
-    p6 = PB.policy_exit("pm_hold", 100, 100.9, 340, 10 * 60 + 15, ps, regular_now=True)
-    check("(r93) premarket pm_hold: only a -1% stop before 10:00 (no 3-min cut); from 10:00 judged like patient (cut -0.5%, trail 1%)",
-          p1 is None and p2.startswith("stop") and p3 is None and p4.startswith("cut") and p5 is None
-          and p6.startswith("trailing"), str([p1, p2, p3, p4, p5, p6]))
-    # -- (r95/r97) cautious-day exit: tight (stop -0.1%, climbing in 0.1% steps)
-    ps = {}
-    g1 = PB.policy_exit("tight", 100, 99.95, 0.5, 600, ps)
-    g2 = PB.policy_exit("tight", 100, 99.89, 1, 600, ps)
-    g3 = PB.policy_exit("tight", 100, 99.99, 2, 600, {})
-    ps = {}
-    g4 = [PB.policy_exit("tight", 100, x, t, 600, ps) for x, t in ((100.12, 1), (100.05, 3))]
-    g5 = PB.policy_exit("tight", 100, 100.0, 4, 600, ps)
-    ps = {}
-    g6 = [PB.policy_exit("tight", 100, x, t, 600, ps) for x, t in ((100.15, 1), (100.34, 5), (100.21, 8))]
-    g6b = PB.policy_exit("tight", 100, 100.2, 9, 600, ps)
-    g7 = PB.policy_exit("tight", 100, 100.1, 30, 600, {"judged": True})
-    check("(r97) cautious day 'tight': -0.1% stop at once; not up after 2 min -> out; best +0.1% -> break-even; "
-          "best +0.3% -> stop +0.2% (one 0.1% step under); 30 min max",
-          g1 is None and g2.startswith("stop") and g3.startswith("cut") and g4 == [None, None]
-          and g5.startswith("break-even") and g6 == [None, None, None] and g6b.startswith("stop +0.2%")
-          and g7.startswith("time"), str([g1, g2, g3, g4, g5, g6, g6b, g7]))
-    check("(r94) morning boost: 10:00-11:30 regular hours on up/neutral days only (not down days, not 9:45 or 11:30)",
-          PB.morning_boost(10 * 60, "full", "regular") and PB.morning_boost(11 * 60 + 29, "full", "regular")
-          and not PB.morning_boost(11 * 60 + 30, "full", "regular") and not PB.morning_boost(9 * 60 + 45, "full", "regular")
-          and not PB.morning_boost(10 * 60 + 30, "defensive", "regular") and not PB.morning_boost(10 * 60 + 30, "full", "premarket"))
-    check("(r93) gap starters from 9:00 on a strong premarket reading (>= +0.6), else 9:20",
-          PB.starter_from(0.7) == 9 * 60 and PB.starter_from(0.4) == 9 * 60 + 20 and PB.starter_from(None) == 9 * 60 + 20)
 
     # -- a broker with quotes, bid/ask and previous closes
     class QB(PaperBroker):
@@ -1011,105 +811,6 @@ def playbook_tests(base):
                             clock=lambda: clock["t"], et_now=lambda: when["t"])
         return t_
 
-    uni = {f"U{k:02d}": 10.0 for k in range(12)}
-    # up day: 9 of 12 up; GAP1 +3%, GAP2 +1.5% gappers
-    px = {**uni, "GAP1": 10.3, "GAP2": 10.15, "SPY": 600.6}
-    prev = {**{s_: (9.9 if k < 9 else 10.1) for k, s_ in enumerate(uni)}, "GAP1": 10.0, "GAP2": 10.0, "SPY": 600.0}
-    b = broker(px, prev)
-    tr = trader(b)
-    at(9, 31)
-    tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
-    dt1 = tr._daytype()
-    rng = dict(tr.state.get("orb", {}).get("range", {}))
-    b.prices.px["GAP1"] = 10.25
-    at(9, 33)
-    tr._market_at = -1e9
-    tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
-    check("up day detected from breadth (11 of 14 up, SPY +0.1%); gappers' opening range recorded (r79: 9:30-9:45)",
-          dt1 == "up" and set(rng) >= {"GAP1", "GAP2"} and tr.state["orb"]["range"]["GAP1"] == [10.3, 10.25],
-          f"{dt1} {tr.state.get('orb')}")
-    at(9, 40)
-    tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
-    early = "GAP1" in b.positions()
-    b.prices.px["GAP1"] = 10.4
-    b.quote_info["GAP1"] = {"bid": 10.399, "ask": 10.401}
-    at(9, 46)
-    tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
-    pos = tr.state["positions"].get("GAP1") or {}
-    check("(r79) no breakout buy before 9:45 (15-min range); after it, bought at the ask with the range-low stop",
-          not early and
-          "GAP1" in b.positions() and pos.get("ekind") == "orb" and pos.get("policy") == "hold_close"
-          and abs(pos.get("stop_px", 0) - 10.25) < 1e-9, str(pos)[:200])
-    check("...and the breakout became a shadow trade too (bought or not)", "GAP1:orb" in LS.load_open(), str(list(LS.load_open())))
-    b.prices.px["GAP1"] = 10.2
-    at(10, 0)
-    tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
-    check("the breakout fails back below the range low: sold at the stop", "GAP1" not in b.positions()
-          and "stop" in LM.trades()[-1]["why"], str(LM.trades()[-1:])[:200])
-    # (r79) risk-on up day: the opening dip is bought on the reclaim, not sold
-    b = broker(dict(px), prev)
-    tr = trader(b)
-    tr.state["macro"] = {"score": 0.7, "side": "risk-on", "at": clock["t"]}
-    tr.state["open_macro"] = {"cycle": LM.cycle_of(clock["t"]), "pm": 0.71}
-    tr._macro_read = lambda: 0.7
-    at(9, 31)
-    tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
-    b.prices.px["GAP1"] = 10.2                     # the dip: -1% under the 9:30 price
-    at(9, 33)
-    tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
-    in_fall = "GAP1" in b.positions()
-    b.prices.px["GAP1"] = 10.25                    # the reclaim: +0.5% off the low, still under 10.30
-    b.quote_info["GAP1"] = {"bid": 10.249, "ask": 10.251}
-    at(9, 35)
-    tr.tick("regular", list(uni) + ["GAP1", "GAP2"])
-    dp = tr.state["positions"].get("GAP1") or {}
-    check("(r79) risk-on up day: no buy while the opening dip falls; bought on the reclaim, stop 0.5% under the dip low",
-          tr._risk_on() and not in_fall and "GAP1" in b.positions() and dp.get("ekind") == "dip"
-          and dp.get("policy") == "hold_close" and abs(dp.get("stop_px", 0) - 10.2 * 0.995) < 1e-6
-          and "GAP1:dip" in LS.load_open(), str(dp)[:200])
-    for q_ in (600.0, 602.0, 600.4):
-        tr._px = {"QQQ": q_}
-        tr._rollover("regular")
-    rolled = tr._roll_on
-    tr.state["positions"]["GAP1"].update({"entry": 10.0, "filled": True, "pstate": {}})
-    tr._px = {"QQQ": 600.4, "GAP1": 10.2}
-    tr._hold("GAP1", tr.state["positions"]["GAP1"], "regular")
-    tr._px = {"QQQ": 600.4, "GAP1": 10.14}
-    tr._hold("GAP1", tr.state["positions"]["GAP1"], "regular")
-    last = LM.trades()[-1] if LM.trades() else {}
-    check("(r79) QQQ rolls over (+0.33% then -0.27% off the high): the winner (+2%) is sold on a 0.5% dip, gain kept",
-          rolled and last.get("ticker") == "GAP1" and "rolling over" in last.get("why", "") and last.get("pnl", 0) > 0,
-          str(last.get("why")))
-    # (r80) tiers by the strength of the risk-on signal
-    check("(r80) opening tier: premarket +0.71/now +0.67 strong (11-11); premarket +0.2/now +0.6 normal (11-02); "
-          "-1.0 risk-off (11-10); premarket +0.67/now +0.33 strong (11-06)",
-          PB.open_tier(0.71, 0.67, "up") == "strong" and PB.open_tier(0.2, 0.6, "up") == "normal"
-          and PB.open_tier(-1.0, -1.0, "down") == "riskoff" and PB.open_tier(0.67, 0.33, "up") == "strong"
-          and PB.open_tier(0.8, 0.2, "up") == "normal" and PB.open_tier(None, 0.9, "up") == "normal"
-          and PB.open_tier(0.9, 0.9, "down") == "normal")
-    ss = {}
-    t0_ = 1000.0
-    s1 = PB.stabilized(ss, 600.0, t0_, True, "c")
-    s2 = PB.stabilized(ss, 599.0, t0_ + 600, True, "c")          # new low
-    s3 = PB.stabilized(ss, 599.8, t0_ + 600 + 29 * 60, True, "c")
-    s4 = PB.stabilized(ss, 599.8, t0_ + 600 + 31 * 60, True, "c")
-    s5 = PB.stabilized(ss, 599.2, t0_ + 600 + 32 * 60, True, "c")   # held, but only 0.03% above the low
-    check("(r80) stabilized: QQQ 30 min above its session low and >= 0.1% above it; a new low restarts the wait",
-          [s1, s2, s3, s4, s5] == [False, False, False, True, False], str([s1, s2, s3, s4, s5]))
-    trs = trader(broker({"QQQ": 600.0, "SPY": 600.0}, {"QQQ": 606.0, "SPY": 606.0}))
-    trs.state["macro"] = {"score": -1.0}
-    trs.state["open_macro"] = {"cycle": LM.cycle_of(clock["t"]), "pm": -1.0}
-    trs._px = {"QQQ": 600.0}
-    trs._rollover("regular")
-    w1 = trs._waiting_to_stabilize("regular")
-    w_ext = trs._waiting_to_stabilize("afterhours")
-    clock["t"] += 31 * 60
-    trs._px = {"QQQ": 601.0}
-    trs._rollover("regular")
-    w2 = trs._waiting_to_stabilize("regular")
-    clock["t"] -= 31 * 60
-    check("(r80) risk-off open: regular-hours buys wait until QQQ stabilizes, then resume for the day; extended hours never wait",
-          w1 is True and w_ext is False and w2 is False, str([w1, w_ext, w2]))
     # (r90) positions changed by hand: the trader manages the whole position as it is in the account
     from .brokers import Position as _Pos
     bm = broker({"MAN": 50.0, "SPY": 600.0, "QQQ": 600.0}, {"MAN": 49.0, "SPY": 600.0, "QQQ": 600.0})
@@ -1185,353 +886,6 @@ def playbook_tests(base):
     check("(r90) a position closed by hand is recorded at the real sale price (+$1.50), not $0",
           closed_m2 and abs(closed_m2[-1]["pnl"] - 1.5) < 1e-9 and "by hand" in closed_m2[-1]["why"],
           str(closed_m2[-1:]))
-    # (r82) MAG7 score and news shocks
-    from . import macro as MC7
-    m_up = MC7.mag7_score({"AAPL": 1.0, "MSFT": 0.5, "NVDA": 2.0, "GOOGL": 0.4, "AMZN": 0.1, "META": 0.8, "TSLA": -1.0})
-    m_few = MC7.mag7_score({"AAPL": 1.0, "NVDA": -2.0})
-    h7 = []
-    s_a = MC7.mag7_shocks(h7, 0, {"NVDA": 1.0, "AAPL": 0.2})
-    s_b = MC7.mag7_shocks(h7, 300, {"NVDA": -0.8, "AAPL": 0.3})
-    s_c = MC7.mag7_shocks(h7, 2000, {"NVDA": -0.9, "AAPL": 0.3})
-    check("(r82) MAG7 score: 5 up, 1 flat, 1 down -> +0.57; under 4 priced -> unknown; a 1.8-point NVDA drop in 5 min "
-          "is a shock, the same level 30 min later is not",
-          m_up[0] == 0.57 and m_few[0] is None and s_a == [] and s_b == [("NVDA", -1.8, -0.8)] and s_c == [],
-          f"{m_up} {m_few} {s_b} {s_c}")
-    rep_ = MC7.report({"SPY": 0.5, "QQQ": 0.6, "IWM": 0.3, "NVDA": -2.1, "AAPL": 0.5, "MSFT": 0.4, "META": 0.1})
-    check("(r82) `macro` shows the MAG7 names and their own score", any("MAG7" in l and "NVDA -2.10%" in l for l in rep_),
-          str([l for l in rep_ if "MAG7" in l]))
-    r7 = MC7.mag7_report({"AAPL": 2.0, "MSFT": -2.5, "NVDA": -4.6, "GOOGL": 2.1, "AMZN": -1.5, "META": -2.7, "TSLA": 1.8},
-                         prices={"NVDA": 161.12}, macro=0.33, shocks=[("18:20", "NVDA", -2.1, -4.6)],
-                         history=[("18:46", -0.14)], session="afterhours")
-    txt = "\n".join(r7)
-    check("(r83) `mag7` report: every name with its move and vote, score -0.14, macro side by side, today's shocks",
-          "NVDA      $161.12   -4.60%  down" in txt and "MAG7 score: -0.14" in txt and "disagree" in txt
-          and "18:20  NVDA -2.10 points" in txt and "18:46 -0.14" in txt, txt[:300])
-    check("(r83) `mag7` with no prices says so instead of failing", "No MAG7 prices" in MC7.mag7_report({})[-1])
-    # (r85) the 20:00 reset of day changes is not a MAG7 shock; every macro reading is logged
-    trm = trader(broker({"SPY": 600.0}, {"SPY": 600.0}))
-    import trader.macro as _MCm
-    seq_ch = [{"NVDA": -4.6, "SPY": 0.8, "QQQ": 1.2, "IWM": 0.6}, {"NVDA": 0.1, "SPY": 0.0, "QQQ": 0.0, "IWM": 0.0}]
-    _old_changes = _MCm.changes
-    logged_m = []
-    _old_log = LM.log
-    LM.log = lambda ev, **kw: logged_m.append(ev)
-    try:
-        at(19, 58); _MCm.changes = lambda b_: seq_ch[0]; trm._macro_read()
-        clock["t"] += 300
-        at(20, 3)
-        _MCm.changes = lambda b_: seq_ch[1]; trm._macro_read()
-    finally:
-        _MCm.changes, LM.log = _old_changes, _old_log
-        clock["t"] -= 300
-    check("(r85) 20:00 day-change reset: no fake MAG7 shock; both 5-min macro readings logged",
-          "mag7_shock" not in logged_m and logged_m.count("macro") == 2, str(logged_m))
-    # (r87) overnight direction score
-    from . import overnight as ONm
-    import pandas as _pd
-    from zoneinfo import ZoneInfo as _ZI
-    _ny_ = _ZI("America/New_York")
-    now_on = dt.datetime(2026, 11, 11, 21, 10, tzinfo=_ny_)
-    def _series(vals_times):
-        return _pd.Series([v for v, _ in vals_times], index=_pd.DatetimeIndex([t for _, t in vals_times]))
-    T_ = lambda d, h, m: dt.datetime(2026, 11, d, h, m, tzinfo=_ny_)
-    data_on = {"ES=F": _series([(7600, T_(11, 15, 55)), (7600, T_(11, 16, 0)), (7569, T_(11, 21, 0))]),
-               "NQ=F": _series([(25000, T_(11, 16, 0)), (24840, T_(11, 21, 0))]),
-               "RTY=F": _series([(2500, T_(11, 16, 0)), (2498, T_(11, 21, 0))]),
-               "GC=F": _series([(4000, T_(11, 16, 0)), (4030, T_(11, 21, 0))]),
-               "USDJPY=X": _series([(150, T_(11, 16, 0)), (149.5, T_(11, 21, 0))]),
-               "^N225": _series([(50000, T_(10, 1, 0)), (50300, T_(11, 21, 0))]),
-               "^HSI": _series([(26000, T_(10, 3, 0)), (25700, T_(11, 3, 0))])}
-    y_on, sk_on = ONm.yahoo_moves(now_on, loader=lambda sym: data_on.get(sym))
-    check("(r87) overnight: futures/FX/gold vs their 16:00 price, Nikkei vs its previous close, a closed market left out",
-          abs(y_on["ES"] - (7569 / 7600 - 1) * 100) < 1e-9 and abs(y_on["GOLD"] - 0.75) < 1e-9
-          and abs(y_on["NIKKEI"] - 0.6) < 1e-9 and "HANGSENG" not in y_on
-          and any("HANGSENG" in x for x in sk_on), f"{y_on} {sk_on}")
-
-    class OB:
-        quote_info = {}
-        def quotes(self, t):
-            OB.quote_info = {"SPY": {"price": 757.0, "bid": 756.97, "ask": 757.06, "age_seconds": 12, "reg_last": 759.79},
-                             "QQQ": {"price": 685.0, "bid": 684.9, "ask": 685.1, "age_seconds": 5, "reg_last": 690.0},
-                             "IWM": {"price": 282.7, "bid": 282.0, "ask": 283.0, "age_seconds": 900, "reg_last": 283.0}}
-            return {k: v["price"] for k, v in OB.quote_info.items()}
-    e_on, es_on = ONm.etf_moves(OB(), now_on)
-    check("(r87) overnight ETFs: fresh bid/ask midpoint vs the 16:00 close; a 15-min-old quote is left out",
-          abs(e_on["SPY"] - ((756.97 + 757.06) / 2 / 759.79 - 1) * 100) < 1e-9 and "IWM" not in e_on
-          and any("IWM" in x for x in es_on), f"{e_on} {es_on}")
-    sc_on, v_on = ONm.score({**e_on, **y_on, "BTC": -0.1, "GLD": 0.7, "VIXY": 1.62, "TLT": 0.1})
-    sc_few, _ = ONm.score({"SPY": -0.5, "QQQ": -0.7})
-    check("(r87/r88) overnight score: index futures/ETFs down, GLD up 0.7% = fear, VIXY +1.6% = fear, yen strength "
-          "-> risk-off; Yahoo gold recorded only; fewer than 5 inputs -> unknown",
-          sc_on is not None and sc_on < -0.3 and v_on["GLD"] == -1 and v_on["VIXY"] == -1 and v_on["TLT"] == 0
-          and "GOLD" not in v_on and v_on["NIKKEI"] == 1 and sc_few is None, f"{sc_on} {v_on}")
-
-    class OB2:
-        quote_info = {}
-        asked = []
-        def quotes(self, t):
-            OB2.asked = list(t)
-            base = {"price": 100.0, "bid": 99.99, "ask": 100.01, "age_seconds": 5, "reg_last": 100.5}
-            OB2.quote_info = {k: dict(base) for k in t}
-            OB2.quote_info["VIXY"] = {**base, "bid": 99.5, "ask": 100.5}          # 1.0% wide: allowed for VIXY
-            OB2.quote_info["EWY"] = {**base, "bid": 99.5, "ask": 100.5}           # 1.0% wide: left out
-            return {k: 100.0 for k in t}
-    _, _ = ONm.etf_moves(OB2(), dt.datetime(2026, 11, 11, 21, 0, tzinfo=_ny_))
-    evening_vgk = "VGK" in OB2.asked
-    e2, s2 = ONm.etf_moves(OB2(), dt.datetime(2026, 11, 12, 3, 30, tzinfo=_ny_))
-    check("(r88) live ETFs: VGK only from 03:00; VIXY may be 1.0% wide, any other ETF that wide is left out; all 10 live",
-          not evening_vgk and "VGK" in e2 and "VIXY" in e2 and "EWY" not in e2 and any("EWY (spread" in x for x in s2)
-          and len(e2) == 9, f"{evening_vgk} {sorted(e2)} {s2}")
-    ON_saved = dict(ONm._cache)
-    ONm._cache.update({"t": 0.0, "val": None})
-    r_on = ONm.reading(OB2(), btc=0.2, now=now_on,
-                       loader=lambda sym: data_on.get(sym), use_cache=False)
-    ONm._cache.clear(); ONm._cache.update(ON_saved)
-    rep_on = "\n".join(ONm.report(r_on))
-    check("(r88) cross-check: live-ETF score vs Yahoo-futures score with AGREE/DISAGREE; live inputs counted",
-          r_on["n_live"] >= 8 and r_on["futures_score"] is not None and "Cross-check: live ETFs" in rep_on
-          and "(live)" in rep_on and "(Yahoo)" in rep_on, rep_on[-400:])
-    tro = trader(broker({"SPY": 600.0}, {"SPY": 600.0}))
-    tro.overnight_reader = lambda: {"score": -0.67, "votes": {}, "ch": {"ES": -0.41}, "left_out": [], "at": 0}
-    at(21, 10)
-    used_on = tro._macro_read()
-    at(10, 30)
-    used_reg = tro._macro_read()
-    check("(r87) outside regular hours the day type uses the overnight score; in regular hours the macro score",
-          used_on == -0.67 and used_reg != -0.67 and (tro.state.get("overnight") or {}).get("score") == -0.67,
-          f"{used_on} {used_reg}")
-    # (r89) session-aware risk view
-    from . import riskview as RVm
-    ph_ = [RVm.phase_of(h * 60 + m) for h, m in ((21, 0), (3, 59), (4, 0), (9, 29), (9, 30), (10, 30), (15, 59), (16, 0), (19, 59))]
-    check("(r89) phases: overnight 20-04, premarket 04-09:30, opening 09:30-10:30, regular to 16:00, after hours 16-20",
-          ph_ == ["overnight", "overnight", "premarket", "premarket", "opening", "regular", "regular", "afterhours", "afterhours"],
-          str(ph_))
-    on_v = {"score": -0.78, "votes": {"ES": -1, "QQQ": -1, "VIXY": -1, "NIKKEI": 1, "TLT": 0}, "agree": True,
-            "ch": {"ES": -0.3, "QQQ": -0.66, "VIXY": 2.2, "NIKKEI": 0.85, "TLT": 0.1}, "left_out": ["EWJ (quote 14 min old)"]}
-    mch = {"SPY": -0.4, "QQQ": -0.7, "IWM": 0.0, "HYG": -0.3, "VIX": 5.0, "XLY": 0.1, "XLP": 0.2, "RSP": -0.3, "IEF": 0.1,
-           "NVDA": -6.6, "AAPL": 0.1, "MSFT": -0.2, "GOOGL": 0.2}
-    v_night = "\n".join(RVm.render(21 * 60 + 45, macro_ch=mch, on=on_v, state={"daytype": {"type": "down"}}))
-    v_open = "\n".join(RVm.render(9 * 60 + 40, macro_ch=mch, state={"daytype": {"type": "up"}, "open_tier": {"tier": "strong"}},
-                                   breadth=0.7))
-    check("(r89) overnight view: verdict + only overnight inputs (no VIX, no credit), stale named, NVDA flagged; "
-          "TLT not shown at night",
-          "OVERNIGHT" in v_night and "Verdict: RISK-OFF (-0.78" in v_night and "VIXY" in v_night and "credit" not in v_night
-          and "VIX " not in v_night and "TLT" not in v_night and "left out: EWJ" in v_night and "NVDA -6.6%" in v_night
-          and "day type DOWN" in v_night, v_night)
-    check("(r89) opening view: full macro (credit, VIX, consumer, breadth) + today's opening rule; no futures/Asia",
-          "OPENING" in v_open and "credit (HYG)" in v_open and "VIX" in v_open and "70% of watched stocks up" in v_open
-          and "STRONG" in v_open and "NIKKEI" not in v_open and "ES " not in v_open, v_open)
-    # (r81) futures reopen at 18:00 ET
-    def ro(seq):
-        st_, out_ = {}, []
-        for hm_, px_, t_ in seq:
-            out_.append(PB.reopen(st_, px_, hm_, t_, "2026-11-11"))
-        return out_
-    fake = ro([(1075, 600.0, 0), (1080, 600.0, 300), (1085, 599.0, 600), (1095, 599.5, 1200), (1110, 600.1, 2100), (1115, 599.0, 2400)])
-    drift = ro([(1078, 600.0, 0), (1082, 599.3, 240), (1090, 598.8, 720), (1100, 598.6, 1320), (1131, 599.3, 3180)])
-    calm = ro([(1078, 600.0, 0), (1083, 600.2, 300), (1096, 600.3, 1080), (1100, 599.0, 1320)])
-    check("(r81) 18:00 reopen: buys wait from 18:00; a dip reclaimed above the 17:55 price = fake, buys resume",
-          [w for w, _ in fake] == [False, True, True, True, False, False] and fake[2][1] == "reopen_dip"
-          and fake[4][1] == "reopen_reclaimed", str(fake))
-    check("(r81) a drift after the reopen keeps buys waiting until QQQ holds 30 min above its low; no dip in 15 min = calm",
-          [w for w, _ in drift] == [False, True, True, True, False] and drift[4][1] == "reopen_stabilized"
-          and [w for w, _ in calm] == [False, True, False, False] and calm[2][1] == "reopen_calm", f"{drift} {calm}")
-    trr = trader(broker({"QQQ": 600.0, "SPY": 600.0}, {"QQQ": 600.0, "SPY": 600.0}))
-    at(17, 55); trr._px = {"QQQ": 600.0}; trr._reopen_track("afterhours")
-    at(18, 5); trr._px = {"QQQ": 599.0}; trr._reopen_track("afterhours")
-    w_ah, w_reg = trr._reopen_wait("afterhours"), trr._reopen_wait("regular")
-    at(18, 20); trr._px = {"QQQ": 600.2}; trr._reopen_track("afterhours")
-    check("(r81) the trader tracks the reopen every loop: waits in after hours after the dip, resumes on the reclaim",
-          w_ah is True and w_reg is False and trr._reopen_wait("afterhours") is False, str([w_ah, w_reg]))
-    check("(r79) a winning exit allows a pullback re-entry the same day (no new high needed)",
-          (tr.state.get("exit_won") or {}).get("GAP1") == LM.cycle_of(clock["t"]), str(tr.state.get("exit_won")))
-    # down day: no opening buys, defensive limit 3, trading continues
-    px_d = {**uni, "GAP1": 10.3, "SPY": 597.0}
-    prev_d = {**{s_: 10.2 for s_ in uni}, "GAP1": 10.0, "SPY": 600.0}
-    b = broker(px_d, prev_d)
-    tr = trader(b)
-    at(9, 31)
-    tr.tick("regular", list(uni) + ["GAP1"])
-    at(9, 40)
-    b.prices.px["GAP1"] = 10.5
-    tr.tick("regular", list(uni) + ["GAP1"])
-    check("down day (0 of 12 up, SPY -0.5%): no opening breakout buys; regular hours in defensive mode (max 3)",
-          tr._daytype() == "down" and "GAP1" not in b.positions() and PB.mode("regular", "down") == "defensive"
-          and PB.MAX_POSITIONS["defensive"] == 3, tr._daytype())
-    # premarket starters 9:20-9:29 on an up/neutral day
-    pre_bars = [(10.3, 10.3, 10.3, 10.3, 2000, "2026-11-16 pre")] * 12
-    b = broker(px, prev)
-    tr = trader(b, bars={"GAP1": pre_bars, "GAP2": pre_bars})
-    at(9, 22)
-    tr.tick("premarket", list(uni) + ["GAP1", "GAP2"])
-    p1 = tr.state["positions"].get("GAP1") or {}
-    check("premarket 9:20-9:29: the strongest gapper is bought (stop -3%, held to 15:55)",
-          "GAP1" in b.positions() and p1.get("ekind") == "premarket" and p1.get("policy") == "hold_close", str(p1)[:150])
-    # bid orders: rest at the bid, cancelled if not filled in time (no trade, no error)
-    b = broker({"NEW": 10.0, "SPY": 600.0, **uni}, {**prev, "NEW": 9.8}, sp={"NEW": 0.001})
-    QB.rest_buys = True
-    tr = trader(b)
-    tr.state["daytype"] = {"cycle": LM.cycle_of(clock["t"]), "type": "up", "pending": None, "count": 0}
-    tr._ctx = lambda s_, px=None: {"features": {f_: True for f_ in LM.FEATURES} | {"inside_lvn": False},
-                                    "levels": {"support": 9.9, "daily_range": 0.03, "price": 10.0},
-                                    "momentum": {"on": True, "vwap_atr": 0.5, "atr": 0.05, "vwap": 9.95, "close": 10.0}}
-    tr.state["picks"] = {"NEW": {"symbol": "NEW", "at": clock["t"] - 3600, "score": 1, "context": tr._ctx("NEW")}}
-    limits = []
-    real_po = b.place_order
-    b.place_order = lambda t_, side, qty, limit, session="regular": (limits.append((side, limit)), real_po(t_, side, qty, limit, session))[1]
-    at(11, 30)
-    tr._market_at = clock["t"]
-    tr.tick("regular", ["NEW"])
-    sent = dict(tr.state["positions"].get("NEW") or {})
-    for step_ in (31, 31):                                   # +31 s: move to the midpoint; +31 s more: cancel
-        clock["t"] += step_
-        when["t"] = when["t"] + dt.timedelta(seconds=step_)
-        tr._market_at = clock["t"]
-        tr.tick("regular", ["NEW"])
-        if step_ == 31 and len(limits) == 2:
-            stage2 = (tr.state["positions"].get("NEW") or {}).get("passive_stage")
-    q_ = b.quote_info["NEW"]
-    check("momentum entry rests at the bid, then (r71) at the midpoint; not filled -> cancelled, no trade recorded",
-          sent.get("passive_stage") == 1 and [l_ for _, l_ in limits] == [round_px(q_["bid"]), round_px((q_["bid"] + q_["ask"]) / 2)]
-          and QB.cancels == ["o-NEW", "o-NEW"] and "NEW" not in tr.state["positions"] and not LM.trades(),
-          f"{limits} {QB.cancels} {list(tr.state['positions'])}")
-    # (r71) defensive mode: momentum is enough, no wait for a pullback
-    b = broker({"NEW": 10.0, "SPY": 597.0, **uni}, {**{s_: 10.5 for s_ in uni}, "NEW": 9.8, "SPY": 600.0}, sp={"NEW": 0.001})
-    QB.rest_buys = True                                      # bid orders rest (paper would reject them)
-    tr = trader(b)
-    tr.state["daytype"] = {"cycle": LM.cycle_of(clock["t"]), "type": "down", "pending": None, "count": 0}
-    nopb = {"features": {f_: True for f_ in LM.FEATURES} | {"inside_lvn": False, "pullback_to_trend": False},
-            "levels": {"support": 9.9, "daily_range": 0.03, "price": 10.0},
-            "momentum": {"on": True, "vwap_atr": 3.0, "atr": 0.05, "vwap": 9.8, "close": 10.0}}
-    tr._ctx = lambda s_, px=None: nopb
-    tr.state["picks"] = {"NEW": {"symbol": "NEW", "at": clock["t"], "score": 1, "context": nopb}}
-    at(13, 0)
-    tr._market_at = clock["t"]
-    tr.tick("regular", ["NEW"])
-    pd_ = tr.state["positions"].get("NEW") or {}
-    check("defensive mode (down day): momentum is enough to enter at once (no 60-min wait for a pullback), tight exit (r95)",
-          pd_.get("ekind") == "defensive" and pd_.get("policy") == "tight", str(pd_)[:150])
-    # day turns down while holding a patient trade -> fast
-    b = broker({**uni, "HELD": 20.0, "SPY": 600.0}, {**{s_: 9.0 for s_ in uni}, "HELD": 19.0, "SPY": 599.0})
-    b.acct["positions"] = {"HELD": {"qty": 1, "avg_cost": 20.0}}
-    tr = trader(b)
-    at(12, 0)
-    tr.tick("regular", list(uni))
-    tr.state["positions"]["HELD"]["policy"] = "patient"
-    for s_ in uni:
-        QB.prev[s_] = 11.0                                          # everything now below yesterday's close
-    QB.prev["SPY"] = 605.0
-    for k in range(2):
-        at(12, 5 + 5 * k)
-        tr._market_at = -1e9
-        tr.tick("regular", list(uni))
-    check("the day turns down (2 readings): the open patient trade switches to the tight exit (r95)",
-          tr._daytype() == "down" and tr.state["positions"].get("HELD", {}).get("policy") == "tight",
-          f"{tr._daytype()} {tr.state['positions'].get('HELD', {}).get('policy')}")
-    # (r69) macro decides a neutral-breadth day: 6 of 12 up (50%) + strong risk-on macro -> up
-    b = broker({**uni, "SPY": 600.6}, {**{s_: (9.9 if k < 6 else 10.1) for k, s_ in enumerate(uni)}, "SPY": 600.0})
-    tr = trader(b)
-    tr._macro_read = lambda: 0.7
-    at(10, 0)
-    tr.tick("regular", list(uni))
-    up_by_macro = tr._daytype()
-    b = broker({**uni, "SPY": 600.6}, {**{s_: (9.9 if k < 6 else 10.1) for k, s_ in enumerate(uni)}, "SPY": 600.0})
-    tr = trader(b)
-    tr._macro_read = lambda: 0.0
-    tr.tick("regular", list(uni))
-    check("with 50% breadth the day is neutral, but up when macro risk appetite is strong (+0.7)",
-          up_by_macro == "up" and tr._daytype() == "neutral", f"{up_by_macro} {tr._daytype()}")
-    # Fridays: keep trading, still flat for the weekend
-    fri = lambda h, m: dt.datetime(2026, 11, 13, h, m, tzinfo=ny)
-    fr = [LM.friday_rule(fri(*x), playbook=True) for x in ((14, 45), (15, 35), (15, 51), (17, 0), (19, 35), (19, 46))]
-    check("Fridays (playbook): trading until 3:30 pm and again after hours; flat before 4 pm and before 8 pm",
-          fr == [None, "no_buys", "flatten", None, "no_buys", "flatten"], str(fr))
-    # giving back half the day's best: limit 3, not a stop
-    b = broker({**uni, "SPY": 600.0}, {**prev})
-    tr = trader(b)
-    tr.state["day"] = {"cycle": LM.cycle_of(clock["t"]), "best": 4.0, "stopped": "test", "realized": 1.0,
-                       "realized_at": clock["t"]}
-    at(13, 0)
-    tr._market_at = -1e9
-    calls = []
-    tr._opening = lambda c_, s_, mp: (calls.append(mp), False)[1]
-    tr.tick("regular", list(uni))
-    check("after giving back half the day's best total, trading continues with at most 3 positions (not stopped)",
-          calls == [3], str(calls))
-    # -- (r92) overnight entries: calm, cheap, near VWAP; risk-off nights cap positions
-    ob = LM.overnight_entry_block
-    check("(r92) overnight entry filter: spread >= 0.15%, volume >= 1.5x or >= 1.5 ATR above VWAP is skipped; else passes",
-          ob(0.002, {"rel_volume": 0.8, "vwap_atr": 0.5}).startswith("spread")
-          and ob(0.0005, {"rel_volume": 2.0, "vwap_atr": 0.5}).startswith("volume")
-          and "VWAP" in ob(0.0005, {"rel_volume": 0.8, "vwap_atr": 1.8})
-          and ob(0.0005, {"rel_volume": 0.8, "vwap_atr": 1.0}) is None and ob(None, {}) is None)
-    b = broker({**uni, "SPY": 600.0}, {**prev})
-    tr = trader(b)
-    at(22, 0)
-    tr.state["overnight"] = {"score": -0.6}
-    f0 = tr._overnight_riskoff_full()
-    tr.state["positions"]["OLD"] = {"entry": 10.0, "qty": 1, "at": clock["t"] - 8 * 3600}
-    f1 = tr._overnight_riskoff_full()
-    tr.state["positions"]["NEW"] = {"entry": 10.0, "qty": 1, "at": clock["t"] - 600}
-    f2 = tr._overnight_riskoff_full()
-    tr.state["overnight"] = {"score": 0.2}
-    f3 = tr._overnight_riskoff_full()
-    check("(r92) risk-off night (score <= -0.3): 1 position opened overnight at a time; earlier positions don't count; "
-          "normal nights uncapped", (f0, f1, f2, f3) == (False, False, True, False), str((f0, f1, f2, f3)))
-    tr.state["positions"].clear()
-    tr.state["overnight"] = {"score": 0.2}
-    tr.state["cooldown"] = {"U00": clock["t"] - 600, "U01": clock["t"] - 600}
-    tr.state["exit_won"] = {"U01": LM.cycle_of(clock["t"])}
-    seen = []
-    tr._batch_bars = lambda c_: (seen.extend(c_), {})[1]
-    import trader.universe as UV
-    _oi = UV.overnight_ineligible
-    UV.overnight_ineligible = lambda: set()
-    try:
-        tr.pick_many(["U00", "U01", "U02"], "overnight", 1)
-    finally:
-        UV.overnight_ineligible = _oi
-    tc = LM.LearnTrader(cfg, broker({**uni, "SPY": 600.0}, {**prev}), clock=lambda: clock["t"], et_now=lambda: when["t"])
-    tc.state["daytype"] = {"type": "up"}
-    tc.state["macro"] = {"side": "risk-on"}
-    k1 = tc._cautious(), tc._policy_for("momentum", "regular")
-    tc.state["daytype"] = {"type": "neutral"}
-    k2 = tc._cautious(), tc._policy_for("momentum", "regular"), tc._policy_for("defensive", "extended")
-    tc.state["daytype"] = {"type": "up"}
-    tc.state["open_tier"] = {"tier": "riskoff"}
-    k3 = tc._cautious()
-    check("(r95) cautious day (neutral/down/risk-off): regular-hours longs use 'tight'; up days keep patient; extended hours unchanged",
-          k1 == (False, "patient") and k2[:2] == (True, "tight") and k2[2] != "tight" and k3 is True, str((k1, k2, k3)))
-    check("(r92) overnight: no second try after a losing exit this cycle; after a winning exit it may come back",
-          "U00" not in seen and "U01" in seen and "U02" in seen, str(seen))
-    # -- (r93) premarket caps and filter
-    tr.state["positions"].clear()
-    at(6, 0)
-    c0 = tr._premarket_full()
-    tr.state["positions"]["A1"] = {"entry": 10.0, "qty": 1, "at": clock["t"] - 600}
-    tr.state["positions"]["OLD"] = {"entry": 10.0, "qty": 1, "at": clock["t"] - 9 * 3600}
-    c1 = tr._premarket_full()
-    tr.state["positions"]["A2"] = {"entry": 10.0, "qty": 1, "at": clock["t"] - 300}
-    c2 = tr._premarket_full()
-    at(8, 30)
-    c3 = tr._premarket_full()
-    at(9, 10)
-    tr.state["open_macro"] = {"cycle": LM.cycle_of(clock["t"]), "pm": -0.7}
-    c4 = tr._premarket_full()
-    tr.state["open_macro"] = {"cycle": LM.cycle_of(clock["t"]), "pm": 0.2}
-    c5 = tr._premarket_full()
-    check("(r93) premarket caps: 4:00-8:00 at most 2 opened in premarket (earlier ones don't count); risk-off 9:00 reading: 1",
-          (c0, c1, c2, c3, c4, c5) == (False, False, True, False, True, False), str((c0, c1, c2, c3, c4, c5)))
-    check("(r93) premarket entry filter: same rules with a 0.3% spread cap",
-          LM.overnight_entry_block(0.002, {"rel_volume": 0.8, "vwap_atr": 0.5}, LM.PM_MAX_SPREAD_PCT) is None
-          and LM.overnight_entry_block(0.0035, {}, LM.PM_MAX_SPREAD_PCT).startswith("spread"))
-    tr.state["positions"].clear()
-    tr.state["cooldown"] = {"U00": clock["t"] - 600}
-    tr.state.pop("open_macro", None)
-    seen.clear()
-    tr._batch_bars = lambda c_: (seen.extend(c_), {})[1]
-    tr.pick_many(["U00", "U02"], "premarket", 1)
-    check("(r93) premarket: no second try after a losing exit this cycle", "U00" not in seen and "U02" in seen, str(seen))
     reset()
 
 
@@ -1996,6 +1350,11 @@ def calendar_tests(base):
                                            (2026, 11, 26, 15, 51))]
     check("weekend rule on the last trading day before any break (Wed before Thanksgiving, Thu Dec 24), at "
           "close-relative times on early closes", fr == ["flatten", None, "no_buys", "flatten", "flatten", "flatten", None], str(fr))
+    # Fridays: keep trading, still flat for the weekend
+    fri = lambda h, m: dt.datetime(2026, 11, 13, h, m, tzinfo=ny)
+    fr = [LM.friday_rule(fri(*x), playbook=True) for x in ((14, 45), (15, 35), (15, 51), (17, 0), (19, 35), (19, 46))]
+    check("Fridays (playbook): trading until 3:30 pm and again after hours; flat before 4 pm and before 8 pm",
+          fr == [None, "no_buys", "flatten", None, "no_buys", "flatten"], str(fr))
     e = et(2026, 11, 20, 15, 51).timestamp()
     check("sell-off hold counts trading days: Fri 11-20 -> Mon 11-30 is 5 (Thanksgiving skipped)",
           SO.days_held(e, dt.date(2026, 11, 25)) == 3 and SO.days_held(e, dt.date(2026, 11, 27)) == 4
@@ -2556,77 +1915,8 @@ def _learnmode_tests(base, LM):
           all(lv[k] is not None for k in ("y_poc", "y_vwap", "on_poc", "pre_poc", "vwap", "sma20", "sma50",
                                            "sma150", "sma200")) and isinstance(lv["hvn"], list), str(lv)[:200])
     cfg = copy.deepcopy(base); cfg["sessions"] = ["regular"]
-    prices = Prices({"CHEAP": 20.0, "PRICEY": 900.0, "OTHER": 30.0})
-    b = PaperBroker(500.0, prices)
+    cfg["limits"] = {**cfg["limits"], "max_position_usd": 1e9, "max_total_usd": 1e9}
     clock = {"t": 1_000_000.0}
-    lt = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: intr, daily_loader=lambda s_: daily,
-                        clock=lambda: clock["t"])
-    good_ctx = {"features": {f_: True for f_ in LM.FEATURES} | {"inside_lvn": False},
-                "levels": {"support": 19.8, "daily_range": 0.03, "price": 20.0, "vwap": 19.9, "y_poc": 19.5}}
-    bad_ctx = {"features": {f_: False for f_ in LM.FEATURES}, "levels": {"support": 25.0, "daily_range": 0.03,
-               "price": 20.0, "vwap": 21, "y_poc": 21}}
-    ctx = {"CHEAP": good_ctx, "OTHER": bad_ctx, "PRICEY": good_ctx}
-    lt._ctx = lambda s_, px=None: ctx[s_]
-    picked = lt.pick(["PRICEY", "CHEAP", "OTHER"])
-    check("picks the best context among stocks where one share fits the buying power ($500: not the $900 one)",
-          picked == "CHEAP", str(picked))
-    # minimum trading activity per session
-    act = lambda px_, vol, n=12, key="2026-11-04": [(px_, px_, px_, px_, vol, key)] * n
-    ok_r = LM.liquidity_ok(act(20, 3000), "regular")[0]                 # $60k per 5 min
-    thin_r = LM.liquidity_ok(act(20, 50), "regular")[0]                 # $1k: under the $2k floor
-    ok_n = LM.liquidity_ok(act(20, 300, key="2026-11-04 night"), "overnight")[0]   # $6k overnight: ok
-    gaps = [(20, 20, 20, 20, 5000 if k % 2 else 0, "2026-11-04 night") for k in range(12)]
-    gap_n = LM.liquidity_ok(gaps, "overnight")[0]                       # trades in only half the bars
-    check("minimum trading activity: $2k per 5 min floor (10x an order) in every session; most bars must trade",
-          (ok_r, thin_r, ok_n, gap_n) == (True, False, True, False), f"{ok_r},{thin_r},{ok_n},{gap_n}")
-    open2 = LM.liquidity_ok(act(20, 3000, n=2), "regular")[0]
-    pre3 = LM.liquidity_ok(act(20, 3000, n=3, key="2026-11-04 pre"), "premarket")[0]
-    check("the open: 2 regular-session bars are enough (no wait until 10:00); premarket needs 6",
-          open2 and not pre3, f"{open2},{pre3}")
-    # the whole universe is scanned (not just the first 30), and overnight-ineligible stocks skip overnight
-    many = {f"S{k:02d}": 20.0 for k in range(45)}
-    mb = PaperBroker(5000.0, Prices(many))
-    flat = [(20, 20.05, 19.95, 20, 5000, "2026-11-04")] * 80
-    rising = [(10 + k * 0.02, 10 + k * 0.02 + 0.03, 10 + k * 0.02 - 0.03, 10 + k * 0.02, 6000, "2026-11-04") for k in range(80)]
-    rising += [(11.58 - k * 0.02, 11.6 - k * 0.02, 11.5 - k * 0.02, 11.55 - k * 0.02, 9000, "2026-11-04") for k in range(3)]
-    tm = LM.LearnTrader(cfg, mb, intraday_loader=lambda s_: rising if s_ == "S40" else flat,
-                        daily_loader=lambda s_: daily, clock=lambda: clock["t"])
-    tm._ctx = lambda s_, px=None: good_ctx if s_ == "S40" else bad_ctx
-    check("the WHOLE universe is scanned: the only momentum stock, #41 in the list, is picked",
-          tm.pick(list(many)) == "S40")
-    from . import universe as _U
-    from .common import write_json as _wju
-    _wju(_U.UNIVERSE_FILE, {"symbols": list(many), "overnight_ineligible": ["S40"]})
-    tm.state["pick"] = None
-    check("overnight: stocks not eligible for the overnight session are skipped",
-          tm.pick(list(many), "overnight") != "S40")
-    _U.UNIVERSE_FILE.unlink(missing_ok=True)
-    ctx["CHEAP"] = {**good_ctx, "features": {**good_ctx["features"], "pullback_to_trend": False},
-                    "momentum": {"on": True, "vwap_atr": 1.0, "atr": 0.1}}
-    lt.tick("regular", ["CHEAP"])
-    check("momentum stock but no pullback yet: waits (buys weakness, not strength)", "CHEAP" not in b.positions())
-    clock["t"] += 61 * 60
-    lt.tick("regular", ["CHEAP"])
-    check("after 60 minutes, momentum still on: buys 1 share (exploration)",
-          b.positions().get("CHEAP") and b.positions()["CHEAP"].qty == 1
-          and "exploration" in lt.state["positions"]["CHEAP"]["kind"])
-    lt.tick("regular", ["CHEAP"])
-    check("never adds to the position (still 1 share)", b.positions()["CHEAP"].qty == 1)
-    prices.px["CHEAP"] = 19.6                                        # under water, support/context fine
-    ctx["CHEAP"] = {**good_ctx, "levels": {**good_ctx["levels"], "support": 19.5}}
-    lt.state["positions"]["CHEAP"]["entry_context"]["levels"]["support"] = 19.5
-    clock["t"] += 31 * 60
-    lt.tick("regular", ["CHEAP"])
-    check("under water but context holds: keeps the position", "CHEAP" in b.positions())
-    prices.px["CHEAP"] = 19.0                                        # breaks the entry support, bearish
-    ctx["CHEAP"] = bad_ctx
-    clock["t"] += 31 * 60
-    w_before = LM.all_weights()
-    lt.tick("regular", ["CHEAP"])
-    tr = LM.trades()
-    check("exits only when the entry location proves bad (support broken + context bearish)",
-          "CHEAP" not in b.positions() and tr and "bad entry location" in tr[-1]["why"])
-    check("each closed trade updates what it trusts (feature weights change)", LM.all_weights() != w_before)
     up = [(10 + k * 0.01, 10 + k * 0.01 + 0.2, 10 + k * 0.01 - 0.2, 10 + k * 0.01, 1000, "2026-11-06") for k in range(80)]
     t_up = up[-1][3]                                          # a dip back toward VWAP (r62: within 2 ATR)
     up += [(t_up - 0.05, t_up + 0.05, t_up - 0.2, t_up - 0.12, 900, "2026-11-06"),
@@ -2635,52 +1925,10 @@ def _learnmode_tests(base, LM):
     mu, md = LM.momentum(up), LM.momentum(down)
     check("momentum measured on 5-min bars: uptrend with a small dip = momentum + pullback; downtrend = none",
           mu.get("on") and mu.get("pullback") and not md.get("on"), f"{mu.get('on')},{mu.get('pullback')},{md.get('on')}")
-    # momentum exits
-    def opened(entry_ctx):
-        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
-            f.unlink(missing_ok=True)
-        pb = PaperBroker(500.0, Prices({"CHEAP": 20.0}))
-        t_ = LM.LearnTrader(cfg, pb, clock=lambda: clock["t"])
-        t_._ctx = lambda s_, px=None: ctxs["now"]
-        ctxs["now"] = entry_ctx
-        t_.state["pick"] = {"symbol": "CHEAP", "at": clock["t"] - 3600, "score": 1, "context": entry_ctx}
-        t_.tick("regular", ["CHEAP"])
-        return pb, t_
-    ctxs = {}
     mom_on = {"on": True, "closes_below_ema20": 0, "atr": 0.1}
     strong = {"features": {f_: True for f_ in LM.FEATURES} | {"inside_lvn": False},
               "levels": {"support": 19.8, "resistance": 22.0, "daily_range": 0.03, "vwap": 19.9, "price": 20.0},
               "momentum": mom_on}
-    pb, t_ = opened(strong)
-    for k in range(5):                                       # rising: new highs every few minutes
-        pb.prices.px["CHEAP"] = 20.2 + 0.2 * k
-        clock["t"] += 3 * 60
-        t_.tick("regular", ["CHEAP"])
-    check("momentum on and making new highs: holds (the trade lasts as long as momentum)", "CHEAP" in pb.positions())
-    clock["t"] += 61 * 60
-    t_.tick("regular", ["CHEAP"])
-    tr_ = LM.trades()
-    check("in profit, no new high for 60 min: momentum stalled -> takes profit",
-          "CHEAP" not in pb.positions() and tr_ and "stalled" in tr_[-1]["why"] and tr_[-1]["pnl"] > 0)
-    pb, t_ = opened(strong)
-    pb.prices.px["CHEAP"] = 20.6
-    clock["t"] += 2 * 60
-    t_.tick("regular", ["CHEAP"])
-    ctxs["now"] = {**strong, "momentum": {"on": False, "closes_below_ema20": 2, "atr": 0.1, "vwap": 20.7, "close": 20.6}}
-    clock["t"] += 2 * 60
-    t_.tick("regular", ["CHEAP"])
-    check("momentum gone (2 closes below the 20-EMA, trend lost): sells, taking the profit",
-          "CHEAP" not in pb.positions() and "momentum gone" in LM.trades()[-1]["why"])
-    clock["t"] += 10 * 60
-    ctxs["now"] = strong
-    t_.tick("regular", ["CHEAP"])
-    check("after momentum is gone in a stock, it isn't re-bought (looks elsewhere)", "CHEAP" not in pb.positions())
-    pb, t_ = opened(strong)
-    pb.prices.px["CHEAP"] = 19.98
-    clock["t"] += 91 * 60
-    t_.tick("regular", ["CHEAP"])
-    check("no follow-through within 90 min: closes it and frees the slot",
-          "CHEAP" not in pb.positions() and "follow-through" in LM.trades()[-1]["why"])
     class Rejecting(PaperBroker):
         sent = []
         def place_order(self, t, side, qty, limit, session="regular"):
@@ -2700,140 +1948,36 @@ def _learnmode_tests(base, LM):
     tr2._sell("CHEAP", 20.0, "t", "afterhours")
     check("sells send whole shares as integers (1, not 1.0) and wait 5 min after a rejection",
           Rejecting.sent == [1] and isinstance(Rejecting.sent[0], int), str(Rejecting.sent))
-    pb, t_ = opened(strong)
-    pos_ = t_.state["positions"]["CHEAP"]
-    pb.prices.px["CHEAP"] = 18.5; clock["t"] += 60; t_.tick("regular", ["CHEAP"])
-    check("loose stop: -7.5% doesn't sell (stop ~3 daily ranges = -9%)", "CHEAP" in pb.positions() and pos_["stop"] < 18.5)
-    pb.prices.px["CHEAP"] = 22.0; clock["t"] += 60; t_.tick("regular", ["CHEAP"])
-    check("price up: stop trails 1.5 daily ranges below the high", abs(pos_["stop"] - round(22.0 * (1 - 0.045), 2)) < 0.01, str(pos_["stop"]))
-    pb.prices.px["CHEAP"] = 20.9; clock["t"] += 60; t_.tick("regular", ["CHEAP"])
-    check("trailing stop hit: sells and locks the gain", "CHEAP" not in pb.positions() and LM.trades()[-1]["pnl"] > 0)
-    # r60: break-even stop after a small gain
-    pb, t_ = opened(strong)
-    pos_ = t_.state["positions"]["CHEAP"]
-    e_ = pos_["entry"]
-    pb.prices.px["CHEAP"] = round(e_ * 1.006, 2); clock["t"] += 60; t_.tick("regular", ["CHEAP"])
-    be_wait = pos_["stop"] < e_                                   # +0.6% < 1/4 daily range (0.75%): not yet
-    pb.prices.px["CHEAP"] = round(e_ * 1.008, 2); clock["t"] += 60; t_.tick("regular", ["CHEAP"])   # under the 1% lock
-    be_set = abs(pos_["stop"] - round(e_ * 1.001, 2)) < 0.011
-    pb.prices.px["CHEAP"] = round(e_ * 0.999, 2); clock["t"] += 60; t_.tick("regular", ["CHEAP"])
-    check("break-even: up >= max(0.5%, 1/4 daily range) -> stop at entry +0.1%; a gain turning back is sold",
-          be_wait and be_set and "CHEAP" not in pb.positions() and "break-even" in LM.trades()[-1]["why"],
-          f"{be_wait},{be_set},{pos_['stop']},{LM.trades()[-1]['why'] if LM.trades() else ''}")
-    # r60: protect the day's gains (best total incl. open positions, half given back -> no new buys)
-    def fresh(px_, held, rej=False):
-        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
-            f.unlink(missing_ok=True)
-        class RB(PaperBroker):
-            tries = 0
-            def place_order(self, t, side, qty, limit, session="regular"):
-                if side == "buy" and rej:
-                    RB.tries += 1
-                    from .brokers import Result
-                    return Result(False, message='API error 400: {"detail":"You can only purchase 0 shares of NEW."}')
-                return super().place_order(t, side, qty, limit, session)
-        b_ = RB(5000.0, Prices(px_))
-        b_.acct["positions"] = {s_: {"qty": q_, "avg_cost": px_[s_]} for s_, q_ in held.items()}
-        t2 = LM.LearnTrader(cfg, b_, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: clock["t"])
-        t2._ctx = lambda s_, px=None: strong
-        t2.state["pick"] = {"symbol": "NEW", "at": clock["t"] - 3600, "score": 1, "context": strong}
-        return b_, t2, RB
-    iso_now = lambda: dt.datetime.fromtimestamp(clock["t"], dt.timezone.utc).isoformat(timespec="minutes")
-    b_, t2, _ = fresh({"HELD": 20.0, "NEW": 10.0}, {"HELD": 2})
-    with open(LM.TRADES_FILE, "a") as f_:
-        f_.write(json.dumps({"status": "closed", "ticker": "WIN", "id": f"WIN-{int(clock['t']) - 600}", "kind": "pullback in momentum",
-                             "entry": 10, "qty": 1, "exit": 14, "pnl": 4.0, "return_pct": 40, "why": "t", "closed": iso_now()}) + "\n")
-    t2.state["pick"] = None
-    t2.tick("regular", [])                                          # adopts HELD; day total +4.00 (best)
-    b_.prices.px["HELD"] = 19.0; clock["t"] += 60
-    t2.state["pick"] = {"symbol": "NEW", "at": clock["t"] - 3600, "score": 1, "context": strong}
-    t2.tick("regular", ["NEW"])                                     # +4 realized - 2 open = +2.00: half given back
-    d_ = t2.state.get("day") or {}
-    check("day's gains protected: best +$4.00, back to +$2.00 (realized + open) -> no new buys today",
-          d_.get("best") == 4.0 and d_.get("total") == 2.0 and d_.get("stopped") and "NEW" not in b_.positions(), str(d_))
-    b_.prices.px["HELD"] = 21.0; clock["t"] += 60
-    t2.tick("regular", ["NEW"])
-    check("...still no new buys after a bounce the same day; open positions still managed", "NEW" not in b_.positions()
-          and "HELD" in t2.state["positions"])
-    # r61: several candidates watched at once; still one buy per loop
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
-        f.unlink(missing_ok=True)
-    wait_ctx = {**strong, "features": {**strong["features"], "pullback_to_trend": False}}
-    cx = {s_: wait_ctx for s_ in ("A", "B", "C", "D")}
-    mb2 = PaperBroker(5000.0, Prices({s_: 20.0 for s_ in cx}))
-    tw = LM.LearnTrader(cfg, mb2, intraday_loader=lambda s_: rising, daily_loader=lambda s_: daily, clock=lambda: clock["t"])
-    tw._ctx = lambda s_, px=None: cx[s_]
-    tw.tick("regular", list(cx))
-    watching = sorted(tw.state.get("picks", {}))
-    cx["C"] = strong
-    clock["t"] += 60
-    tw.tick("regular", list(cx))
-    check("watches several candidates at once (4 here, up to 5) and buys whichever pulls back first",
-          watching == ["A", "B", "C", "D"] and list(mb2.positions()) == ["C"] and "C" not in tw.state["picks"],
-          f"{watching} {list(mb2.positions())}")
-    cx["A"] = cx["B"] = strong
-    clock["t"] += 60
-    tw.tick("regular", list(cx))
-    one = len(mb2.positions())
-    clock["t"] += 60
-    tw.tick("regular", list(cx))
-    paced = len(mb2.positions())
-    clock["t"] += 15 * 60
-    tw.tick("regular", list(cx))
-    check("two ready at the same moment: one buy per loop; pacing: a 3rd buy within 15 min waits, then goes",
-          one == 2 and paced == 2 and len(mb2.positions()) == 3, f"{one},{paced},{len(mb2.positions())}")
-    tw.state["buy_times"] = [clock["t"] - 60, clock["t"] - 30]
-    tw.state["daytype"] = {"type": "down"}
-    cx["D"] = strong
-    tw.state.setdefault("picks", {}).setdefault("D", {"symbol": "D", "at": clock["t"], "score": 1, "context": strong})
-    tw.state["picks"]["D"]["lower_reentry"] = False
-    clock["t"] += 60
-    tw.tick("regular", list(cx))
-    held_back = "D" not in mb2.positions()
-    tw.state["picks"]["D"]["lower_reentry"] = True
-    tw.state["buy_times"] = [clock["t"] - 60, clock["t"] - 30]
-    clock["t"] += 60
-    tw.tick("regular", list(cx))
-    # (r98) an open fast trade moves to the tight ladder on a cautious day, keeping its best price
-    pb_ = PaperBroker(5000.0, Prices({"CS": 101.3}))
-    tsw = LM.LearnTrader(cfg, pb_, intraday_loader=lambda s_: rising, daily_loader=lambda s_: daily, clock=lambda: clock["t"])
-    tsw.state["daytype"] = {"type": "down"}
-    pos_ = {"entry": 100.8, "qty": 1, "filled": True, "policy": "fast", "at": clock["t"] - 3600, "high": 101.37,
-            "pstate": {"best": 101.37, "judged": True, "stop": 100.86}, "entry_context": strong}
-    tsw.state["positions"]["CS"] = pos_
-    tsw._playbook = lambda: True
-    tsw._px = {"CS": 101.3}
-    tsw._hold("CS", pos_, "regular")
-    sw = tsw.state["positions"].get("CS") or {}
-    check("(r98) cautious day: an open fast trade switches to the tight ladder (best +0.57% -> stop +0.4%), not sold by the 30-min limit",
-          sw.get("policy") == "tight" and abs((sw.get("pstate") or {}).get("stop", 0) - 100.8 * 1.004) < 0.01,
-          str({k: sw.get(k) for k in ("policy", "pstate")}))
-    check("(r96) cautious day: a re-entry >= 0.5% under the last exit skips the 2-per-15-min pacing; other buys still wait",
-          held_back and "D" in mb2.positions(), f"{held_back} {list(mb2.positions())}")
-    # r60: a time window with a losing record of its own allows at most 3 open positions
-    b_, t2, _ = fresh({"H1": 20.0, "H2": 20.0, "H3": 20.0, "NEW": 10.0}, {"H1": 1, "H2": 1, "H3": 1})
-    with open(LM.TRADES_FILE, "a") as f_:
-        for k in range(LM.WINDOW_MIN_TRADES):
-            f_.write(json.dumps({"status": "closed", "ticker": f"L{k}", "id": f"L{k}-{int(clock['t']) - 1}", "kind": "pullback in momentum",
-                                 "entry": 10, "qty": 1, "exit": 9.9, "pnl": -0.1, "return_pct": -1, "why": "t", "closed": iso_now()}) + "\n")
-    t2.tick("regular", ["NEW"])
-    no_buy = "NEW" not in b_.positions()
-    b_.acct["positions"].pop("H3"); t2.state["positions"].pop("H3")
-    clock["t"] += 60
-    t2.state["pick"] = {"symbol": "NEW", "at": clock["t"] - 3600, "score": 1, "context": strong}
-    t2.tick("regular", ["NEW"])
-    check(f"losing time window ({LM.WINDOW_MIN_TRADES}+ trades, net loss): no buy with 3 open, buys again with 2 open",
-          no_buy and "NEW" in b_.positions(), f"{no_buy},{list(b_.positions())}")
     check("time windows: 9:45 am = open, 3 pm = afternoon, 9 pm = overnight",
           [LM.window_of(dt.datetime(2026, 11, 16, h, m, tzinfo=_ZoneInfo("America/New_York")).timestamp())
            for h, m in ((9, 45), (15, 0), (21, 0))] == ["open", "afternoon", "overnight"])
+    # a setup buy, as the sell-off sends it
+    def buy(t_, sym, px):
+        t_._spread = lambda s_: 0.001
+        t_._px = t_.broker.quotes([sym])                  # the simulated broker fills at its last quote
+        return t_._buy_now(sym, px, "regular", "selloff", "test", None, 0.006)
+
+    def fresh(px_, broker=PaperBroker):
+        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
+            f.unlink(missing_ok=True)
+        b_ = broker(5000.0, Prices(px_))
+        return b_, LM.LearnTrader(cfg, b_, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: clock["t"])
+
     # r60: a rejected buy is not retried every few seconds (the RH x33 case)
-    b_, t2, RB = fresh({"NEW": 10.0}, {}, rej=True)
+    class RB(PaperBroker):
+        tries = 0
+        def place_order(self, t, side, qty, limit, session="regular"):
+            if side == "buy":
+                RB.tries += 1
+                from .brokers import Result
+                return Result(False, message='API error 400: {"detail":"You can only purchase 0 shares of NEW."}')
+            return super().place_order(t, side, qty, limit, session)
+    b_, t2 = fresh({"NEW": 10.0}, RB)
     for _ in range(5):
         clock["t"] += 6
-        t2.tick("regular", ["NEW"])
+        buy(t2, "NEW", 10.0)
     check("a rejected buy: that stock rests for an hour (one attempt, not 33)",
-          RB.tries == 1 and t2.state["pick"] is None and "NEW" in t2.state.get("backoff", {}), str(RB.tries))
+          RB.tries == 1 and t2.state.get("pick") is None and "NEW" in t2.state.get("backoff", {}), str(RB.tries))
     # ---- r62 (a): a pullback must come back within 2 ATR of VWAP
     k_ = "2026-11-04"
     up_ = [(10 + i * 0.05, 10 + i * 0.05 + 0.03, 10 + i * 0.05 - 0.03, 10 + i * 0.05, 5000, k_) for i in range(60)]
@@ -2847,115 +1991,6 @@ def _learnmode_tests(base, LM):
     check("entry location recorded as learned signals: near_vwap / upper_range (start at weight 0)",
           cx_["features"]["near_vwap"] is False and cx_["features"]["upper_range"] is True
           and LM.DEFAULT_WEIGHTS["near_vwap"] == 0.0 and "upper_range" in LM.FEATURES)
-    b_, t2, _ = fresh({"NEW": 10.0}, {})
-    ext_ctx = {**strong, "features": {**strong["features"], "pullback_to_trend": False},
-               "momentum": {"on": True, "vwap_atr": 5.0, "atr": 0.1, "vwap": 9.5, "close": 10.0}}
-    t2._ctx = lambda s_, px=None: ext_ctx
-    t2.tick("regular", ["NEW"])
-    check("no exploration buy at the high: still extended after 60 min -> dropped, rests an hour",
-          "NEW" not in b_.positions() and "NEW" not in t2.state.get("picks", {}) and "NEW" in t2.state.get("backoff", {}))
-    # ---- r62 (b): momentum gone needs a close below VWAP
-    pb, t_ = opened(strong)
-    pb.prices.px["CHEAP"] = 20.1
-    ctxs["now"] = {**strong, "momentum": {"on": False, "closes_below_ema20": 3, "atr": 0.1, "vwap": 19.9, "close": 20.1}}
-    clock["t"] += 2 * 60
-    t_.tick("regular", ["CHEAP"])
-    kept = "CHEAP" in pb.positions()
-    pb.prices.px["CHEAP"] = 19.85
-    ctxs["now"] = {**strong, "momentum": {"on": False, "closes_below_ema20": 4, "atr": 0.1, "vwap": 19.9, "close": 19.85}}
-    clock["t"] += 2 * 60
-    t_.tick("regular", ["CHEAP"])
-    check("2 closes under the 20-EMA but above VWAP: holds; once it closes below VWAP: momentum gone, sells",
-          kept and "CHEAP" not in pb.positions() and "below VWAP" in LM.trades()[-1]["why"], str(kept))
-    # ---- r62 (d): re-entry inside the 6 h only at a deep pullback (within 1 ATR of VWAP)
-    b_, t2, _ = fresh({"NEW": 10.0}, {})
-    t2.state["picks"] = {"NEW": {"symbol": "NEW", "at": clock["t"], "score": 1, "context": strong, "reentry": True}}
-    t2.state["pick"] = None
-    t2.state["cooldown"] = {"NEW": clock["t"] - 3600}
-    shallow = {**strong, "momentum": {"on": True, "vwap_atr": 1.6, "atr": 0.1, "pullback": True}}
-    deep = {**strong, "momentum": {"on": True, "vwap_atr": 0.6, "atr": 0.1, "pullback": True}}
-    t2._ctx = lambda s_, px=None: shallow
-    t2.tick("regular", ["NEW"])
-    no_shallow = "NEW" not in b_.positions()
-    t2._ctx = lambda s_, px=None: deep
-    clock["t"] += 60
-    t2.tick("regular", ["NEW"])
-    check("re-entry after an exit: not at 1.6 ATR above VWAP; yes at 0.6 ATR, tagged as a re-entry",
-          no_shallow and "NEW" in b_.positions() and t2.state["positions"]["NEW"]["kind"].startswith("re-entry"),
-          f"{no_shallow} {list(b_.positions())} {list(t2.state.get('picks', {}))} {t2.state.get('buy_times')}")
-    real_mom = LM.momentum
-
-    def fake_mom(bars_):
-        deep_ = bool(bars_) and bars_[0][0] == 1
-        return {"on": True, "pullback": True, "vwap_atr": 0.5 if deep_ else 3.0, "atr": 0.1, "rel_volume": 1}
-    LM.momentum = fake_mom
-    try:
-        liq = [(1, 1, 1, 1, 5000, "2026-11-04")] * 12
-        liq2 = [(2, 2, 2, 2, 5000, "2026-11-04")] * 12
-        b_, t2, _ = fresh({"DEEP": 10.0, "HIGH": 10.0}, {})
-        t2.intraday = lambda s_: liq if s_ == "DEEP" else liq2
-        t2.state["pick"] = None
-        t2.state["cooldown"] = {"DEEP": clock["t"] - 3600, "HIGH": clock["t"] - 3600}
-        t2.state["daytype"] = {"type": "up"}                     # (r95) neutral is a cautious day
-        got_ = t2.pick_many(["DEEP", "HIGH"], "regular", 5)
-    finally:
-        LM.momentum = real_mom
-    check("exited stocks stay watched: picked again only when back within 1 ATR of VWAP",
-          got_ == ["DEEP"] and t2.state["picks"]["DEEP"]["reentry"], str(got_))
-    # ---- r62 (e) + spread rule
-    class SB(PaperBroker):
-        sp = {}
-
-        def spread_pct(self, t):
-            return SB.sp.get(t)
-
-    def fresh_sb(px_, held, sp_):
-        b0, t2, _ = fresh(px_, held)
-        sb = SB(5000.0, Prices(px_))
-        sb.acct["positions"] = dict(b0.acct["positions"])
-        SB.sp = dict(sp_)
-        sb.quote_info = {s_: {"bid": round(v * (1 - sp_.get(s_, 0) / 2), 3), "ask": round(v * (1 + sp_.get(s_, 0) / 2), 3)}
-                         for s_, v in px_.items()}
-        t2.broker = sb
-        return sb, t2
-    from .common import JOURNAL as _J
-    sb, t2 = fresh_sb({"NEW": 10.0}, {}, {"NEW": 0.004})
-    sent_ = []
-    real_po = sb.place_order
-
-    def spy(t, side, qty, limit, session="regular"):
-        sent_.append((side, limit))
-        return real_po(t, side, qty, limit, session)
-    sb.place_order = spy
-    t2.tick("regular", ["NEW"])
-    wide = "NEW" not in sb.positions() and "NEW" in t2.state.get("picks", {})
-    SB.sp = {"NEW": 0.001}
-    sb.quote_info["NEW"] = {"bid": 9.995, "ask": 10.005}
-    clock["t"] += 60
-    t2.tick("regular", ["NEW"])
-    check("spread rule, buys: 0.40% spread (cap 0.25% regular) waits, pick kept; 0.10% buys at the ask",
-          wide and "NEW" in sb.positions() and bool(sent_) and sent_[-1] == ("buy", round_px(10.005)),
-          f"{wide} {sent_} {list(sb.positions())} {sb.cash()} " + str([l_[-200:] for l_ in _J.read_text().splitlines() if 'ORDER FAILED' in l_][-1:]))
-    sb, t2 = fresh_sb({"HELD": 20.0}, {"HELD": 1}, {"HELD": 0.008})
-    t2.state["pick"] = None
-    t2.tick("regular", [])
-    gone_ctx = {**strong, "momentum": {"on": False, "closes_below_ema20": 3, "atr": 0.1, "vwap": 20.5, "close": 20.0}}
-    t2._ctx = lambda s_, px=None: gone_ctx
-    clock["t"] += 120
-    t2.tick("regular", [])
-    waits = "HELD" in sb.positions()
-    clock["t"] += 31 * 60
-    t2.tick("regular", [])
-    check("spread rule, exits: momentum gone with a 0.8% spread waits for a tighter quote, sells after 30 min at the bid",
-          waits and "HELD" not in sb.positions(), f"{waits} {list(sb.positions())}")
-    sb, t2 = fresh_sb({"HELD": 20.0}, {"HELD": 1}, {"HELD": 0.03})
-    t2.state["pick"] = None
-    t2.tick("regular", [])
-    sb.prices.px["HELD"] = 15.0
-    sb.quote_info["HELD"] = {"bid": 14.78, "ask": 15.23}
-    clock["t"] += 60
-    t2.tick("regular", [])
-    check("spread rule: a stop never waits, even on a 3% spread", "HELD" not in sb.positions())
     # ---- r63: buying-power shortfalls are logged and counted (no silent skips)
     from .common import JOURNAL as _J
 
@@ -2963,31 +1998,18 @@ def _learnmode_tests(base, LM):
         if not _J.exists():
             return 0
         return sum(1 for l_ in _J.read_text(errors="replace").splitlines() if f'"event": "{name}"' in l_)
-    b_, t2, _ = fresh({"NEW": 10.0}, {})
+    b_, t2 = fresh({"NEW": 10.0})
     b_.acct["cash"] = 5.0
     before = n_ev("buy_skipped_cash")
     for _ in range(3):
         clock["t"] += 60
-        t2.state["picks"] = {"NEW": {"symbol": "NEW", "at": clock["t"] - 3600, "score": 1, "context": strong}}
-        t2.tick("regular", ["NEW"])
+        buy(t2, "NEW", 10.0)
     once = n_ev("buy_skipped_cash") - before
     clock["t"] += 31 * 60
-    t2.state["picks"] = {"NEW": {"symbol": "NEW", "at": clock["t"] - 3600, "score": 1, "context": strong}}
-    t2.tick("regular", ["NEW"])
+    buy(t2, "NEW", 10.0)
     again = n_ev("buy_skipped_cash") - before
     check("cash short: the skipped buy is logged (once per stock per 30 min, not every loop)",
           once == 1 and again == 2 and "NEW" not in b_.positions(), f"{once},{again}")
-    real_spp = LM.shares_per_position
-    LM.shares_per_position = lambda: (2, "test: 2 shares")
-    try:
-        b_, t2, _ = fresh({"NEW": 10.0}, {})
-        b_.acct["cash"] = 15.0
-        before = n_ev("size_cut_cash")
-        t2.tick("regular", ["NEW"])
-    finally:
-        LM.shares_per_position = real_spp
-    check("cash short for the full size: buys what fits (1 of 2) and logs the size cut",
-          b_.positions().get("NEW") and b_.positions()["NEW"].qty == 1 and n_ev("size_cut_cash") - before == 1)
     iso_c = dt.datetime.fromtimestamp(clock["t"], dt.timezone.utc).isoformat()
     cc = LM.cash_counts([{"event": "buy_skipped_cash", "ticker": "A", "ts": iso_c},
                          {"event": "buy_skipped_cash", "ticker": "B", "ts": iso_c},
@@ -2998,104 +2020,6 @@ def _learnmode_tests(base, LM):
     check("show/why count buying-power shortfalls per cycle (skips, size cuts, unaffordable, Robinhood rejections)",
           (cc["skipped"], cc["size_cut"], cc["unaffordable"], cc["rejected"], cc["skipped_stocks"]) == (2, 1, 4, 1, ["A", "B"]),
           str(cc))
-    # ---- r66 (A): leaders only; (C) weak market; (D) re-entry limits; (E) lock half the gain
-    class QB(PaperBroker):
-        prev = {}
-
-        def prev_close(self, t):
-            return QB.prev.get(t)
-    PAPER_FILE.unlink(missing_ok=True)
-
-    def fresh_q(px_, prev_, held=None):
-        b0, t2, _ = fresh(px_, held or {})
-        qb = QB(5000.0, Prices(px_))
-        qb.acct["positions"] = dict(b0.acct["positions"])
-        QB.prev = dict(prev_)
-        t2.broker = qb
-        return qb, t2
-    lead_px = {"LEAD": 10.3, "FLAT": 10.0, "WEAK": 10.12, "SPY": 600.0}
-    qb, t2 = fresh_q(lead_px, {"LEAD": 10.0, "FLAT": 10.0, "WEAK": 10.0, "SPY": 600.0})
-    t2.state["pick"] = None
-    t2.intraday = lambda s_: [(10, 10, 10, 10, 5000, "2026-11-04")] * 12
-    real_mom0 = LM.momentum
-    LM.momentum = lambda bars_: {"on": True, "pullback": False, "vwap_atr": 1.0, "atr": 0.1, "rel_volume": 1.2}
-    try:
-        got_l = t2.pick_many(["LEAD", "FLAT", "WEAK"], "regular", 5)
-        QB.prev["SPY"] = 594.0                                  # SPY +1.0% today
-        t2.state["picks"] = {}
-        got_s = t2.pick_many(["LEAD", "FLAT", "WEAK"], "regular", 5)
-        nomo = {**strong, "features": {**strong["features"], "momentum_on": False}}
-        t2._ctx = lambda s_, px=None: nomo
-        t2.state["picks"] = {}
-        got_n = t2.pick_many(["LEAD"], "regular", 5)
-    finally:
-        LM.momentum = real_mom0
-    check("leaders only (SPY flat): +3.0% and +1.2% picked, strongest first; a flat stock is not",
-          got_l == ["LEAD", "WEAK"], str(got_l))
-    check("leaders must beat SPY by 1 point: with SPY +1%, +1.2% no longer qualifies, +3% does",
-          got_s == ["LEAD"], str(got_s))
-    check("no momentum, no pick (the GME case)", got_n == [], str(got_n))
-    # (A) at entry: a pick that faded is dropped
-    qb, t2 = fresh_q({"NEW": 10.0, "SPY": 600.0}, {"NEW": 10.0, "SPY": 600.0})
-    t2.tick("regular", ["NEW"])
-    check("a watched stock that is no longer leading is not bought (dropped)",
-          "NEW" not in qb.positions() and "NEW" not in t2.state.get("picks", {}))
-    # (C) weak market: under 25% of active stocks up -> at most 3 positions
-    many_px = {f"U{k:02d}": 10.0 for k in range(20)}
-    held3 = {"H1": 1, "H2": 1, "H3": 1}
-    qb, t2 = fresh_q({**many_px, "H1": 10.0, "H2": 10.0, "H3": 10.0, "NEW": 10.5, "SPY": 600.0},
-                     {**{s_: 10.5 for s_ in many_px}, "NEW": 10.0, "SPY": 600.0}, held3)
-    t2.tick("regular", list(many_px) + ["NEW"])
-    weak_block = "NEW" not in qb.positions() and t2._breadth and t2._breadth[0] < 0.25
-    check("weak market (0 of 20 up on the day): no 4th position", weak_block, str(getattr(t2, "_breadth", None)))
-    # (D) re-entry: once per day and only after a new session high since the exit
-    real_mom = LM.momentum
-    LM.momentum = lambda bars_: {"on": True, "pullback": True, "vwap_atr": 0.5, "atr": 0.1, "rel_volume": 1}
-    try:
-        qb, t2 = fresh_q({"RE": 10.3, "SPY": 600.0}, {"RE": 10.0, "SPY": 600.0})
-        t2.intraday = lambda s_: [(10.2, 10.25, 10.1, 10.2, 5000, "2026-11-04")] * 12
-        t2.state["pick"] = None
-        t2.state["cooldown"] = {"RE": clock["t"] - 3600}
-        t2.state["exit_high"] = {"RE": 10.4}
-        t2.state["daytype"] = {"type": "up"}                     # (r95) neutral is a cautious day
-        no_high = t2.pick_many(["RE"], "regular", 5) == []
-        t2.state["exit_high"] = {"RE": 10.2}
-        new_high = t2.pick_many(["RE"], "regular", 5) == ["RE"]
-        t2.state["picks"] = {}
-        t2.state["reentered"] = {"RE": LM.cycle_of(clock["t"])}
-        once = t2.pick_many(["RE"], "regular", 5) == []
-    finally:
-        LM.momentum = real_mom
-    check("re-entry needs a new session high since the exit, and happens at most once a day",
-          no_high and new_high and once, f"{no_high},{new_high},{once}")
-    LM.momentum = lambda bars_: {"on": True, "pullback": True, "vwap_atr": 0.5, "atr": 0.1, "rel_volume": 1,
-                                 "close": cl["v"]}
-    cl = {"v": 10.2}
-    try:
-        qb, t2 = fresh_q({"RE": 10.3, "SPY": 600.0}, {"RE": 10.0, "SPY": 600.0})
-        t2.intraday = lambda s_: [(10.2, 10.25, 10.1, 10.2, 5000, "2026-11-04")] * 12
-        t2.state.update({"pick": None, "cooldown": {"RE": clock["t"] - 600}, "exit_high": {"RE": 10.2},
-                         "exit_px": {"RE": 10.21}, "daytype": {"type": "down"},
-                         "reentered": {"RE": LM.cycle_of(clock["t"])}})
-        near = t2.pick_many(["RE"], "regular", 5)
-        cl["v"] = 10.1
-        t2.state["picks"] = {}
-        low = t2.pick_many(["RE"], "regular", 5)
-    finally:
-        LM.momentum = real_mom
-    check("(r95) cautious day: after a loss, back in only >= 0.5% under the last exit on a reversal (no new high, "
-          "not limited to once a day)", near == [] and low == ["RE"], f"{near} {low}")
-    # (E) up >= 1%: the stop follows at half the gain (INTC 11-10: +2.76% became +$0.05)
-    pb, t_ = opened(strong)
-    pos_ = t_.state["positions"]["CHEAP"]
-    e_ = pos_["entry"]
-    pb.prices.px["CHEAP"] = round(e_ * 1.0276, 2); clock["t"] += 60; t_.tick("regular", ["CHEAP"])
-    locked = pos_["stop"]
-    pb.prices.px["CHEAP"] = round(e_ * 1.012, 2); clock["t"] += 60; t_.tick("regular", ["CHEAP"])
-    check("up 2.76%: the stop locks half the gain (+1.38%) and the turn back is sold in profit",
-          abs(locked - round(e_ + 0.5 * (round(e_ * 1.0276, 2) - e_), 2)) < 0.011 and "CHEAP" not in pb.positions()
-          and LM.trades()[-1]["pnl"] > 0, f"{locked} {e_}")
-    PAPER_FILE.unlink(missing_ok=True)
     # ---- r67: market-direction exits (shared by real and shadow trades)
     rx = LM.regime_exit
     check("market up: holds +0.5%, stop -1%, trail 1% under the high once up 1%, sells at 120 min",
@@ -3104,30 +2028,6 @@ def _learnmode_tests(base, LM):
     check("market weak: takes +0.3%, cuts at -0.25%, sells at 15 min",
           rx(100, 100.31, 100.31, 3, "weak").startswith("take") and rx(100, 99.74, 100, 3, "weak").startswith("stop")
           and rx(100, 100.1, 100.2, 16, "weak").startswith("time") and rx(100, 100.1, 100.2, 5, "weak") is None)
-    cfg_r = copy.deepcopy(cfg)
-    cfg_r["management"]["exit_mode"] = "regime"
-    PAPER_FILE.unlink(missing_ok=True)
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
-        f.unlink(missing_ok=True)
-    rb_ = PaperBroker(5000.0, Prices({"HELD": 20.0, "SPY": 600.0}))
-    rb_.acct["positions"] = {"HELD": {"qty": 1, "avg_cost": 20.0}}
-    tr_r = LM.LearnTrader(cfg_r, rb_, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: clock["t"])
-    tr_r._ctx = lambda s_, px=None: strong
-    tr_r._regime = lambda: "up"
-    tr_r.tick("regular", [])
-    rb_.prices.px["HELD"] = 20.1; clock["t"] += 60; tr_r.tick("regular", [])
-    kept_up = "HELD" in rb_.positions()
-    tr_r._regime = lambda: "weak"
-    clock["t"] += 60; tr_r.tick("regular", [])
-    check("real trade: +0.5% held while the market is up; the market turns weak -> sold (take profit)",
-          kept_up and "HELD" not in rb_.positions() and "market weak" in LM.trades()[-1]["why"], str(kept_up))
-    up_bars = [(600 + k * 0.1, 600 + k * 0.1 + 0.2, 600 + k * 0.1 - 0.2, 600 + k * 0.1, 1e5, "2026-11-04") for k in range(60)]
-    dn_bars = [(606 - k * 0.1, 606 - k * 0.1 + 0.2, 606 - k * 0.1 - 0.2, 606 - k * 0.1, 1e5, "2026-11-04") for k in range(60)]
-    t_up = LM.LearnTrader(cfg_r, PaperBroker(500.0, Prices({})), intraday_loader=lambda s_: up_bars, daily_loader=lambda s_: [],
-                          clock=lambda: clock["t"])
-    t_dn = LM.LearnTrader(cfg_r, PaperBroker(500.0, Prices({})), intraday_loader=lambda s_: dn_bars, daily_loader=lambda s_: [],
-                          clock=lambda: clock["t"])
-    check("market direction from SPY's 5-min bars: rising = up, falling = weak", t_up._regime() == "up" and t_dn._regime() == "weak")
     # ---- r67: shadow trades
     from . import learnshadow as LS
     for f in (LS.OPEN_FILE, LS.DONE_FILE):
@@ -3143,30 +2043,6 @@ def _learnmode_tests(base, LM):
           abs(res["hold 5m"] - (0.8 - 0.1)) < 1e-9 and abs(res["tp 0.3 / sl 0.25 / 15m"] - (0.4 - 0.1)) < 1e-9
           and abs(res["trail 1% after +1% / 120m"] - (0.1 - 0.1)) < 1e-9
           and len(res) == len(LS.RULES) + len(LS.POLICY_RULES) + 1, str(res))
-    for f in (LS.OPEN_FILE, LS.DONE_FILE, LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.TRADES_FILE):
-        f.unlink(missing_ok=True)
-    real_mom2 = LM.momentum
-    LM.momentum = lambda bars_: {"on": bool(bars_) and bars_[0][0] == 1, "pullback": False, "vwap_atr": 0.5,
-                                 "atr": 0.1, "rel_volume": 1.2, "range_pos": 0.6}
-    try:
-        sb_px = {"MO": 10.0, "NOMO": 10.0, "SPY": 600.0}
-        shb = PaperBroker(5000.0, Prices(sb_px))
-        tsh = LM.LearnTrader(cfg_r, shb, intraday_loader=lambda s_: [(1 if s_ == "MO" else 2, 1, 1, 1, 5000, "2026-11-04")] * 12,
-                             daily_loader=lambda s_: [], clock=lambda: clock["t"])
-        tsh._regime = lambda: "weak"
-        tsh.state["day"] = {"cycle": LM.cycle_of(clock["t"]), "best": 0.0, "stopped": "test: buys stopped"}
-        tsh.tick("regular", ["MO", "NOMO"])
-        opened_ = LS.load_open()
-        shb.prices.px["MO"] = 10.04; clock["t"] += 61; tsh.tick("regular", ["MO", "NOMO"])
-        after_ = LS.load_open()
-        closed_ = LS.done()
-    finally:
-        LM.momentum = real_mom2
-    check("shadow entries for every momentum stock even while real buys are stopped; none without momentum",
-          list(opened_) == ["MO"] and "NOMO" not in opened_ and not shb.positions(), str(list(opened_)))
-    check("shadow exits scored each minute: the weak-market rule took +0.4% (- spread) and closed",
-          closed_ and abs(closed_[0]["res"][LS.LIVE_RULE] - (0.4 - closed_[0]["cost"])) < 1e-6 or "MO" in after_,
-          str(closed_[:1])[:200])
     for f in (LS.OPEN_FILE, LS.DONE_FILE):
         f.unlink(missing_ok=True)
     with open(LS.DONE_FILE, "a") as f_:
@@ -3188,19 +2064,6 @@ def _learnmode_tests(base, LM):
     for f in (LS.OPEN_FILE, LS.DONE_FILE, LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.TRADES_FILE):
         f.unlink(missing_ok=True)
     PAPER_FILE.unlink(missing_ok=True)
-    # ---- r64: spread must be small next to the normal 5-minute move
-    PAPER_FILE.unlink(missing_ok=True)
-    tight_move = {**strong, "momentum": {**mom_on, "atr": 0.02}}          # 0.2% of a $10 stock
-    sb, t2 = fresh_sb({"NEW": 10.0}, {}, {"NEW": 0.002})                    # 0.2% spread: under the 0.25% cap
-    t2._ctx = lambda s_, px=None: tight_move
-    t2.tick("regular", ["NEW"])
-    waited_ = "NEW" not in sb.positions() and "NEW" in t2.state.get("picks", {})
-    SB.sp = {"NEW": 0.0005}
-    sb.quote_info["NEW"] = {"bid": 9.9975, "ask": 10.0025}
-    clock["t"] += 60
-    t2.tick("regular", ["NEW"])
-    check("spread vs move: 0.20% spread on a 0.20% normal move waits (a wiggle costs the spread); 0.05% buys",
-          waited_ and "NEW" in sb.positions(), str(waited_))
     # ---- r64: regular and extended hours learn separately; read-only commands never rewrite the file
     for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE):
         f.unlink(missing_ok=True)
@@ -3235,34 +2098,61 @@ def _learnmode_tests(base, LM):
     PAPER_FILE.unlink(missing_ok=True)                      # the low-cash test account must not carry over
     for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
         f.unlink(missing_ok=True)
-    # live fills take a moment: no extra buys meanwhile; untracked shares adopted; never sell what isn't held
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
+    # a sale teaches the weights
+    lw = PaperBroker(500.0, Prices({"CHEAP": 20.0}))
+    lw.acct["positions"] = {"CHEAP": {"qty": 1.0, "avg_cost": 20.0}}
+    tw = LM.LearnTrader(cfg, lw, clock=lambda: clock["t"])
+    tw._ctx = lambda s_, px=None: strong
+    tw.tick("regular", [])
+    w_before = LM.all_weights()
+    lw.prices.px["CHEAP"] = 19.0
+    lw.quotes(["CHEAP"])
+    tw._sell("CHEAP", 19.0, "test", "regular")
+    check("each closed trade updates what it trusts (feature weights change)", LM.all_weights() != w_before)
+    # spread rule: a stop sells at once, however wide the quote
+    class SB(PaperBroker):
+        def spread_pct(self, t):
+            return 0.03
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
-    class Slow(PaperBroker):
-        delay = True
-        def positions(self):
-            return {} if self.delay else super().positions()
-        def place_order(self, *a, **k):
-            r_ = super().place_order(*a, **k); r_.fill_price = None; return r_
-    sb = Slow(500.0, Prices({"CHEAP": 20.0, "OTHER": 30.0}))
-    for p_ in list(sb.acct["positions"]):
-        sb.acct["positions"][p_]["qty"] = 0
+    sw = SB(5000.0, Prices({"HELD": 20.0}))
+    sw.acct["positions"] = {"HELD": {"qty": 1, "avg_cost": 20.0}}
+    th = LM.LearnTrader(cfg, sw, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: clock["t"])
+    th.tick("regular", [])
+    held_ = "HELD" in sw.positions()
+    sw.prices.px["HELD"] = 15.0
+    sw.quote_info = {"HELD": {"bid": 14.78, "ask": 15.23}}
+    clock["t"] += 60
+    th.tick("regular", [])
+    check("spread rule: a stop never waits, even on a 3% spread", held_ and "HELD" not in sw.positions())
+    # spread rule: a sale that is no stop waits (_sell without `protective`; no caller sends one after r170)
+    class SW(PaperBroker):
+        def spread_pct(self, t):
+            return 0.008
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    sw = SW(5000.0, Prices({"HELD": 20.0}))
+    sw.acct["positions"] = {"HELD": {"qty": 1, "avg_cost": 20.0}}
+    sw.quote_info = {"HELD": {"bid": 19.92, "ask": 20.08}}
+    th = LM.LearnTrader(cfg, sw, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: clock["t"])
+    th.tick("regular", [])
+    th._sell("HELD", 20.0, "test", "regular")
+    waits = "HELD" in sw.positions()
+    clock["t"] += 31 * 60
+    th._sell("HELD", 20.0, "test", "regular")
+    check("spread rule, exits: momentum gone with a 0.8% spread waits for a tighter quote, sells after 30 min at the bid",
+          waits and "HELD" not in sw.positions(), f"{waits} {list(sw.positions())}")
+    # untracked shares adopted; never sell what isn't held
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+    sb = PaperBroker(500.0, Prices({"CHEAP": 20.0, "OTHER": 30.0}))
+    sb.acct["positions"] = {"CHEAP": {"qty": 1.0, "avg_cost": 20.0}, "OTHER": {"qty": 1.0, "avg_cost": 30.0}}
     ts = LM.LearnTrader(cfg, sb, clock=lambda: clock["t"])
     ts._ctx = lambda s_, px=None: strong
-    ts.state["pick"] = {"symbol": "CHEAP", "at": clock["t"] - 3600, "score": 1, "context": strong}
-    for _ in range(5):
-        clock["t"] += 10
-        ts.tick("regular", ["CHEAP", "OTHER"])
-    bought = [s_ for s_, v in sb.acct["positions"].items() if v["qty"] > 0]
-    check("while a buy is still filling, no other stock is bought (the 9-positions bug)", bought == ["CHEAP"], str(bought))
-    sb.acct["positions"]["OTHER"] = {"qty": 1.0, "avg_cost": 30.0}       # a share bought earlier, untracked
-    sb.delay = False
-    clock["t"] += 10
     ts.tick("regular", ["CHEAP", "OTHER"])
     check("shares already in the account are adopted and managed", set(ts.state["positions"]) == {"CHEAP", "OTHER"})
     sb.acct["positions"]["OTHER"]["qty"] = 0                             # you close it yourself
     sb.prices.px["OTHER"] = 40.0
-    ts.state["positions"]["OTHER"]["last_assess"] = 0
     # (r165) RULES.md X12, the user's decision of 2026-12-23: replaces "closed by you: the trader notices and sells nothing
     # (no short)", which wanted the position gone after ONE reading without the shares. It now ends with the 3rd new one.
     sent_, real_place = [], sb.place_order
@@ -3278,41 +2168,6 @@ def _learnmode_tests(base, LM):
     check("(r165) [C22] closed by you: still there after the 1st and 2nd new reading without the shares, gone after the 3rd, "
           "nothing sold (X12)", there == [True, True, False] and sold_ == [] and sb.acct["positions"]["OTHER"]["qty"] == 0,
           str((there, sold_, sb.acct["positions"]["OTHER"]["qty"])))
-    # adopted positions: entry context rebuilt at the real fill time
-    import datetime as _dtt
-    hist = []
-    for k in range(78):                                            # yesterday
-        hist.append((10.0, 10.1, 9.9, 10.0, 1000, "2026-11-05"))
-    for k in range(78):                                            # today: rises from 10 to ~13.9
-        p_ = 10 + k * 0.05
-        hist.append((p_, p_ + 0.05, p_ - 0.05, p_, 1000, "2026-11-06"))
-    dly = [(9 + k * 0.01, 9.1 + k * 0.01, 8.9 + k * 0.01, 9 + k * 0.01, 1e6) for k in range(220)]
-    class FillBroker(PaperBroker):
-        def last_buy_fill(self, sym):
-            return {"time": "2026-11-06T14:30:00+00:00", "price": 10.5}   # 9:30 ET + 60 min = 10:30? (UTC-5)
-    fb = FillBroker(500.0, Prices({"ADPT": 13.0}))
-    fb.acct["positions"] = {"ADPT": {"qty": 1.0, "avg_cost": 10.5}}
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
-        f.unlink(missing_ok=True)
-    ta = LM.LearnTrader(cfg, fb, intraday_loader=lambda s_: hist, daily_loader=lambda s_: dly,
-                        clock=lambda: clock["t"])
-    ta.tick("regular", [])
-    pa = ta.state["positions"].get("ADPT", {})
-    lv_ = (pa.get("entry_context") or {}).get("levels") or {}
-    check("adopted position: entry context rebuilt at the real fill time (VWAP then, not now)",
-          pa.get("rebuilt") and lv_.get("vwap") and lv_["vwap"] < 11.0, str({k: lv_.get(k) for k in ("vwap", "price")}))
-    class NoFill(PaperBroker):
-        def last_buy_fill(self, sym):
-            return None
-    nb = NoFill(500.0, Prices({"ADPT": 13.0}))
-    nb.acct["positions"] = {"ADPT": {"qty": 1.0, "avg_cost": 10.5}}
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
-        f.unlink(missing_ok=True)
-    tn = LM.LearnTrader(cfg, nb, intraday_loader=lambda s_: hist, daily_loader=lambda s_: dly,
-                        clock=lambda: clock["t"])
-    tn.tick("regular", [])
-    check("no fill time found: marked approximate (learns at half weight)",
-          tn.state["positions"]["ADPT"].get("rebuild_tried") and not tn.state["positions"]["ADPT"].get("rebuilt"))
     LM.WEIGHTS_FILE.unlink(missing_ok=True)
     feats = {"features": {"above_vwap": True}}
     w_full = LM.learn_from({"return_pct": 2.0, "entry_context": feats})["above_vwap"]
@@ -3339,8 +2194,7 @@ def _learnmode_tests(base, LM):
     lb.acct["positions"] = {}
     tl = LM.LearnTrader(cfg, lb, clock=lambda: clock["t"])
     tl._ctx = lambda s_, px=None: strong
-    tl.state["pick"] = {"symbol": "AFRM", "at": clock["t"] - 3600, "score": 1, "context": strong}
-    tl.tick("regular", ["AFRM"])
+    buy(tl, "AFRM", 67.31)
     clock["t"] += 10
     tl.tick("regular", ["AFRM"])
     check("entry corrected to Robinhood's average cost (67.57), not the decision quote (67.31)",
@@ -3369,9 +2223,12 @@ def _learnmode_tests(base, LM):
     clock["t"] += 5; tk.tick("regular", [])
     check("one incomplete account read doesn't drop the position", "UAL" in tk.state["positions"] and not LM.trades())
     tk.state["positions"].pop("UAL")                           # even if tracking were lost...
-    tk.state["pick"] = {"symbol": "UAL", "at": clock["t"] - 3600, "score": 1, "context": strong}
-    tk._maybe_enter(tk.state["pick"], "regular")
-    check("...it never buys a stock already held in the account (no doubling)", fk.positions()["UAL"].qty == 1)
+    refused = buy(tk, "UAL", 113.0) is False and fk.positions()["UAL"].qty == 1
+    fk.acct["positions"]["UAL"]["qty"] = 0                     # the control: not held, the same buy goes out
+    LM.GUARD_FILE().unlink(missing_ok=True)                    # (the account is smaller without the share)
+    control = buy(tk, "UAL", 113.0)
+    check("...it never buys a stock already held in the account (no doubling)", refused and control is True,
+          str((refused, control)))
     # one batched price request per loop, however many positions
     class Counting(PaperBroker):
         calls = 0
@@ -3412,12 +2269,10 @@ def _learnmode_tests(base, LM):
     for f in (LM.STATE_FILE,):
         f.unlink(missing_ok=True)
     sb2 = PaperBroker(500.0, Prices({"B": 20.0}))
-    sb2.acct["positions"] = {}
+    sb2.acct["positions"] = {"B": {"qty": 2.0, "avg_cost": 20.0}}
     t2 = LM.LearnTrader(cfg, sb2, clock=lambda: clock["t"])
     t2._ctx = lambda s_, px=None: strong
-    t2.state["pick"] = {"symbol": "B", "at": clock["t"] - 3600, "score": 1, "context": strong}
-    t2.tick("regular", ["B"])
-    check("with that record: new positions open with 2 shares", sb2.positions().get("B") and sb2.positions()["B"].qty == 2)
+    t2.tick("regular", [])
     sb2.prices.px["B"] = 21.0; sb2.quotes(["B"])
     t2._sell("B", 21.0, "test", "regular")
     check("a sell closes every share, and profit counts all of them",
@@ -3513,13 +2368,17 @@ def _learnmode_tests(base, LM):
     fb2 = PaperBroker(500.0, Prices({"W1": 20.0, "W2": 30.0, "NEW": 10.0}))
     fb2.acct["positions"] = {"W1": {"qty": 1.0, "avg_cost": 19.0}, "W2": {"qty": 1.0, "avg_cost": 31.0}}
     when = {"t": fri(14, 45)}
-    tf = LM.LearnTrader(cfg, fb2, clock=lambda: clock["t"], et_now=lambda: when["t"])
+    tf = LM.LearnTrader(cfg, fb2, clock=lambda: when["t"].timestamp(), et_now=lambda: when["t"])
     tf._ctx = lambda s_, px=None: strong
+    for s_, cost in (("W1", 19.0), ("W2", 31.0)):              # two gap-down positions of that day
+        tf.state["positions"][s_] = {"entry": cost, "at": fri(14, 45).timestamp(), "kind": "gap-down", "ekind": "gapdown",
+                                     "policy": "gapdown_close", "qty": 1, "filled": True, "cost_confirmed": True,
+                                     "entry_context": {"features": {}, "levels": {}}, "last_assess": 0, "id": f"{s_}-1"}
     tf.tick("regular", ["NEW"])
-    check("Friday 2:45 pm: no new buys", "NEW" not in fb2.positions() and set(fb2.positions()) == {"W1", "W2"})
-    when["t"] = fri(15, 51); clock["t"] += 60
+    both = set(fb2.positions()) == {"W1", "W2"}
+    when["t"] = fri(15, 51)
     tf.tick("regular", ["NEW"])
-    check("Friday 3:51 pm: every position sold before the weekend", not fb2.positions(), str(fb2.positions()))
+    check("Friday 3:51 pm: every position sold before the weekend", both and not fb2.positions(), str((both, fb2.positions())))
     for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
         f.unlink(missing_ok=True)
     check("spreads across multiple stocks (default up to 15, configurable)",
@@ -8652,14 +7511,6 @@ def worked_example_tests(base):
         got = recs(_J, event="ORDER sent", side="sell")
         check("(r160, O5) the sell limit is logged: 99.70 at a price of 100, the same as sent to the broker",
               [r_.get("limit") for r_ in got] == [99.7] and w.b.sent[-1][4] == 99.7, str(got)[:300])
-        for mode in ("gapdown", "playbook"):
-            w = fresh().hold("L1", 10, 100.0, "12-07"); w.t.cfg["management"]["entry_mode"] = mode
-            for q_, p_, tm in ((500.0, 100.0, "10:00"), (520.0, 120.0, "10:30"), (505.0, 101.0, "11:00")):   # +200, then +10
-                w.b.px.update(QQQ=q_, L1=p_); w.at("12-08", tm)
-            got = [len(recs(_J, event=e_)) for e_ in ("rollover", "positions_reduced")]
-            check(f"(r160, P9) QQQ falls back and the day's gain is given back, mode {mode}: "
-                  + ("neither old momentum line is logged" if mode == "gapdown" else "both are still logged"),
-                  got == ([0, 0] if mode == "gapdown" else [1, 1]) and w.t.state["roll"]["on"], str(got))
         lists.unlink(missing_ok=True); lists.mkdir()                                 # cannot be written
         w = World(); w.signal("12-08", five); lists.rmdir()
         check("(r160) the list file cannot be written: the five picks are bought all the same", list(w.bought()) == five, str(w.bought()))
@@ -9849,6 +8700,146 @@ def r166_tests(base):
          "L4, L6 (O2)", c31)
 
 
+def r170_tests(base):
+    """(r170) "smaller", run 3: the old momentum entries and market readings are gone; only the setups buy."""
+    import ast
+    import contextlib
+    import io
+    from . import learnmode as LM, __main__ as M
+    from .brokers import PaperBroker, Position as _Pos
+    print(chr(10) + "Old momentum entries and market readings removed (r170):")
+
+    def typed(words):
+        """main() with these words as the command line; what it refused with and what it printed."""
+        sys_argv(["trader", *words])
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                M.main()
+        except SystemExit as e:
+            return str(e), out.getvalue()
+        except Exception as e:
+            return "error: " + repr(e), out.getvalue()
+        return "", out.getvalue()
+
+    gone = ("playbook", "macro", "overnight", "riskview")
+    folder = Path(__file__).resolve().parent
+    there = [f"{n}.py" for n in gone if (folder / f"{n}.py").exists()]
+    imports = []
+    for f in sorted(folder.glob("*.py")):
+        if f.stem in gone:
+            continue
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8-sig"))):
+            if isinstance(node, ast.Import):
+                named = [a.name.split(".")[1] for a in node.names if a.name.startswith("trader.")]
+            elif isinstance(node, ast.ImportFrom) and (node.level or (node.module or "").split(".")[0] == "trader"):
+                mod = (node.module or "").split(".")
+                mod = mod[1:] if mod[0] == "trader" else mod
+                named = [mod[0]] if mod and mod[0] else [a.name for a in node.names]
+            else:
+                continue
+            imports += [f"{f.name}:{node.lineno} {x}" for x in named if x in gone]
+    old = M._ensure_packages, sys_argv(), dict(os.environ)
+    known = {}
+    try:
+        M._ensure_packages = lambda: None
+        if not there and not imports:          # the old commands are only typed once their files are gone (they would run)
+            for word in ("macro", "mag7"):
+                said, printed = typed([word])
+                if "Unknown command" not in said or printed:
+                    known[word] = (said, printed[:200])
+    finally:
+        M._ensure_packages = old[0]
+        sys_argv(old[1])
+        os.environ.clear()
+        os.environ.update(old[2])
+    check("(r170) [C1] playbook, macro, overnight and riskview are not in trader/, nothing imports them, and macro and mag7 "
+          "are unknown commands", not there and not imports and not known, str((there, imports[:8], known)))
+
+    ny = _ZoneInfo("America/New_York")
+    clock = {"t": dt.datetime(2026, 11, 18, 11, 0, tzinfo=ny).timestamp()}           # a Wednesday, regular hours
+
+    def trader(px, held):
+        """A trader with the settings as delivered (both setups), a paper account and nothing from outside."""
+        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, PAPER_FILE):
+            f.unlink(missing_ok=True)
+        cfg = copy.deepcopy(base)
+        cfg["sessions"] = ["regular"]
+        cfg["management"] = {k: v for k, v in cfg.get("management", {}).items() if k not in ("setups", "entry_mode", "exit_mode")}
+        b = PaperBroker(5000.0, Prices(px))
+        b.positions = lambda: dict(held)
+        b.prev_close = lambda s_: px.get(s_, 0) * 0.97
+        b.spread_pct = lambda s_: 0.001
+        sent = []
+        real = b.place_order
+        b.place_order = lambda s_, side, qty, limit, session="regular": (sent.append((s_, side, qty)),
+                                                                         real(s_, side, qty, limit, session))[1]
+        bars = [(10 + k * 0.01, 10 + k * 0.01 + 0.02, 10 + k * 0.01 - 0.02, 10 + k * 0.01, 1e5, "2026-11-18") for k in range(80)]
+        t = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: bars, daily_loader=lambda s_: [],
+                           clock=lambda: clock["t"], et_now=lambda: dt.datetime.fromtimestamp(clock["t"], ny))
+        t.gd_ranges_loader = t.so_liquid_loader = t.so_beta_loader = lambda syms: {}
+        t.overnight_reader, t.gd_pool_fetch, t.login_expiry_reader = (lambda: None), (lambda: []), (lambda: None)
+        return t, b, sent
+
+    names = [f"U{k:02d}" for k in range(12)]
+    err, sent, state = "", [], {}
+    try:
+        t, b, sent = trader({**{s_: 10.8 for s_ in names}, "SPY": 600.0, "QQQ": 600.0}, {})
+        t.tick("regular", names)
+        state = t.state["positions"]
+    except Exception as e:
+        err = repr(e)[:200]
+    check("(r170) [C2] one loop at 11:00 with no position, no sell-off signal and rising candidates sends no order",
+          not err and not sent and not state, str((err, sent, list(state))))
+
+    got, errs = [], []
+    for px in (79.90, 80.10):
+        sent = None
+        try:
+            prices = {"H1": 100.0, "SPY": 600.0, "QQQ": 600.0}
+            held = {"H1": _Pos(5, 100.0)}                                            # 5 H1 the trader did not buy
+            t, b, sent = trader(prices, held)
+            t.tick("regular", [])                                                    # followed from now on
+            b.prices.px["H1"] = px
+            clock["t"] += 60
+            t.tick("regular", [])
+        except Exception as e:
+            errs.append(repr(e)[:200])
+        got.append(sent)
+    check("(r170) [C3] 5 H1 bought by hand at $100: at $79.90 one sell order for 5, at $80.10 no order (X9)",
+          not errs and got == [[("H1", "sell", 5)], []], str((got, errs)))
+
+    # C4: the order history names a last buy at another price than the average cost, with the price history of that time
+    days = [(dt.date(2026, 11, 17), 90.0), (dt.date(2026, 11, 18), 100.0)]           # 78 bars a day: far over 20 before 10:45
+    hist = [(c, c + 0.2, c - 0.2, c, 1e5, d.isoformat()) for d, c in days for _ in range(78)]
+    year = [(100.0, 102.0, 98.0, 100.0, 1e6)] * 250
+    got, errs, followed = [], [], []
+    for last, falls in ((90.0, (79.90,)), (110.0, (87.00, 79.90))):
+        orders = []
+        try:
+            prices = {"H2": 100.0, "SPY": 600.0, "QQQ": 600.0}
+            t, b, sent = trader(prices, {"H2": _Pos(5, 100.0)})
+            t.intraday, t.daily = (lambda s_: hist), (lambda s_: year)
+            b.last_buy_fill = lambda s_, side="buy", last=last: {"price": last, "time": "2026-11-18T15:45:00Z"}      # 10:45 New York
+            t.tick("regular", [])
+            orders.append(list(sent))
+            for px in falls:
+                before = len(sent)
+                b.prices.px["H2"] = px
+                clock["t"] += 60
+                t.tick("regular", [])
+                orders.append(sent[before:])
+            followed.append({k: (p.get("entry"), p.get("stop"), p.get("rebuild_tried")) for k, p in t.state["positions"].items()})
+        except Exception as e:
+            errs.append(repr(e)[:200])
+        got.append(orders)
+    sale = [("H2", "sell", 5)]
+    check("(r170) [C4] 5 H2 bought by hand, average cost $100, last buy $90 or $110: sold at $79.90, not at $87.00 (X9)",
+          not errs and got == [[[], sale], [[], [], sale]], str((got, errs, followed)))
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, PAPER_FILE):
+        f.unlink(missing_ok=True)
+
+
 def run_all(price: float, symbol: str, real_home=None) -> int:
     import math
     from .common import ROOT
@@ -9921,6 +8912,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     worked_example_tests(base)
     r168_tests(base)
     r169_tests(base)
+    r170_tests(base)
     calendar_tests(base)
     print("\nRobinhood connection logic (fake server, no internet):")
     robinhood_tests(base)

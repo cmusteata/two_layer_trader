@@ -2,7 +2,7 @@
 and exits them by its own rule. To add a setup: write a module with NAME, EKIND, POLICY, HOLDS_OVERNIGHT,
 run(trader, session) and an exit (see exit_reason below), register it in SETUPS, add self-tests and research
 evidence (CLAUDE.md: live money only on setups positive after costs on history).
-Enabled list: config management.setups (default DEFAULT); management.entry_mode: playbook = r98 entries instead."""
+Enabled list: config management.setups (default DEFAULT); an old management.entry_mode: playbook means no buys."""
 from __future__ import annotations
 
 from . import gapdown as GD

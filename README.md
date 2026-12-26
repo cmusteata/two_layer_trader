@@ -96,13 +96,9 @@ any sell-off position is open, the pick size is capped at its value when that ep
 
 Reference commands:
 
-    python -m trader macro        market reading for the current session (--all: full detail)
-    python -m trader mag7         the 7 largest stocks: prices, votes, shocks
     python -m trader report       results, win rate, fill cost per setup
     python -m trader show [date]  what was learned this cycle
     python -m trader test --price 25   self-tests (no live services, no money)
-
-The macro, MAG7 and overnight readings are recorded for research; they do not decide trades.
 
 ## First-time setup (Windows PowerShell)
 
@@ -128,8 +124,8 @@ flattered by survivorship; live fills are compared with the backtest per setup.
 
 ## Older code still in the repository
 
-The momentum trader inside `learnmode.py`, with `playbook.py`, **does not trade**: since r99 live money goes
-only to the two setups above. Its exit rules still manage any older position it opened.
+The momentum trader that bought until r98 is gone since r170. What is left of it are statistics in `learnmode.py` and
+`learnshadow.py` (signal weights, virtual trades), shown by `show` and `status`; no trade depends on them.
 
 ## Rollback
 

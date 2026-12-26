@@ -7,9 +7,7 @@ Everyday use:
   python -m trader           one-screen status: running?, positions, today's results
   python -m trader watch     live feed of what it's doing (Ctrl+C stops watching, not trading)
   python -m trader why       why it did or didn't trade today (blockers, skipped setups, errors)
-  python -m trader macro     market risk now: the right indicators for this time of day (--all: every indicator)
   python -m trader money     deposits and withdrawals: open questions; answer with  money deposit | withdrawal | neither
-  python -m trader mag7      the 7 largest stocks now: each one's move, the MAG7 score, news shocks today
 
 Everything else below is optional, for inspection or manual control:
   run | status | log | report | show | bars | tools | test | close | pause | resume
@@ -24,7 +22,7 @@ import tempfile
 import threading
 import time
 
-COMMANDS = ("close", "start", "restart", "watch", "why", "show", "macro", "mag7", "money", "bars", "tools", "stop", "log", "report", "test", "run", "status", "pause", "resume")
+COMMANDS = ("close", "start", "restart", "watch", "why", "show", "money", "bars", "tools", "stop", "log", "report", "test", "run", "status", "pause", "resume")
 
 
 def get_broker(cfg, live):
@@ -677,41 +675,10 @@ def cmd_status_learning():
     from . import money
     for line in money.status_lines():                  # (r163, RULES.md B5)
         print(line)
-    picks = dict(st.get("picks") or {})
-    if st.get("pick"):
-        picks.setdefault(st["pick"].get("symbol"), st["pick"])
-    if picks:
-        print(f"Watching:    {len(picks)} candidate(s) for a pullback: " + ", ".join(
-            f"{s_} ({(time.time() - p_.get('at', time.time())) / 60:.0f} min)" for s_, p_ in picks.items()))
-    cool = [s for s, t in (st.get("cooldown") or {}).items() if time.time() - t < LM.REENTRY_COOLDOWN_MIN * 60]
-    print(f"Cooldown:    {len(cool)} stock(s) left alone after an exit" + (f": {', '.join(cool)}" if cool else ""))
     today = LM.cycle_of(time.time())
     ts = [t for t in LM.trades() if t.get("exit") and t.get("closed") and LM.cycle_of(t["closed"]) == today]
     print(f"Today:       {len(ts)} closed, net ${sum(t.get('pnl') or 0 for t in ts):+.2f}"
           f"   (details: python -m trader why / show)")
-    d = st.get("day") or {}
-    if d.get("cycle") == today:
-        print(f"Day total:   ${d.get('total', 0):+.2f} incl. open positions (best ${d.get('best', 0):+.2f})"
-              + (f"   NEW BUYS STOPPED: {d['stopped']}" if d.get("stopped") else ""))
-    win = LM.window_of(time.time())
-    rec = LM.window_record().get(win)
-    if rec:
-        lim = rec["n"] >= LM.WINDOW_MIN_TRADES and rec["net"] < 0
-        print(f"Time window: {win}: {rec['n']} trades so far, net ${rec['net']:+.2f}"
-              + (f" -> at most {LM.WINDOW_LOSING_MAX} positions while in it" if lim else ""))
-    from . import playbook as PB
-    dt_ = (st.get("daytype") or {}).get("type") or "neutral"
-    print(f"Day type:    {dt_}   -> regular hours: {PB.mode('regular', dt_)} mode "
-          f"(up to {PB.MAX_POSITIONS[PB.mode('regular', dt_)]} positions); extended hours: defensive (up to 3)")
-    for key, v in sorted((st.get("policies") or {}).items()):
-        print(f"  exits {key:<28} {v.get('policy'):<11} {v.get('why', '')[:70]}")
-    mc = st.get("macro") or {}
-    if mc:
-        from . import macro as MC
-        print(f"Macro:       {mc.get('side')} ({mc.get('score')}): {MC.describe(mc.get('ch') or {})[:150]}")
-    o = st.get("orb") or {}
-    if o.get("cycle"):
-        print(f"Opening:     {len(o.get('range', {}))} gappers ranged, {len(o.get('done', []))} setups taken or shadowed today")
     from . import learnshadow as LS
     sa = LS.summarize(LS.done())["all"].get(LS.LIVE_RULE)
     print(f"Shadow:      {len(LS.load_open())} open, " + (f"{sa['n']} closed, live rule {sa['avg']:+.3f}% avg" if sa else "none closed yet"))
@@ -1074,170 +1041,6 @@ def _ensure_packages():
              "  python -m venv .venv\n  .venv\\Scripts\\Activate.ps1\n  pip install -r requirements.txt")
 
 
-def cmd_macro(full: bool = False):
-    """(r73) Fresh macro reading on demand (read-only: Robinhood quotes, no orders): each indicator's vote,
-    the score, the day type it points to (with fresh breadth from the watched list), and the trader's
-    own day type and today's logged readings."""
-    import datetime as _dt
-    import json as _json
-    from zoneinfo import ZoneInfo
-    from .common import DATA, ROOT, current_session, load_config, read_json
-    from . import macro as MC
-    cfg = load_config()
-    print("Reading macro indicators from Robinhood (quotes only, no orders)...")
-    from .robinhood import RobinhoodBroker
-    import time as _time
-    b, err = None, None
-    for attempt in range(3):                       # (r74) Robinhood's server can be unreachable for a while
-        try:
-            b = RobinhoodBroker(cfg)
-            break
-        except (SystemExit, Exception) as e:
-            err = e
-            if attempt < 2:
-                print(f"  Robinhood not reachable ({str(e)[:80]}); retrying in 10 s...")
-                _time.sleep(10)
-    st = read_json(DATA / "learn_state.json") or {}
-    if b is None:
-        mc = st.get("macro") or {}
-        print(f"\nRobinhood is not reachable right now ({str(err)[:100]}). Try again in a few minutes.")
-        if mc.get("ch"):
-            age = (_time.time() - mc["at"]) / 60 if mc.get("at") else None
-            print("Last reading saved by the trader" + (f" ({age:.0f} min ago):" if age is not None else ":"))
-            print()
-            for line in MC.report(mc["ch"], daytype=(st.get("daytype") or {}).get("type"),
-                                  session=current_session()):
-                print(line)
-        return
-    ch = MC.changes(b)
-    breadth = spy = None
-    from . import riskview as RV
-    _now = _dt.datetime.now(ZoneInfo("America/New_York"))
-    _hm = _now.hour * 60 + _now.minute
-    _ph = RV.phase_of(_hm)
-    syms = [s for s in ((read_json(ROOT / "data" / "universe.json") or {}).get("symbols") or [])][:160]
-    if not full and _ph not in ("opening", "regular"):
-        syms = []                                    # (r89) breadth only matters in regular hours
-    if syms:
-        up = n = 0
-        for k in range(0, len(syms), 50):
-            q = b.quotes(syms[k:k + 50]) or {}
-            for s_, px in q.items():
-                pc = b.prev_close(s_)
-                if pc and px:
-                    n += 1
-                    up += px > pc
-        breadth = up / n if n >= 10 else None
-    if "SPY" in ch:
-        spy = ch["SPY"]
-    daytype = (st.get("daytype") or {}).get("type") if health() == "running" else None
-    today = _dt.datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
-    hist = []
-    jp = DATA / "journal.jsonl"
-    if jp.exists():
-        for line in jp.read_text(errors="replace").splitlines()[-20000:]:
-            if '"macro"' not in line:
-                continue
-            try:
-                r = _json.loads(line)
-                t = _dt.datetime.fromisoformat(r["ts"]).astimezone(ZoneInfo("America/New_York"))
-            except (ValueError, KeyError):
-                continue
-            if r.get("event") == "macro" and t.strftime("%Y-%m-%d") == today:
-                hist.append((t.strftime("%H:%M"), r.get("score"), r.get("side")))
-    if not full:
-        # (r89) session-aware: only what matters at this time of day
-        on = None
-        if _ph in RV.ROWS:
-            from . import overnight as ON
-            try:
-                on = ON.reading(b, btc=ch.get("BTC"), use_cache=False)
-            except Exception as e:
-                print(f"Overnight reading unavailable: {str(e)[:100]}")
-        print()
-        for line in RV.render(_hm, macro_ch=ch, on=on, state=st, breadth=breadth, running=health() == "running"):
-            print(line)
-        return
-    print()
-    for line in MC.report(ch, breadth=breadth, spy_pct=spy, daytype=daytype, history=hist,
-                          session=current_session()):
-        print(line)
-    if not (9 * 60 + 30 <= _hm < 16 * 60):
-        from . import overnight as ON
-        print()
-        try:
-            for line in ON.report(ON.reading(b, btc=ch.get("BTC"), use_cache=False)):
-                print(line)
-            print("Outside regular hours the trader's day type uses this overnight score (r87).")
-        except Exception as e:
-            print(f"Overnight reading unavailable: {str(e)[:100]}")
-
-
-def cmd_mag7():
-    """(r83) MAG7 only, on demand (read-only quotes): each name's price and day change, the MAG7 score next to
-    the macro score, today's news shocks and logged readings. Falls back to the trader's last reading."""
-    import datetime as _dt
-    import json as _json
-    import time as _time
-    from zoneinfo import ZoneInfo
-    from .common import DATA, current_session, load_config, read_json
-    from . import macro as MC
-    from .robinhood import RobinhoodBroker
-    cfg = load_config()
-    print("Reading the MAG7 from Robinhood (quotes only, no orders)...")
-    b, err = None, None
-    for attempt in range(3):
-        try:
-            b = RobinhoodBroker(cfg)
-            break
-        except (SystemExit, Exception) as e:
-            err = e
-            if attempt < 2:
-                print(f"  Robinhood not reachable ({str(e)[:80]}); retrying in 10 s...")
-                _time.sleep(10)
-    st = read_json(DATA / "learn_state.json") or {}
-    today = _dt.datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
-    shocks, hist = [], []
-    jp = DATA / "journal.jsonl"
-    if jp.exists():
-        for line in jp.read_text(errors="replace").splitlines()[-20000:]:
-            if '"mag7' not in line:
-                continue
-            try:
-                r = _json.loads(line)
-                t = _dt.datetime.fromisoformat(r["ts"]).astimezone(ZoneInfo("America/New_York"))
-            except (ValueError, KeyError):
-                continue
-            if t.strftime("%Y-%m-%d") != today:
-                continue
-            if r.get("event") == "mag7_shock":
-                shocks.append((t.strftime("%H:%M"), r.get("ticker"), r.get("move_pct", 0), r.get("day_pct", 0)))
-            elif r.get("event") == "macro":
-                hist.append((t.strftime("%H:%M"), r.get("mag7")))
-    macro_now = (st.get("macro") or {}).get("score")
-    if b is None:
-        m7 = st.get("mag7") or {}
-        print(f"\nRobinhood is not reachable right now ({str(err)[:100]}). Try again in a few minutes.")
-        if m7.get("ch"):
-            age = (_time.time() - m7["at"]) / 60 if m7.get("at") else None
-            print("Last reading saved by the trader" + (f" ({age:.0f} min ago):" if age is not None else ":"))
-            print()
-            for line in MC.mag7_report(m7["ch"], macro=macro_now, shocks=shocks, history=hist,
-                                       session=current_session()):
-                print(line)
-        return
-    q = b.quotes(MC.MAG7) or {}
-    ch = {}
-    for s, px in q.items():
-        pc = b.prev_close(s)
-        if px and pc:
-            ch[s] = (px / pc - 1) * 100
-    print()
-    for line in MC.mag7_report(ch, prices=q, macro=macro_now, shocks=shocks, history=hist,
-                               session=current_session()):
-        print(line)
-
-
 def main():
     _ensure_packages()
     argv = sys.argv[1:]
@@ -1269,14 +1072,6 @@ def main():
         os.environ["TRADER_MODE"] = "live"
         from . import money
         print(money.command(argv[1:]))
-        return
-    if argv[0] == "mag7":
-        os.environ["TRADER_MODE"] = "live"
-        cmd_mag7()
-        return
-    if argv[0] == "macro":
-        os.environ["TRADER_MODE"] = "live"
-        cmd_macro(full="--all" in argv[1:])
         return
     if argv[0] == "show":
         os.environ["TRADER_MODE"] = "live"            # learning records are live records
