@@ -9,10 +9,8 @@ from pathlib import Path
 import types
 from zoneinfo import ZoneInfo as _ZoneInfo
 
-from . import plan as P
 from .brokers import PaperBroker
-from .common import PAUSE_FILE, PAPER_FILE, PLAN_FILE, STATE_FILE, load_config, round_px
-from .executor import Executor
+from .common import PAUSE_FILE, PAPER_FILE, load_config, round_px
 from .robinhood import RobinhoodBroker, SchemaError, build_args
 
 results = []
@@ -25,171 +23,19 @@ def check(name, ok, detail=""):
     print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"   [{detail}]" if detail and not ok else ""))
 
 
+def _entries(cfg):
+    """entries_text of the main program; before r169 it also took (learn, auto)."""
+    import inspect
+    from .__main__ import entries_text
+    return entries_text(cfg, *[True] * (len(inspect.signature(entries_text).parameters) - 1))
+
+
 class Prices:
     def __init__(self, px): self.px = dict(px)
     def quotes(self, tickers): return {t: self.px[t] for t in tickers if t in self.px}
 
 
 def safety_tests(base, T, PX):
-    L, A = base["limits"], base["advanced"]
-    lo, hi = L["stop_distance_pct"]
-    stop_pct = (lo + hi) / 2
-    BUY = {"ticker": T, "stance": "buy", "entry_below": PX, "target_usd": L["max_position_usd"],
-           "stop_loss": round_px(PX * (1 - stop_pct)), "take_profit": round_px(PX * 1.2)}
-
-    def fresh(price=PX, **limits):
-        from .common import MANAGED_FILE, PEAK_FILE
-        for f in (PAPER_FILE, STATE_FILE, PLAN_FILE, PAUSE_FILE, MANAGED_FILE, PEAK_FILE):
-            f.unlink(missing_ok=True)
-        cfg = copy.deepcopy(base)
-        cfg["management"]["risk_per_trade_pct"] = 1.0     # limit checks below; risk sizing tested separately
-        for k in ("max_order_pct", "max_position_pct", "max_total_pct", "daily_loss_pct"):
-            cfg["management"][k] = None                    # these tests use fixed dollar limits
-        cfg["limits"].update(limits)
-        cfg["advanced"].update(buy_cooldown_seconds=0, exit_cooldown_seconds=0)
-        cfg["sessions"] = ["regular"]
-        prices = Prices({T: price})
-        b = PaperBroker(cfg["paper_cash"], prices)
-        sent, real = [], b.place_order
-        b.place_order = lambda t, s, q, lim, sess="regular": (sent.append((s, q, lim)), real(t, s, q, lim, sess))[1]
-        ex = Executor(cfg, b)
-        ex.tick = lambda session="regular", _t=ex.tick: _t(session)     # pretend the market is open
-        return cfg, prices, b, ex, sent
-
-    def set_plan(cfg, prices, item, age=0):
-        P.save(P.check({"stocks": [item]}, prices.px, cfg["limits"], cfg["tickers"]), "test")
-        if age:
-            d = json.loads(PLAN_FILE.read_text())
-            d["stocks"][T]["created_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=age)).isoformat()
-            PLAN_FILE.write_text(json.dumps(d))
-
-    held = lambda b: b.positions()[T].qty if T in b.positions() else 0
-
-    cfg, px, b, e, sent = fresh(); set_plan(cfg, px, BUY)
-    for _ in range(30): e.tick()
-    buys = [s for s in sent if s[0] == "buy"]
-    check("buys when price reaches entry", held(b) > 0)
-    check("each order within max_order_usd", all(q * lim <= L["max_order_usd"] + 1e-6 for _, q, lim in buys))
-    check("position within max_position_usd", held(b) * PX <= L["max_position_usd"] + 1e-6)
-    check("total within max_total_usd", held(b) * PX <= L["max_total_usd"] + 1e-6)
-    px.px[T] = round_px(BUY["stop_loss"] * 0.99); e.tick()
-    check("stop-loss sells everything", held(b) == 0)
-
-    cfg, px, b, e, sent = fresh(); set_plan(cfg, px, BUY); e.tick()
-    px.px[T] = round_px(PX * 1.21); e.tick()
-    check("take-profit sells everything", held(b) == 0)
-
-    cfg, px, b, e, sent = fresh(); set_plan(cfg, px, BUY); e.tick(); n = held(b)
-    set_plan(cfg, px, BUY, age=A["plan_max_age_minutes"] + 30); e.tick()
-    check("old plan opens nothing new", held(b) == n)
-    px.px[T] = round_px(BUY["stop_loss"] * 0.99); e.tick()
-    check("old plan still enforces the stop", held(b) == 0)
-
-    cfg, px, b, e, sent = fresh(); set_plan(cfg, px, BUY); e.tick(); n = len(sent)
-    PAUSE_FILE.touch(); px.px[T] = round_px(BUY["stop_loss"] * 0.99); e.tick()
-    check("pause blocks every order", len(sent) == n); PAUSE_FILE.unlink()
-
-    cfg, px, b, e, sent = fresh(); set_plan(cfg, px, BUY)
-    for _ in range(30): e.tick()
-    drop = round_px(PX * (1 - stop_pct / 2))
-    e.risk.L["daily_loss_usd"] = held(b) * (PX - drop) / 2
-    px.px[T] = drop; e.tick()
-    check("daily loss limit stops new buys", e.risk.state.get("buys_halted") is True)
-    n = held(b); set_plan(cfg, px, dict(BUY, entry_below=drop, stop_loss=round_px(drop * (1 - stop_pct)))); e.tick()
-    check("no buys after loss limit", held(b) == n)
-
-    cfg, px, b, e, sent = fresh(max_order_usd=PX * 1.5, max_trades_per_day=2); set_plan(cfg, px, BUY)
-    e.M["risk_per_trade_pct"] = 1.0                            # let the trade cap be the binding limit
-    for _ in range(10): e.tick()
-    check("max_trades_per_day respected", len(sent) == 2, f"{len(sent)} orders")
-
-    v = P.check({"stocks": [{"ticker": T, "stance": "buy", "entry_below": PX * 1.3, "target_usd": 1e7,
-                             "stop_loss": PX * 0.2, "take_profit": PX * 0.9},
-                            {"ticker": "OTHER", "stance": "buy", "entry_below": 1, "target_usd": 1, "stop_loss": 1}]},
-                {T: PX}, L, [T])
-    g = v[T]
-    check("bad entry/size/stop/take-profit from Claude corrected",
-          g.entry_below <= round_px(PX * 1.005) and g.target_usd == L["max_position_usd"]
-          and g.stop_loss >= round_px(PX * (1 - hi)) - 1e-9 and g.take_profit is None)
-    check("stocks not in config ignored", "OTHER" not in v)
-    v3 = P.check({"stocks": [{"ticker": T, "stance": "buy", "entry_below": round_px(PX * 0.95),
-                              "target_usd": 100, "stop_loss": round_px(PX * (1 - lo))}]}, {T: PX}, L, [T])
-    check("stop is always below the entry (no instant stop-out)", v3[T].stop_loss < v3[T].entry_below)
-    v2 = P.check({"stocks": [{"ticker": T, "stance": "buy", "entry_below": PX, "target_usd": 100}]}, {T: PX}, L, [T])
-    check("buy without a stop becomes hold", v2[T].stance == "hold")
-
-    # ---------- risk management ----------
-    from .common import MANAGED_FILE, PEAK_FILE, read_json as _rj
-    big = dict(max_order_usd=10**7, max_position_usd=10**7, max_total_usd=10**7)
-    STOP = BUY["stop_loss"]; R = PX - STOP
-
-    def mfresh(**kw):
-        cfg, px, b, e, sent = fresh(**{**big, **kw})
-        e.M["risk_per_trade_pct"] = base["management"]["risk_per_trade_pct"]
-        for f in (MANAGED_FILE, PEAK_FILE):
-            f.unlink(missing_ok=True)
-        e.managed, e.risk.peak = {}, {}
-        b.acct["cash"] = max(b.acct["cash"], PX * 4000)       # enough equity for 10+ shares by risk
-        return cfg, px, b, e, sent
-
-    cfg, px, b, e, sent = mfresh(); set_plan(cfg, px, dict(BUY, take_profit=round_px(PX + 5 * R)))
-    e.tick()
-    eq = max(base["paper_cash"], PX * 4000); q0 = held(b)
-    check("size set by risk: loss at the stop <= 0.5% of equity",
-          q0 > 0 and q0 * R <= eq * base["management"]["risk_per_trade_pct"] + 1e-6,
-          f"qty={q0} R={R:.4f} risk=${q0 * R:.2f}")
-    px.px[T] = round_px(PX + 1.05 * R); e.tick()
-    check("after +1R the stop moves to breakeven", e.managed[T]["stop"] >= e.managed[T]["entry"])
-    px.px[T] = round_px(PX + 1.55 * R); e.tick()
-    q1 = held(b)
-    check("at +1.5R about half is sold, the rest kept", 0 < q1 < q0 and e.managed[T]["partial_done"])
-    px.px[T] = round_px(PX + 3.0 * R); e.tick()
-    trail = e.managed[T]["stop"]
-    m_ = e.managed[T]
-    want = m_["high"] - base["management"]["trail_r"] * (m_["entry"] - m_["initial_stop"])
-    check("trailing stop follows the high (high - 1R)", abs(trail - want) <= max(0.011, want * 1e-4), f"{trail} vs {want}")
-    px.px[T] = round_px(trail * 0.999 if trail > 0 else 0); e.tick()
-    check("trailing stop sells the rest", held(b) == 0)
-    trades = [json.loads(l) for l in (Path(os.environ["TRADER_HOME"]) / "data" / "paper" / "journal.jsonl")
-              .read_text().splitlines() if '"TRADE' in l]
-    trades = [t for t in trades if t["trade"] == trades[-1]["trade"]]      # just this test's trade
-    check("winning trade: total profit > 0, partial + final logged",
-          sum(t["pnl"] for t in trades) > 0 and {t["event"] for t in trades} == {"TRADE partial", "TRADE closed"},
-          str([(t["event"], t["qty"], t["entry"], t["exit"], t["pnl"]) for t in trades]))
-
-    cfg, px, b, e, sent = mfresh(); set_plan(cfg, px, dict(BUY, take_profit=round_px(PX + 5 * R)))
-    e.tick(); px.px[T] = round_px(PX + 1.1 * R); e.tick()
-    px.px[T] = round_px(PX - 0.01 * R); e.tick()
-    last = [json.loads(l) for l in (Path(os.environ["TRADER_HOME"]) / "data" / "paper" / "journal.jsonl")
-            .read_text().splitlines() if '"TRADE closed' in l][-1]
-    check("trade that reached +1R then reversed exits near breakeven (tiny loss at most)",
-          held(b) == 0 and last["pnl"] >= -0.05 * R * last["qty"], str(last))
-
-    v = P.check({"stocks": [dict(BUY, take_profit=round_px(PX + 1.0 * R))]}, {T: PX}, L, [T], 1.5)
-    check("reward/risk below 1.5 => hold", v[T].stance == "hold")
-
-    cfg, px, b, e, sent = mfresh(); set_plan(cfg, px, BUY)
-    e.risk.peak = {"peak": b.equity(px.px) / 0.9}            # pretend we were 10% higher
-    e.tick()
-    check("drawdown >= 8% from peak => new buys halted", held(b) == 0 and e.risk.peak.get("halted"))
-    PEAK_FILE.unlink(missing_ok=True); e.risk.peak = {}; e.tick()
-    check("after resume (peak reset) buying works again", held(b) > 0)
-
-    cfg, px, b, e, sent = mfresh(); set_plan(cfg, px, BUY)
-    b.spread_pct = lambda t: 0.02
-    e.tick()
-    check("bid-ask spread 2% => no buy", held(b) == 0)
-
-    cfg, px, b, e, sent = mfresh(); set_plan(cfg, px, dict(BUY, stance="hold"))
-    b.acct["positions"][T] = {"qty": 10, "avg_cost": PX}; b.acct["cash"] -= 10 * PX
-    e.tick()
-    check("a position bought outside the trader gets managed (stop applied)",
-          T in e.managed and e.managed[T]["initial_stop"] == BUY["stop_loss"])
-    px.px[T] = round_px(BUY["stop_loss"] * 0.99); e.tick()
-    check("...and is sold at its stop", held(b) == 0)
-
-    # ---------- learning from results ----------
-    from . import learning, analyst
     from .common import JOURNAL
 
     def fake_trades(results, ticker=T):
@@ -203,15 +49,6 @@ def safety_tests(base, T, PX):
                                     "r": pnl / 10, "why": "test", "risk_per_share": 1.0,
                                     "plan_reason": f"reason {i}"}) + "\n")
 
-    Mb = base["management"]
-    fake_trades([5, -10, -10]);       m2 = learning.risk_multiplier(Mb)[0]
-    fake_trades([5, -10, -10, -10]);  m3 = learning.risk_multiplier(Mb)[0]
-    fake_trades([-10, -10, -10, 20]); m0 = learning.risk_multiplier(Mb)[0]
-    fake_trades([20, -10, 5, -10, -10 + 0.5, 3]); mn = learning.risk_multiplier(Mb)[0]
-    check("risk shrinks after losing streaks (2 -> 0.5x, 3 -> 0.25x)", (m2, m3) == (0.5, 0.25), f"{m2},{m3}")
-    check("a win ends the streak; risk back to normal if recent total is positive", m0 == 1.0, str(m0))
-    check("recent trades losing money overall => 0.5x", mn == 0.5, str(mn))
-    check("risk never rises above normal", max(m0, m2, m3, mn) <= 1.0)
     # (r84) report: equity = first snapshot + closed trades (snapshots stopped in learning mode)
     fake_trades([5, -10, -10, 3])
     with open(JOURNAL) as f_:
@@ -227,104 +64,7 @@ def safety_tests(base, T, PX):
     check("(r84) report: equity follows closed trades (2000 -> 1988), max drawdown from the realized curve ($20); "
           "no '20+ trades' note once there are 20+", "$2,000.00 -> $1,988.00" in rep_r and "($20.00, realized)" in rep_r,
           rep_r[:400])
-
-    fake_trades([-10, -10, -10])
-    cfg, px, b, e, sent = mfresh(); set_plan(cfg, px, BUY)
-    fake_trades([-10, -10, -10])                      # mfresh() wiped the journal; write it again
-    e.tick()
-    check("3 losses in a row on a stock => cooldown, no new buys", held(b) == 0
-          and learning.cooldown_until(T, Mb) is not None)
     JOURNAL.unlink(missing_ok=True)
-    BIGT = dict(BUY, target_usd=10**7)                # let risk sizing, not the target, decide
-    cfg, px, b, e, sent = mfresh(); set_plan(cfg, px, BIGT); e.tick(); q_full = held(b)
-    cfg, px, b, e, sent = mfresh(); set_plan(cfg, px, BIGT)
-    fake_trades([5, -10, -10])                        # 2 losses in a row (no cooldown) => 0.5x
-    e.tick(); q_small = held(b)
-    check("after losses the next position is smaller",
-          (0 < q_small < q_full) or (q_full <= 1 and q_small <= q_full), f"normal {q_full}, after losses {q_small}")
-
-    JOURNAL.unlink(missing_ok=True)
-    cfg, px, b, e, sent = mfresh(); set_plan(cfg, px, dict(BUY, take_profit=round_px(PX + 5 * R)))
-    P.save(P.check({"stocks": [dict(BUY, take_profit=round_px(PX + 5 * R), reason="test reason ABC")]},
-                   px.px, cfg["limits"], cfg["tickers"]), "test")
-    e.tick(); px.px[T] = round_px(STOP * 0.99); e.tick()
-    tr = learning.closed_trades()[-1]
-    check("each completed trade records why it was bought and its result in R",
-          "test reason ABC" in tr["plan_reason"] and tr["result_r"] is not None and tr["result_r"] < 0, str(tr)[:200])
-
-    seen = {}
-    real_api = analyst._ask_api
-    def fake_api(cfg_, system, user, **kw):
-        seen["system"], seen["user"] = system, user
-        if "<lessons>" in system:
-            return '<lessons>{"lessons": ["Avoid buying right after a gap down below support.", "x" ]}</lessons>'
-        return '<plan>{"stocks": []}</plan>'
-    analyst._ask_api = fake_api
-    try:
-        cfgr = copy.deepcopy(base); cfgr["tickers"] = [T]; cfgr["analyst"]["engine"] = "api"
-        learning.LESSONS_FILE.unlink(missing_ok=True)
-        due_before = learning.review_due()
-        ok_r = analyst.review(cfgr)
-        check("daily review turns completed trades into saved lessons",
-              ok_r and learning.lessons()[0].startswith("Avoid buying") and due_before
-              and "reason" in seen["user"])
-        check("review runs once per day, not again for the same trades", learning.review_due() is False)
-        long_ = ("Patient trades that reached the 120-minute time limit were mostly winners (ORCL +$3.88, ZM +$2.60, "
-                 "CSCO +$1.93, SWKS +$1.73), so for patient plans set a wide stop and a take-profit target above the "
-                 "next resistance so the move has room to develop.")
-        _sv = learning.lessons(); _upd = learning.read_json(learning.LESSONS_FILE)
-        kept = learning.save_lessons([long_, "word " * 200], 1)
-        learning.write_json(learning.LESSONS_FILE, _upd)
-        check("(r77) review lessons are saved whole (a 270-char lesson isn't cut); very long ones end at a word with ...",
-              kept[0] == long_ and kept[1].endswith("word...") and len(kept[1]) <= learning.LESSON_MAX_CHARS
-              and learning.lessons() == _sv, f"{len(kept[0])} {kept[1][-12:]}")
-        expl = ("Price gapped up about 3.5% and the opening range was only 4.80-4.88. I bought the breakout at 4.91, "
-                "just above the range, and the stop sat at the bottom of the range (4.80), so the risk was about 2.2%. "
-                "The breakout didn't hold, and price fell back through the whole range to the stop, which means the "
-                "move was a failed breakout. The entry was poor: it chased a thin pop above a tight range, and the "
-                "context did not support it.")
-        logged = []
-        _rd, _ask, _lg = analyst.ready, analyst.ask, analyst.log
-        analyst.ready = lambda c: (True, "")
-        analyst.ask = lambda *x, **k: f"<explain>{expl}</explain><lesson>Wait for a retest of the range.</lesson>"
-        analyst.log = lambda ev, **kw: logged.append((ev, kw))
-        try:
-            analyst.explain_trade(cfgr, {k: 1 for k in ("ticker", "kind", "entry", "exit", "pnl", "return_pct",
-                                                        "why", "entry_context", "assessments")})
-        finally:
-            analyst.ready, analyst.ask, analyst.log = _rd, _ask, _lg
-            learning.write_json(learning.LESSONS_FILE, _upd)
-        got = [kw.get("explanation") for ev, kw in logged if ev == "trade_explained"]
-        check("(r78) a trade explanation is logged whole (a 420-char one isn't cut at 400)",
-              got == [expl], str(got)[-60:])
-        check("--code: review after every new trade (not only daily)", learning.review_due(daily=False) is False)
-        analyst.run(cfgr, PaperBroker(cfgr["paper_cash"], Prices({T: PX})))
-        check("every new plan sees the lessons", "Avoid buying right after a gap down" in seen["system"])
-        check("lessons can't touch limits (prompt forbids; code still clamps)",
-              "Never suggest changing risk limits" in analyst.REVIEW_PROMPT)
-        # r61: a failed review waits 30 min (11-09: retried every loop, ~75 API calls in an hour)
-        d_l = learning.read_json(learning.LESSONS_FILE) or {}
-        d_l["reviewed_trades"] = 0
-        learning.write_json(learning.LESSONS_FILE, d_l)
-        due1 = learning.review_due(daily=False)
-        analyst._ask_api = lambda *a_, **k_: '<lessons>{"lessons": ["cut off mid-sent'
-        failed = analyst.review(cfgr) is False
-        due2 = learning.review_due(daily=False)
-        d_l = learning.read_json(learning.LESSONS_FILE) or {}
-        d_l["review_failed_at"] = (learning.now() - dt.timedelta(minutes=31)).isoformat(timespec="seconds")
-        learning.write_json(learning.LESSONS_FILE, d_l)
-        due3 = learning.review_due(daily=False)
-        check("a failed review is retried after 30 minutes, not on every loop",
-              due1 and failed and not due2 and due3, f"{due1},{failed},{due2},{due3}")
-        seen_mt = {}
-        analyst._ask_api = lambda *a_, **k_: (seen_mt.update(k_), '<lessons>{"lessons": ["a"]}</lessons>')[1]
-        analyst.ask(cfgr, "s", "u", "review")
-        check("reviews on the API get room for 5 lessons (2000 tokens, was 800: replies were cut off)",
-              seen_mt.get("max_tokens") == 2000, str(seen_mt))
-    finally:
-        analyst._ask_api = real_api
-        JOURNAL.unlink(missing_ok=True)
-        learning.LESSONS_FILE.unlink(missing_ok=True)
 
     # ---------- limits as a share of the account ----------
     from .common import scale_limits
@@ -338,30 +78,7 @@ def safety_tests(base, T, PX):
     Ls = scale_limits(c2, 10000.0, 10000.0)
     check("...and grow with the account ($10,000 -> $1,000 order cap)",
           Ls["max_order_usd"] == 1000.0 and Ls["daily_loss_usd"] == round(10000 * dl, 2), str(Ls))
-    cfg, px, b, e, sent = fresh()
-    for k, v in (("max_order_pct", 0.10), ("max_position_pct", 0.25), ("max_total_pct", 0.50),
-                 ("daily_loss_pct", 0.02)):
-        cfg["management"][k] = v
-    set_plan(cfg, px, BUY)
-    for _ in range(30): e.tick()
-    eqv = b.equity(px.px)
-    check("running trader keeps the position within 25% of equity",
-          held(b) * PX <= 0.25 * base["paper_cash"] + 1e-6 and held(b) > 0, f"{held(b) * PX:.2f}")
 
-    # 24/5 with --code: when day trades are closed
-    from .executor import _near_close
-    from zoneinfo import ZoneInfo as _Z
-    at = lambda d, h, mi: dt.datetime(2026, 11, d, h, mi, tzinfo=_Z("America/New_York"))
-    reg, ext, allx = ("regular",), ("premarket", "regular", "afterhours"), ("premarket", "regular", "afterhours", "overnight")
-    check("regular hours only: positions closed at 3:55 pm",
-          _near_close(sessions=reg, at=at(4, 15, 56)) and not _near_close(sessions=reg, at=at(4, 15, 50)))
-    check("with after-hours: held past 4 pm, closed at 7:55 pm",
-          not _near_close(sessions=ext, at=at(4, 16, 30)) and _near_close(sessions=ext, at=at(4, 19, 56)))
-    check("24/5 (--code): held overnight on weekdays, never over the weekend (Fri 7:55 pm)",
-          not _near_close(sessions=allx, at=at(4, 21, 0)) and not _near_close(sessions=allx, at=at(5, 3, 0))
-          and _near_close(sessions=allx, at=at(6, 19, 56)) and _near_close(sessions=allx, at=at(7, 12, 0)))
-
-    # sessions: no orders outside the sessions you chose
     from .common import current_session
     from zoneinfo import ZoneInfo
     et = lambda d, hm: dt.datetime(2026, 11, d, int(hm[:2]), int(hm[3:]), tzinfo=ZoneInfo("America/New_York"))
@@ -372,25 +89,15 @@ def safety_tests(base, T, PX):
              (8, "20:00"): "overnight", (6, "06:59"): "overnight"}
     wrong = {k: current_session(et(*k)) for k, v in cases.items() if current_session(et(*k)) != v}
     check("session clock (premarket/regular/afterhours/overnight/weekend)", not wrong, str(wrong))
-    cfg, px, b, e, sent = fresh(); set_plan(cfg, px, BUY)
-    for s_ in ("premarket", "afterhours", "overnight", None):
-        Executor.tick(e, s_)
-    check("no orders outside chosen sessions", not sent)
-    cfg["sessions"] = ["regular", "afterhours"]; Executor.tick(e, "afterhours")
-    check("orders placed in an added session (afterhours)", bool(sent) and held(b) > 0)
 
-    cfg, px, b, e, sent = fresh(); set_plan(cfg, px, BUY); px.px.clear()
-    try:
-        e.tick(); ok = not sent
-    except Exception:
-        ok = False
-    check("missing price: no orders, no crash", ok)
-
-    if L["max_order_usd"] >= 0.36:
-        cfg, px, b, e, sent = fresh(price=0.355)
-        set_plan(cfg, px, dict(BUY, entry_below=0.355, stop_loss=round_px(0.355 * (1 - stop_pct)), take_profit=0.45))
-        e.tick()
-        check("prices under $1 keep 4 decimals", bool(sent) and sent[0][2] == round(0.355 * 1.002, 4))
+    # the price as it goes out to Robinhood (the live trader's limit is round_px of the price plus 0.2%)
+    from .robinhood import ACCOUNT_FILE
+    conn = FakeRobinhood([{"account_number": "5QA99887", "agentic_allowed": True}])     # the account this fake accepts
+    RobinhoodBroker(base, conn=conn).place_order("GRML", "buy", 1, round_px(0.355 * 1.002))
+    sent = [a_ for n_, a_ in conn.calls if n_ == "place_equity_order"]
+    check("prices under $1 keep 4 decimals",
+          bool(sent) and float(sent[0]["limit_price"]) == round(0.355 * 1.002, 4), str(sent))
+    ACCOUNT_FILE.unlink(missing_ok=True)
 
 
 class FakeRobinhood:
@@ -597,664 +304,9 @@ def robinhood_tests(base):
     check("keeps Robinhood's order ID (needed to look up the real fill)", ro.order_id == "6aee2a1b-8d07-4a11", str(ro.order_id))
 
 
-def claude_code_tests(base, T, PX):
-    """The Claude Code engine, with `claude` faked: checks the exact command and environment."""
-    import os
-    import subprocess
-    import types
-    from . import analyst
-    from .brokers import PaperBroker
-    cfg = copy.deepcopy(base)
-    cfg["tickers"] = [T]
-    cfg["analyst"]["engine"] = "claude_code"
-    seen = {}
-    reply = {"plan": json.dumps({"stocks": [{"ticker": T, "stance": "buy", "entry_below": PX,
-                                             "target_usd": 100, "stop_loss": round_px(PX * 0.93),
-                                             "reason": "fake claude code plan"}]})}
-
-    def fake_run(args, **kw):
-        seen.update(args=args, env=kw.get("env", {}), input=kw.get("input", ""), cwd=kw.get("cwd"))
-        out = reply.get("override") or {"type": "result", "subtype": "success", "is_error": False,
-                                         "result": "Plan below.\n<plan>" + reply["plan"] + "</plan>"}
-        return types.SimpleNamespace(returncode=1 if out.get("is_error") else 0,
-                                     stdout=json.dumps(out), stderr="")
-
-    real_run, real_which = subprocess.run, analyst.claude_path
-    subprocess.run = fake_run
-    analyst.claude_path = lambda: "/fake/bin/claude"
-    os.environ["ANTHROPIC_API_KEY"] = "sk-ant-should-not-be-passed"
-    try:
-        b = PaperBroker(cfg["paper_cash"], Prices({T: PX}))
-        ok = analyst.run(cfg, b)
-        plans, _ = P.load([T])
-        a = seen.get("args", [])
-        check("Claude Code: plan produced and saved", ok and T in plans and plans[T].stance == "buy")
-        check("Claude Code: runs `claude -p` with JSON output", a[:2] == ["/fake/bin/claude", "-p"]
-              and "--output-format" in a and a[a.index("--output-format") + 1] == "json")
-        check("Claude Code: uses your subscription (API key removed, no --bare)",
-              "ANTHROPIC_API_KEY" not in seen["env"] and "--bare" not in a)
-        check("Claude Code: may only search the web; no edits or commands",
-              a[a.index("--allowedTools") + 1] == "WebSearch,WebFetch"
-              and a[a.index("--permission-mode") + 1] == "dontAsk")
-        check("Claude Code: works in its own empty folder", str(seen.get("cwd", "")).endswith("claude_code"))
-        before = plans[T]
-        reply["override"] = {"type": "result", "subtype": "success", "is_error": True,
-                             "result": "Claude usage limit reached. Your limit will reset at 5pm."}
-        ok2 = analyst.run(cfg, b)
-        check("Claude Code: usage limit => error logged, previous plan kept",
-              ok2 is False and P.load([T])[0][T] == before)
-        reply.pop("override")
-        missing_cfg = copy.deepcopy(cfg)
-        analyst.claude_path = lambda: None
-        check("Claude Code not installed => clear message", analyst.ready(missing_cfg)[0] is False)
-    finally:
-        subprocess.run, analyst.claude_path = real_run, real_which
-        os.environ.pop("ANTHROPIC_API_KEY", None)
-
-
-def backtest_tests(base):
-    """Backtester and self-tuning on synthetic prices (no download)."""
-    import random
-    from . import backtest as bt
-
-    def synth(seed, n=3000, drift=0.0004):
-        rng, px, bars = random.Random(seed), 100.0, []
-        for i in range(n):
-            d = drift * (1 if (i // 400) % 3 else -1)          # alternating trends
-            o = px
-            c = o * math.exp(rng.gauss(d, 0.006))
-            h, l = max(o, c) * (1 + abs(rng.gauss(0, 0.003))), min(o, c) * (1 - abs(rng.gauss(0, 0.003)))
-            bars.append((o, h, l, c))
-            px = c
-        return bars
-    import math
-    M = copy.deepcopy(base["management"])
-    cur = bt.current_settings(M)
-    rs = bt.simulate(synth(1), cur)
-    m = bt.metrics(rs)
-    check("backtester replays trades and measures them in R", m["trades"] > 10, str(m))
-    check("a stop-out never loses more than ~1R unless the price gaps",
-          min(rs) >= -1.0 - 1e-9 or any(r < -1 for r in rs), f"min {min(rs):.2f}R")
-    calls = []
-    loader = lambda s: (calls.append(s), synth(sum(map(ord, s)) % 1000))[1]
-    before = {k: M[k] for k in ("risk_per_trade_pct", "max_order_pct", "daily_loss_pct", "max_drawdown_pct")}
-    r = bt.tune(M, ["SMCI"], loader=loader)
-    check("self-tuning tests every allowed setting and records the outcome",
-          bt.TUNED_FILE.exists() and "valid_candidate" in r and "SMCI" in calls)
-    check("a candidate is adopted only if it also wins on the newest data",
-          (not r["adopted"]) or (r["valid_candidate"]["expectancy_r"] > r["valid_current"]["expectancy_r"]))
-    M2 = copy.deepcopy(M)
-    from .common import write_json
-    write_json(bt.TUNED_FILE, {"date": "2026-01-01T00:00", "settings": {"trail_r": 1.5, "risk_per_trade_pct": 0.5,
-                                                                        "partial_at_r": 7.0}})
-    bt.apply_tuned(M2)
-    check("tuning can only change trade-management settings, to allowed values",
-          M2["trail_r"] == 1.5 and M2["risk_per_trade_pct"] == M["risk_per_trade_pct"]
-          and M2["partial_at_r"] == M["partial_at_r"]
-          and {k: M[k] for k in before} == before)
-    check("self-tuning is due weekly", bt.tune_due() is True)
-    bt.TUNED_FILE.unlink(missing_ok=True)
-
-
-def synth_intraday(seed, days=60, plant=True):
-    """5-minute bars with a planted edge: a volume spike is usually followed by a rise."""
-    import random
-    rng, px, out = random.Random(seed), 50.0, []
-    for d in range(days):
-        boost = 0
-        for k in range(78):
-            o = px
-            drift = 0.0015 if boost > 0 else 0.0
-            c = o * math.exp(rng.gauss(drift, 0.002))
-            h, l = max(o, c) * (1 + abs(rng.gauss(0, .001))), min(o, c) * (1 - abs(rng.gauss(0, .001)))
-            v = 1000 * (1 + abs(rng.gauss(0, .3)))
-            boost = max(0, boost - 1)
-            if plant and rng.random() < 0.04 and k < 60:
-                v *= 6
-                boost = 8
-            out.append((o, h, l, c, v, f"2026-09-{d:02d}"))
-            px = c
-    return out
-
-
-SPIKE_STRATEGY = """import math
-PARAMS = {"n": 20, "mult": 4.0}
-def signals(bars):
-    out = []
-    for i in range(25, len(bars)):
-        avg = sum(b[4] for b in bars[i - 21:i - 1]) / 20
-        k = 0
-        while k < i and bars[i - k - 1][5] == bars[i][5]:
-            k += 1
-        if bars[i][4] > PARAMS["mult"] * avg and k < 65:
-            rng = sum(b[1] - b[2] for b in bars[i - 14:i]) / 14
-            out.append((i, 2 * rng, 3.0))
-    return out
-"""
-
-
-def strategy_tests(base):
-    import math as _m
-    from .common import write_json
-    from . import backtest as bt, evolve as ev, strategy as st
-    from .executor import Executor, LiveSignals
-    check("default strategy passes the safety check", st.validate(st.DEFAULT_FILE.read_text()) is None)
-    bad = {"import os": "import os\ndef signals(bars):\n    return []",
-           "open()": "def signals(bars):\n    open('x')\n    return []",
-           "dunder": "def signals(bars):\n    return ().__class__",
-           "getattr": "def signals(bars):\n    return getattr(bars, 'x')"}
-    check("unsafe strategy code is rejected (imports, files, dunders, getattr)",
-          all(st.validate(v) for v in bad.values()), str({k: st.validate(v) for k, v in bad.items()}))
-    data = {"AAA": synth_intraday(1), "BBB": synth_intraday(2)}
-    sigs = st.run_signals(st.DEFAULT_FILE.read_text(), data)
-    check("strategy runs in an isolated process and returns entries", isinstance(sigs.get("AAA"), list))
-    M = copy.deepcopy(base["management"])
-    eod = bt.simulate_entries([(10, 10.5, 9.9, 10, 1, "d1"), (10, 10.2, 9.95, 10.1, 1, "d1"),
-                               (10.1, 10.3, 10.0, 10.2, 1, "d1"), (12, 12, 12, 12, 1, "d2")],
-                              [(0, 1.0, 5.0)], M)
-    check("day trades are closed at the day's last price (no overnight)", eod and abs(eod[0][1] - 0.2) < 1e-9,
-          str(eod))
-
-    # evolution with a fake Claude: unsafe code, then a better idea, then a worse one
-    replies = iter([
-        "<idea>use os</idea><strategy>import os\ndef signals(bars):\n    return []</strategy>",
-        f"<idea>buy volume spikes</idea><strategy>{SPIKE_STRATEGY}</strategy>",
-        "<idea>never trade</idea><strategy>def signals(bars):\n    return []</strategy>"])
-    prompts = []
-    def fake_ask(cfg_, system, user):
-        prompts.append(user)
-        return next(replies)
-    cfgx = copy.deepcopy(base)
-    from . import universe as U
-    write_json(U.UNIVERSE_FILE, {"built": "2099-01-01T08:00", "symbols": [f"U{k}" for k in range(8)]})
-    check("evolution draws extra data from the dynamic universe (no fixed list)",
-          bt.basket() == [f"U{k}" for k in range(8)])
-    ev.HISTORY_FILE.unlink(missing_ok=True)
-    st.ACTIVE_FILE.unlink(missing_ok=True)
-    loader = lambda s: synth_intraday(sum(map(ord, s)) % 97)
-    r = ev.evolve(cfgx, ["AAA"], rounds=3, ask=fake_ask, loader=loader)
-    hist = ev._history()
-    check("evolution rejects unsafe code", hist[0]["adopted"] is False and "rejected" in hist[0].get("error", ""))
-    check("evolution adopts a version that wins on unseen data, as a CHALLENGER (not live yet)",
-          hist[1]["adopted"] is True and ev.CHALLENGER_FILE.exists() and "mult" in ev.CHALLENGER_FILE.read_text()
-          and not st.ACTIVE_FILE.exists(), str(hist[1])[-300:])
-    check("evolution rejects a worse version and keeps the better challenger",
-          hist[2]["adopted"] is False and "mult" in ev.CHALLENGER_FILE.read_text())
-    check("the challenger passed the robustness check (nudged parameters still profitable)",
-          "nudged PARAMS" in hist[1].get("robustness", ""))
-    fragile = SPIKE_STRATEGY.replace('"mult": 4.0', '"mult": 4.0, "k": 7').replace(
-        "if bars[i][4] > PARAMS[\"mult\"] * avg and k < 65:", "if bars[i][4] > PARAMS[\"mult\"] * avg and k < 65 and i % 10 == PARAMS[\"k\"]:")
-    data_f = {s_: synth_intraday(sum(map(ord, s_)) % 97) for s_ in ["AAA", "BBB", "CCC"]}
-    res_f = bt.evaluate_strategy(fragile, data_f, cfgx["management"])
-    okf, whyf = ev.robust(fragile, res_f, data_f, cfgx["management"])
-    check("a fragile strategy (depends on one exact parameter value) fails the robustness check", not okf, whyf)
-    meta = ev._challenger_meta()
-    ev.CHALLENGER_META.write_text(json.dumps({"created_day": "2026-09-30", "idea": "spikes"}))
-    fc = ev.forward_check(cfgx, ["AAA"], loader=lambda s_: synth_intraday(sum(map(ord, s_)) % 97))
-    check("champion/challenger: a challenger that also wins on later days is promoted to live",
-          fc["status"].startswith("PROMOTED") and st.ACTIVE_FILE.exists() and "mult" in st.ACTIVE_FILE.read_text()
-          and not ev.CHALLENGER_FILE.exists(), fc["status"])
-    st.ACTIVE_FILE.unlink(missing_ok=True)
-    ev.CHALLENGER_FILE.write_text("def signals(bars):\n    return [(i, 0.5, 2.0) for i in range(30, len(bars), 13)]\n")
-    ev.CHALLENGER_META.write_text(json.dumps({"created_day": "2026-09-30", "idea": "random"}))
-    fc2 = ev.forward_check(cfgx, ["AAA"], loader=lambda s_: synth_intraday(sum(map(ord, s_)) % 97))
-    check("a challenger that doesn't beat the live strategy on later days is discarded",
-          (fc2["status"].startswith("discarded") or fc2["status"].startswith("waiting")) and not st.ACTIVE_FILE.exists(),
-          fc2["status"])
-    ev.CHALLENGER_FILE.unlink(missing_ok=True); ev.CHALLENGER_META.unlink(missing_ok=True)
-    check("--code evolves every 3 hours; API once a day",
-          ev.evolve_due(hours=3) is False and ev.evolve_due(hours=0) is True)
-    check("each round sees earlier attempts (no repeating failed ideas)",
-          "buy volume spikes" in prompts[2] and "use os" in prompts[2])
-
-    # premarket bars must not shift the regular session (the bug that blocked all live trades)
-    import pandas as _pd
-    t_pre = _pd.Timestamp("2026-11-05 08:00", tz="America/New_York")
-    t_reg = _pd.Timestamp("2026-11-05 10:00", tz="America/New_York")
-    t_post = _pd.Timestamp("2026-11-05 17:00", tz="America/New_York")
-    check("session keys: premarket / regular / after-hours bars are separate sessions",
-          (bt.session_day(t_pre), bt.session_day(t_reg), bt.session_day(t_post))
-          == ("2026-11-05 pre", "2026-11-05", "2026-11-05 post"))
-    reg = synth_intraday(11, days=2, plant=False)
-    day2 = [b for b in reg if b[5] == reg[-1][5]][:30]
-    k_spike = 20
-    day2[k_spike] = day2[k_spike][:4] + (day2[k_spike][4] * 50, day2[k_spike][5])
-    prem = [(b[0], b[1], b[2], b[3], b[4] * 0.2, day2[0][5] + " pre") for b in reg[:66]]   # 5.5 h premarket
-    old_style = [b for b in reg if b[5] != reg[-1][5]] + [b[:5] + (day2[0][5],) for b in prem] + day2
-    new_style = [b for b in reg if b[5] != reg[-1][5]] + prem + day2
-    hit = lambda bars_: any(i == len(bars_) - 30 + k_spike for i, _, _ in st.run_signals(SPIKE_STRATEGY, {"X": bars_})["X"])
-    check("with premarket bars in the same 'day', a 10:10 am signal was blocked (old bug reproduced)", not hit(old_style))
-    check("with separate session keys, the same 10:10 am signal fires (fixed)", hit(new_style))
-
-    # live auto mode
-    from . import placement as plm
-    bars = synth_intraday(5, days=3, plant=False)[:78 * 2 + 42]        # "now" = mid-morning of day 3
-    k = len(bars) - 2
-    bars[k] = bars[k][:4] + (bars[k][4] * 50, bars[k][5])                     # spike on last done bar
-    PX = bars[-1][3]
-    feed = {"bars": bars}
-
-    def make(veto=False, mode="market", px=None):
-        cfg = copy.deepcopy(base); cfg["tickers"] = ["AAA"]; cfg["sessions"] = ["regular"]
-        cfg["advanced"].update(buy_cooldown_seconds=0, exit_cooldown_seconds=0)
-        from .common import PAPER_FILE, PLAN_FILE, STATE_FILE, MANAGED_FILE, PEAK_FILE, JOURNAL
-        for f in (PAPER_FILE, PLAN_FILE, STATE_FILE, MANAGED_FILE, PEAK_FILE, JOURNAL):
-            f.unlink(missing_ok=True)
-        if veto:
-            P.save(P.check({"stocks": [{"ticker": "AAA", "stance": "exit", "stop_loss": PX * 0.95,
-                                        "reason": "bad news"}]}, {"AAA": PX}, cfg["limits"], ["AAA"]), "t")
-        prices = Prices({"AAA": px or PX})
-        b = PaperBroker(cfg["paper_cash"], prices)
-        e = Executor(cfg, b, auto=True, signals=LiveSignals(loader=lambda s: feed["bars"], refresh_seconds=0,
-                                                            mode=mode))
-        e.near_close = lambda: False
-        return cfg, b, e, prices
-    st.ACTIVE_FILE.write_text(SPIKE_STRATEGY)
-    cfg, b, e, _ = make(mode="market")
-    e.tick("regular")
-    m_ = e.managed.get("AAA")
-    check("market mode: buys on a fresh strategy signal, with its stop and target",
-          "AAA" in b.positions() and m_ and m_["initial_stop"] < PX < m_.get("tp", 0))
-    n = b.positions()["AAA"].qty
-    e.tick("regular")
-    check("a signal is used only once", b.positions()["AAA"].qty == n)
-    e.near_close = lambda: True
-    e.tick("regular")
-    check("auto mode sells everything before the close", "AAA" not in b.positions())
-    cfg, b, e, _ = make(veto=True, mode="market")
-    e.tick("regular")
-    check("Claude's news check (exit) vetoes strategy buys", "AAA" not in b.positions())
-
-    # small wins + low losses: target cap, time stop, market regime, first live trades
-    cfg, b, e, _ = make(mode="market")
-    e.live.regime = lambda: {"risk_off": False, "why": "test"}
-    e.tick("regular")
-    m_ = e.managed.get("AAA")
-    rr = (m_["tp"] - m_["entry"]) / (m_["entry"] - m_["initial_stop"]) if m_ else 99
-    tick_err = (0.0001 if PX < 1 else 0.01) * 2 / max(1e-9, (m_["entry"] - m_["initial_stop"]) if m_ else 1)
-    check("take-profit capped at 1.5R (favor small, frequent wins)", m_ and rr <= 1.5 + tick_err + 1e-9,
-          f"{rr:.2f}R")
-    m_["opened"] -= 31 * 60; e._save()
-    e.tick("regular")
-    check("time stop: a trade going nowhere for 30 minutes is closed", "AAA" not in b.positions())
-    from . import activity as _act0
-    from .common import write_json as _wj0
-    _wj0(_act0.ACTIVITY_FILE, {"level": 0, "evaluated": "2099-01-01"})
-    cfg, b, e, _ = make(mode="market")
-    e.live.regime = lambda: {"risk_off": True, "why": "SPY below VWAP and open"}
-    e.tick("regular")
-    check("strict level + market risk-off (SPY below VWAP and open) => no new longs", "AAA" not in b.positions())
-    _act0.ACTIVITY_FILE.unlink(missing_ok=True)                      # back to level 1 (normal)
-    def uncapped(cfg_):
-        cfg_["management"]["risk_per_trade_pct"] = 0.0025
-        for k_ in ("max_order_pct", "max_position_pct", "max_total_pct"):
-            cfg_["management"][k_] = None                         # let risk sizing decide, not the caps
-        cfg_["limits"].update(max_order_usd=10**7, max_position_usd=10**7, max_total_usd=10**7)
-    cfg, b, e, _ = make(mode="market")
-    uncapped(cfg)
-    e.live.regime = lambda: {"risk_off": False, "why": "t"}
-    e.tick("regular")
-    q_norm = b.positions().get("AAA").qty if "AAA" in b.positions() else 0
-    cfg, b, e, _ = make(mode="market")
-    uncapped(cfg)
-    e.live.regime = lambda: {"risk_off": True, "why": "SPY below VWAP and open"}
-    e.tick("regular")
-    q_half = b.positions().get("AAA").qty if "AAA" in b.positions() else 0
-    check("normal level + red market => still trades, at about half the size (brake, not a wall)",
-          q_half > 0 and q_half <= q_norm * 0.5 + 1, f"normal {q_norm}, red market {q_half}")
-    import trader.common as _cm
-    cfg, b, e, _ = make(mode="market")
-    e.live.regime = lambda: {"risk_off": False, "why": "test"}
-    old_mode, _cm.MODE = _cm.MODE, "live"
-    try:
-        e.tick("regular")
-    finally:
-        _cm.MODE = old_mode
-    check("first live trades are 1 share until real fills are confirmed",
-          "AAA" in b.positions() and b.positions()["AAA"].qty == 1)
-    from .brokers import Result as _Res
-    b.place_order = lambda *a_, **k_: _Res(False, message="rejected by broker (test)")
-    e.near_close = lambda: True
-    old_mode, _cm.MODE = _cm.MODE, "live"
-    try:
-        e.tick("regular")
-    finally:
-        _cm.MODE = old_mode
-    check("live: a rejected order stops new buys for the day (exits keep retrying)",
-          e.risk.state.get("buys_halted") is True)
-    cfg, b, e, _ = make(mode="market")
-    cfg["tickers"] = ["AAA", "BBB", "CCC"]
-    old_mode, _cm.MODE = _cm.MODE, "live"
-    try:
-        b.place_order = lambda *a_, **k_: _Res(False, message="symbol not tradable (test)")
-        e._order("AAA", "buy", 1, PX, "test", "regular")
-        one = (cfg["tickers"] == ["BBB", "CCC"], e.risk.state.get("buys_halted"))
-        e._order("BBB", "buy", 1, PX, "test", "regular")
-        two = e.risk.state.get("buys_halted")
-    finally:
-        _cm.MODE = old_mode
-    check("one stock refused by the broker: only that stock is dropped, the others keep trading",
-          one == (True, None) or one == (True, False), str(one))
-    check("two different stocks refused: buying halts for the day (systemic problem)", two is True)
-    cfg, b, e, _ = make(mode="market")
-    e.live.regime = lambda: {"risk_off": False, "why": "test"}
-    cfg["sessions"] = ["regular", "overnight"]
-    b.place_order = lambda *a_, **k_: _Res(False, message="not eligible for 24 hour market (test)")
-    old_mode, _cm.MODE = _cm.MODE, "live"
-    try:
-        e.tick("overnight")
-    finally:
-        _cm.MODE = old_mode
-    check("live: overnight order rejected => only the overnight session is dropped",
-          cfg["sessions"] == ["regular"] and not e.risk.state.get("buys_halted"))
-
-    # autopilot: Claude's generic plan stop never overrides the strategy's safe stop
-    cfg, b, e, prices = make(mode="market")
-    e.live.regime = lambda: {"risk_off": False, "why": "test"}
-    e.tick("regular")
-    m_ = e.managed["AAA"]
-    mid = round_px((m_["initial_stop"] + PX) / 2)                       # between safe stop and price
-    P.save(P.check({"stocks": [{"ticker": "AAA", "stance": "hold", "stop_loss": round_px(PX * 0.985),
-                                "reason": "generic"}]}, {"AAA": PX}, cfg["limits"], ["AAA"]), "t")
-    prices.px["AAA"] = mid if mid < PX * 0.985 else round_px(PX * 0.98)
-    held_before = b.positions()["AAA"].qty
-    e.tick("regular")
-    check("autopilot: Claude's hourly plan stop doesn't kick out a strategy trade (only the safe stop counts)",
-          "AAA" in b.positions() and b.positions()["AAA"].qty == held_before
-          if prices.px["AAA"] > m_["initial_stop"] else True)
-
-    # position never more than 5% of the stock's typical 5-minute dollar volume
-    cfg, b, e, _ = make(mode="market")
-    e.live.regime = lambda: {"risk_off": False, "why": "t"}
-    for k_ in ("max_order_pct", "max_position_pct", "max_total_pct"):
-        cfg["management"][k_] = None
-    cfg["limits"].update(max_order_usd=10**7, max_position_usd=10**7, max_total_usd=10**7)
-    cfg["management"]["risk_per_trade_pct"] = 1.0
-    e.live.dollar_volume_5m = lambda t_: 2000.0                    # a very thin stock
-    e.tick("regular")
-    pos_usd = b.positions()["AAA"].qty * PX if "AAA" in b.positions() else 0
-    check("thin stock: position capped at 5% of its average 5-minute dollar volume",
-          pos_usd <= 0.05 * 2000 + PX, f"${pos_usd:.0f}")
-
-    # activity controller: more trades when quiet, more selective when losing
-    from . import activity as act
-    act.ACTIVITY_FILE.unlink(missing_ok=True)
-    check("autopilot starts at level 1 (normal): watches 12 stocks, 60-minute reclaim window",
-          act.level() == 1 and act.settings()["max_symbols"] == 12 and act.settings()["placement"]["valid_bars"] == 12)
-    lv = act.evaluate("2099-01-02", losing=False)
-    check("a session with no trades => one level more active", lv == 2)
-    check("evaluated once per day (no double steps)", act.evaluate("2099-01-02", losing=False) == 2)
-    lv = act.evaluate("2099-01-03", losing=True)
-    check("recent trades losing => one level more selective", lv == 1)
-    act.evaluate("2099-01-04", losing=True)
-    check("never below strict (level 0)", act.evaluate("2099-01-05", losing=True) == 0)
-    from .common import write_json as _wj
-    _wj(act.ACTIVITY_FILE, {"level": 2, "evaluated": "2099-01-05"})
-    cfg, b, e, _ = make(mode="reclaim")
-    e.live.dynamic = True
-    e.live.regime = lambda: {"risk_off": False, "why": "test"}
-    e.tick("regular")
-    m_ = e.managed.get("AAA")
-    from . import placement as _pl
-    lv_hazard = [x for x in _pl.obvious_levels(bars[:-1], 36) if m_ and m_["initial_stop"] <= x < m_["initial_stop"] + 0.2 * _pl.atr(bars[:-1])]
-    check("active level: enters on the signal at once (no waiting)", "AAA" in b.positions())
-    check("...but the stop still sits clear below obvious levels (never just under one)",
-          m_ is not None and not lv_hazard, str(lv_hazard))
-    act.ACTIVITY_FILE.unlink(missing_ok=True)
-
-    # reclaim mode: signal -> wait; stop run below the level that closes back above -> buy
-    cfg, b, e, prices = make(mode="reclaim")
-    e.tick("regular")
-    check("reclaim mode: a signal alone doesn't buy (waits for a failed stop run)", "AAA" not in b.positions())
-    su = e.live.setups.get("AAA")
-    check("reclaim mode: setup placed at an obvious level below the price", su and su["plc"]["level"] < PX)
-    lvl, a = su["plc"]["level"], su["plc"]["atr"]
-    day = bars[-1][5]
-    sweep = (lvl + 0.2 * a, lvl + 0.3 * a, lvl - 0.6 * a, lvl + 0.15 * a, 2000, day)   # dips below, closes above
-    feed["bars"] = bars[:-1] + [bars[-1], sweep, (lvl + 0.15 * a,) * 4 + (1000, day)]
-    prices.px["AAA"] = round_px(lvl + 0.15 * a)
-    e.tick("regular")
-    m_ = e.managed.get("AAA")
-    check("after the stop run fails, it buys with the stop BELOW the sweep low (out of reach)",
-          "AAA" in b.positions() and m_ and m_["initial_stop"] < lvl - 0.6 * a, str(m_)[:160])
-    rs_ = plm.round_step(lvl)
-    check("...and the stop is not just under a round number or obvious level",
-          m_ and all(not (m_["initial_stop"] <= x < m_["initial_stop"] + 0.25 * a * 0.99)
-                     for x in plm.obvious_levels(bars, 36)) and
-          (math.ceil(m_["initial_stop"] / rs_) * rs_ - m_["initial_stop"]) >= 0.25 * a * 0.99)
-
-    cfg, b, e, prices = make(mode="reclaim")
-    feed["bars"] = bars
-    e.tick("regular")
-    breakdown = [(lvl - 0.2 * a, lvl - 0.1 * a, lvl - 0.9 * a, lvl - 0.8 * a, 3000, day)] * 8
-    feed["bars"] = bars[:-1] + [bars[-1]] + breakdown + [breakdown[0]]
-    prices.px["AAA"] = round_px(lvl - 0.8 * a)
-    e.tick("regular")
-    check("no reclaim (real breakdown) => no trade; the setup expires (missed, by design)",
-          "AAA" not in b.positions() and "AAA" not in e.live.setups)
-
-    # Claude's stops are moved off obvious levels / round numbers (never closer)
-    from . import analyst as an
-    hb = synth_intraday(9, days=3, plant=False)
-    px_ = hb[-1][3]
-    lv = max(x for x in plm.obvious_levels(hb, 36) if x < px_ * 0.97)   # >= 2% below: a valid stop zone
-    plans = P.check({"stocks": [{"ticker": "AAA", "stance": "hold", "stop_loss": round_px(lv - 0.01),
-                                 "reason": "t"}]}, {"AAA": px_}, base["limits"], ["AAA"])
-    old = plans["AAA"].stop_loss
-    an.harden_stops(plans, {"AAA": px_}, base, 1.5, loader=lambda s: hb)
-    check("Claude's stop just under an obvious level is moved further down (never up)",
-          plans["AAA"].stop_loss < old, f"{old} -> {plans['AAA'].stop_loss}")
-
-    # weekly comparison of entry methods on (synthetic) intraday data
-    Mx = copy.deepcopy(base["management"])
-    tp_ = bt.tune_placement(Mx, ["AAA"], loader=lambda s: synth_intraday(sum(map(ord, s)) % 50))
-    check("self-tuning compares entry methods on unseen data before switching",
-          set(tp_.get("valid", {})) == {"reclaim", "limit", "market"})
-    bt.TUNED_FILE.unlink(missing_ok=True)
-    st.ACTIVE_FILE.unlink(missing_ok=True)
-    ev.HISTORY_FILE.unlink(missing_ok=True)
-
-
-def usage_tests(base):
-    from . import usage, evolve as ev
-    cfg = copy.deepcopy(base); cfg["analyst"]["engine"] = "claude_code"
-    usage.USAGE_FILE.unlink(missing_ok=True)
-    b = usage.budget(cfg)
-    check("prepaid Pro: default budget $15/day subscription-equivalent", b == 15.0)
-    usage.record(b * 0.65)
-    check("at 60% of budget: evolution pauses, reviews and live checks continue",
-          not usage.allowed("evolve", cfg)[0] and usage.allowed("review", cfg)[0] and usage.allowed("plan", cfg)[0])
-    usage.record(b * 0.25)
-    check("at 85%: reviews pause too; live checks slow to every 2 hours",
-          not usage.allowed("review", cfg)[0] and usage.allowed("plan", cfg)[0]
-          and usage.plan_interval_minutes(cfg, "regular") == 2 * float(cfg["analyst"].get("every_minutes", 60)))
-    usage.record(b * 0.2)
-    check("at 100%: live checks pause too (stops and exits never depend on Claude)",
-          not usage.allowed("plan", cfg)[0])
-    usage.USAGE_FILE.unlink(missing_ok=True)
-    check("overnight live checks every 3 hours with --code", usage.plan_interval_minutes(cfg, "overnight") == 180)
-    usage.limit_hit("Claude usage limit reached. Your limit will reset at 5pm.")
-    check("usage limit reported => Claude pauses (backoff) instead of retrying",
-          not usage.allowed("plan", cfg)[0] and "backoff" in usage.allowed("plan", cfg)[1])
-    usage.USAGE_FILE.unlink(missing_ok=True)
-    capi = copy.deepcopy(base); capi["analyst"]["engine"] = "api"
-    check("API default budget is $2/day of real money", usage.budget(capi) == 2.0)
-    m0 = {"trades": 50, "expectancy_r": 0.10, "max_dd_r": 5.0}
-    new = {"train": {"expectancy_r": 0.1}, "valid": {"trades": 50, "expectancy_r": 0.115, "max_dd_r": 5.0}}
-    # profit-funded learning
-    import os as _os
-    live_j = usage.DATA.parent / "live" / "journal.jsonl"
-    paper_j = usage.DATA.parent / "paper" / "journal.jsonl"
-    for f in (live_j, usage.TOTALS_FILE, usage.USAGE_FILE):
-        f.unlink(missing_ok=True)
-    paper_j.parent.mkdir(parents=True, exist_ok=True)
-    with open(paper_j, "a") as f:
-        f.write(json.dumps({"event": "TRADE closed", "trade": "p1", "ticker": "X", "pnl": 500.0}) + "\n")
-    check("paper profits never fund real token spending", usage.profit_pool(cfg)["available"] == 0)
-    usage.record(b * 1.2)                                          # subscription budget used up
-    had_key = _os.environ.get("ANTHROPIC_API_KEY")
-    _os.environ["ANTHROPIC_API_KEY"] = "sk-test"
-    check("no profit yet: when the subscription budget is used up, Claude pauses (no API spend)",
-          usage.route("plan", cfg)[0] is None)
-    live_j.parent.mkdir(parents=True, exist_ok=True)
-    with open(live_j, "w") as f:
-        f.write(json.dumps({"event": "TRADE closed", "trade": "l1", "ticker": "X", "pnl": 30.0}) + "\n")
-    pool = usage.profit_pool(cfg)
-    check("50% of realized live profit becomes the token pool, spread over ~3 days",
-          pool["available"] == 15.0 and pool["daily_cap"] == 5.0, str(pool))
-    eng, why = usage.route("plan", cfg)
-    check("with profits: subscription used up => switches to the API, paid from profits", eng == "api", why)
-    usage.record(4.9, "api")
-    check("profit-funded API spending stops at the day's share of the pool",
-          usage.route("plan", cfg)[0] is None)
-    check("all API spending is counted against profit (net = profit - tokens)",
-          usage.profit_pool(cfg)["net"] == round(30.0 - 4.9, 2) and usage.profit_pool(cfg)["available"] == round(15 - 4.9, 2))
-    capi2 = copy.deepcopy(base); capi2["analyst"]["engine"] = "api"
-    check("API mode: the daily budget grows with profit", usage.budget(capi2) > 2.0)
-    check("more profit => evolution learns on more stocks", usage.extra_capacity(cfg) > 0)
-    if had_key is None:
-        _os.environ.pop("ANTHROPIC_API_KEY", None)
-    else:
-        _os.environ["ANTHROPIC_API_KEY"] = had_key
-    for f in (live_j, usage.TOTALS_FILE, usage.USAGE_FILE, paper_j):
-        f.unlink(missing_ok=True)
-    # expenses vs profit, and low API credit
-    for f in (live_j, usage.TOTALS_FILE, usage.USAGE_FILE):
-        f.unlink(missing_ok=True)
-    e0 = usage.expenses(cfg)
-    check("expenses: Pro spread per day (~$0.56) + API tokens; goal not met without profit",
-          0.5 < e0["subscription"] < 0.6 and not e0["covered"], str(e0))
-    usage.record(0.30, "api")
-    live_j.parent.mkdir(parents=True, exist_ok=True)
-    with open(live_j, "w") as f:
-        f.write(json.dumps({"event": "TRADE closed", "trade": "l2", "ticker": "X", "pnl": 2.0}) + "\n")
-    e1 = usage.expenses(cfg)
-    check("goal met when live profit >= API tokens + subscription", e1["covered"] and e1["net"] > 0, str(e1))
-    from . import analyst as _an
-    real_call = _an._api_call
-    _an._api_call = lambda *a_: (_ for _ in ()).throw(RuntimeError("Your credit balance is too low"))
-    try:
-        _an._ask_api(cfg, "s", "u")
-    except RuntimeError:
-        pass
-    finally:
-        _an._api_call = real_call
-    check("API credit too low => Claude pauses (backoff) instead of retrying",
-          "backoff" in usage.allowed("plan", cfg)[1])
-    # Claude Code limit -> API backup for explanations only, capped, back to Claude Code after the reset
-    for f in (usage.USAGE_FILE,):
-        f.unlink(missing_ok=True)
-    _os.environ["ANTHROPIC_API_KEY"] = "sk-test"
-    usage.limit_hit("You've hit your 5-hour limit")
-    e_exp, w_exp = usage.route("explain", cfg)
-    e_plan, _ = usage.route("plan", cfg)
-    check("Claude Code limit reached: explanations switch to the API backup (plans don't)",
-          e_exp == "api" and "backup" in w_exp and e_plan is None, f"{e_exp} {w_exp} / {e_plan}")
-    usage.record(1.05, "api")
-    check("API backup stops at its daily cap ($1)", usage.route("explain", cfg)[0] is None)
-    d_ = usage._state(); d_["backoff_until"] = None; d_["api_spent"] = 0.0
-    from .common import write_json as _wjb
-    _wjb(usage.USAGE_FILE, d_)
-    check("after the limit resets: back to Claude Code", usage.route("explain", cfg)[0] == "claude_code")
-    from . import analyst as _anb
-    seen_b = {}
-    real_api_call = _anb._api_call
-    _anb._api_call = lambda c_, s_, u_, search=True, max_tokens=None: (seen_b.update(search=search),
-                                                       (_ for _ in ()).throw(RuntimeError("stop")))[1]
-    try:
-        _anb._ask_api(cfg, "s", "u", search=False)
-    except RuntimeError:
-        pass
-    finally:
-        _anb._api_call = real_api_call
-    check("explanations on the API run without web search (cents, not dimes)", seen_b.get("search") is False)
-    usage.USAGE_FILE.unlink(missing_ok=True)
-    for f in (live_j, usage.TOTALS_FILE, usage.USAGE_FILE):
-        f.unlink(missing_ok=True)
-    check("repeated tries on the same data need a bigger improvement to be adopted",
-          ev._better(new, {"valid": m0}, tries=0) and not ev._better(new, {"valid": m0}, tries=3))
-
-
-def improvement_tests(base):
-    from . import scanner, learning, plan as P_
-    from .common import SYMBOL_FILE, write_json
-    cfg = copy.deepcopy(base)
-    cfg["limits"]["max_order_usd"] = 10**6
-    edge = {"GOOD": synth_intraday(3, plant=True), "FLAT": synth_intraday(4, plant=False)}
-    big_vol = lambda bars: [b[:4] + (b[4] * 1000, b[5]) for b in bars]          # make them liquid
-    loader = lambda s_: big_vol(edge.get(s_, []))
-    from . import strategy as st
-    st.ACTIVE_FILE.write_text(SPIKE_STRATEGY)
-    rows = scanner.rank(cfg, loader=loader, watchlist=["FLAT", "GOOD"])
-    check("scanner ranks the stock where the strategy works best first", rows and rows[0]["symbol"] == "GOOD",
-          str(rows)[:200])
-    write_json(SYMBOL_FILE, {"symbol": "FLAT"})
-    res = scanner.pick(cfg, holding=True, loader=loader, watchlist=["FLAT", "GOOD"])
-    check("scanner never switches stocks while a position is open", res["changed"] is False)
-    res = scanner.pick(cfg, holding=False, loader=loader, watchlist=["FLAT", "GOOD"])
-    check("scanner switches to the best stock before the open when flat", res["changed"] and res["symbol"] == "GOOD")
-    st.ACTIVE_FILE.unlink(missing_ok=True)
-    v = P_.check({"stocks": [{"ticker": "AAA", "stance": "buy", "entry_below": 10, "target_usd": 100,
-                              "stop_loss": 9.5, "take_profit": 11.5, "reason": "x", "event_risk": True}]},
-                 {"AAA": 10.0}, base["limits"], ["AAA"])
-    check("earnings/major news within a day: buy becomes hold, flagged for the strategy veto",
-          v["AAA"].stance == "hold" and v["AAA"].event_risk is True)
-    live_j = learning.DATA.parent / "live" / "journal.jsonl"
-    live_j.parent.mkdir(parents=True, exist_ok=True)
-    with open(live_j, "w") as f:
-        for x in (0.03, 0.05, 0.08, 0.04, 0.06):
-            f.write(json.dumps({"event": "slippage", "slippage_r": x}) + "\n")
-    check("backtests use real measured costs once 5 live fills exist (2x median entry slippage)",
-          abs(learning.measured_cost_r() - 0.10) < 1e-9, str(learning.measured_cost_r()))
-    live_j.unlink(missing_ok=True)
-    check("until then the default cost (0.05R per trade) is used", learning.measured_cost_r() == 0.05)
-
-
 def tradable_tests(base):
-    from . import __main__ as M
-    from .brokers import Position
+    """The universe lists."""
     cfg = copy.deepcopy(base)
-    class B:
-        quote_info = {}
-        def __init__(self, px, spread=None, fail=False): self.px, self.sp, self.fail = px, spread, fail
-        def quotes(self, t): return {} if self.px is None else {t[0]: self.px}
-        def spread_pct(self, t): return self.sp
-        def order_args_preview(self, *a):
-            if self.fail: raise RuntimeError("order format not confirmed")
-            return {}
-    import trader.common as _c
-    real = _c.current_session
-    _c.current_session = lambda at=None: "regular"
-    try:
-        r = [M._tradable(B(30.0), "X", cfg)[0], M._tradable(B(None), "X", cfg)[0],
-             M._tradable(B(30.0, spread=0.02), "X", cfg)[0],
-             M._tradable(B(cfg["limits"]["max_order_usd"] * 2), "X", cfg)[0],
-             M._tradable(B(30.0, fail=True), "X", cfg)[0]]
-    finally:
-        _c.current_session = real
-    check("live stock check: passes a normal stock; rejects no price, wide spread, unaffordable, bad order format",
-          r == [True, False, False, False, False], str(r))
-    class BX(B):                                   # outside regular hours: quote dropped as stale
-        def __init__(self, last, age_min, spread):
-            super().__init__(None, spread)
-            self.quote_info = {"X": {"price": last, "age_seconds": age_min * 60, "field": "last_trade_price"}}
-    _c.current_session = lambda at=None: "afterhours"
-    try:
-        rx = [M._tradable(BX(32.7, 5, 0.099), "X", cfg),      # LIFE-like: 9.9% spread
-              M._tradable(BX(12.6, 87, 0.01), "X", cfg),      # ERAS-like: last trade 87 min ago
-              M._tradable(BX(68.7, 3, 0.0015), "X", cfg)]     # CRCL-like: fine
-    finally:
-        _c.current_session = real
-    check("outside regular hours: wide spreads (9.9%) and stale quotes (87 min) are rejected; normal stocks pass",
-          [x[0] for x in rx] == [False, False, True], str(rx))
-    from . import scanner
-    from . import backtest as _bt
-    _bt.NO_DATA_FILE.unlink(missing_ok=True)
-    _bt._mark_no_data("OLDTICKER")
-    check("a symbol with no price data (renamed/delisted) is remembered and skipped for a week",
-          "OLDTICKER" in _bt.skipped_symbols()
-          and "OLDTICKER" not in scanner.candidates(cfg, loader=lambda s_: [], extra=["OLDTICKER"]))
-    _bt.NO_DATA_FILE.unlink(missing_ok=True)
     from . import universe as U
     U.UNIVERSE_FILE.unlink(missing_ok=True)
     screens = {"most_actives": [{"symbol": "AAA", "quoteType": "EQUITY", "market": "us_market"},
@@ -1293,55 +345,14 @@ def tradable_tests(base):
     try:
         check("today's universe is reused all day (New York date, also after 7 pm ET)",
               U.today_universe(cfgU) == syms)
-        cands = scanner.candidates(cfgU, loader=lambda s_: [], extra=["SMCI"])
     finally:
         U.build = real_build
-    check("candidates = today's dynamic universe + stocks already traded (no hand-made list)",
-          cands == syms + ["SMCI"], str(cands))
-    import trader.scanner as _sc
-    check("no fixed symbol lists remain in the scanner",
-          not any(hasattr(_sc, n) for n in ("WATCHLIST", "DEFAULT_LIQUID", "REAL_ESTATE")))
     U.UNIVERSE_FILE.unlink(missing_ok=True)
 
 
 def engine_tests(base):
-    """`go` without --code must never touch the Claude Pro subscription."""
-    import subprocess, types
-    from . import __main__ as M, analyst, usage
-    seen = {}
-    class P:
-        pid = 1
-        def __init__(self, args, **kw): seen["args"] = args
-        def poll(self): return None
-    real_popen, real_rip = subprocess.Popen, M.run_in_progress
-    _old_wait = os.environ.get("TRADER_START_WAIT")
-    os.environ["TRADER_START_WAIT"] = "1"          # (r75) fake process never reports: don't wait 3 min each
-    subprocess.Popen = P
-    calls = {"n": 0}
-    M.run_in_progress = lambda: (calls.__setitem__("n", calls["n"] + 1) or calls["n"] > 1)
-    os.environ["ANTHROPIC_API_KEY"] = os.environ.get("ANTHROPIC_API_KEY") or "sk-test"
-    try:
-        import io, contextlib
-        with contextlib.redirect_stdout(io.StringIO()):
-            M.cmd_start(True, code=False, auto=True)
-    finally:
-        subprocess.Popen, M.run_in_progress = real_popen, real_rip
-    a = seen.get("args", [])
-    check("`go` (API) starts the background trader with --api explicitly (config can't switch it)",
-          "--api" in a and "--code" not in a, str(a[3:]))
-    # r70: no options needed - live, Claude Code first, API backup
-    seen.clear()
-    calls["n"] = 0
-    subprocess.Popen = P
-    M.run_in_progress = lambda: (calls.__setitem__("n", calls["n"] + 1) or calls["n"] > 1)
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            M.cmd_start(True, auto=True)
-    finally:
-        subprocess.Popen, M.run_in_progress = real_popen, real_rip
-    a2 = seen.get("args", [])
-    check("default start: the background trader runs live with Claude Code first (no options given)",
-          "--live" in a2 and "--code" in a2 and "--api" not in a2, str(a2[3:]))
+    """`start` / `restart` and the version warning."""
+    from . import __main__ as M
     _rh_, _hba_ = M.health, M.heartbeat_age
     try:
         M.health, M.heartbeat_age = (lambda: "running"), (lambda: (5.0, {"version": "2000.01.01-r1"}))
@@ -1356,10 +367,6 @@ def engine_tests(base):
         M.health, M.heartbeat_age = _rh_, _hba_
     check("(r75) status flags a running trader still on an older version (restart needed)",
           rv_old == "2000.01.01-r1" and rv_same is None and rv_stopped is None, f"{rv_old} {rv_same} {rv_stopped}")
-    if _old_wait is None:
-        os.environ.pop("TRADER_START_WAIT", None)
-    else:
-        os.environ["TRADER_START_WAIT"] = _old_wait
     import sys as _sys
     real_go, real_argv, real_mode = M.cmd_go, list(_sys.argv), os.environ.get("TRADER_MODE")
     went = []
@@ -1397,72 +404,6 @@ def engine_tests(base):
         M.run_in_progress = _rip
     check("(r76) `start` when a trader is already running refuses and points to `restart`",
           "already running" in start_msg and "restart" in start_msg, start_msg[:120])
-    cfg = copy.deepcopy(base); cfg["analyst"]["engine"] = "api"
-    usage.USAGE_FILE.unlink(missing_ok=True)
-    used = []
-    real_cc, real_api = analyst._ask_claude_code, analyst._ask_api
-    analyst._ask_claude_code = lambda *x, **k: used.append("subscription") or "<plan>{}</plan>"
-    analyst._ask_api = lambda *x, **k: used.append("api") or "<plan>{}</plan>"
-    try:
-        for task in ("plan", "review", "evolve"):
-            analyst.ask(cfg, "s", "u", task)
-        usage.record(100.0, "api")                        # API budget used up
-        try:
-            analyst.ask(cfg, "s", "u", "plan")
-        except RuntimeError:
-            used.append("paused")
-    finally:
-        analyst._ask_claude_code, analyst._ask_api = real_cc, real_api
-        usage.USAGE_FILE.unlink(missing_ok=True)
-    check("API mode: every Claude call (plans, reviews, evolution) uses the API; when its budget is used up, "
-          "it pauses instead of falling back to the subscription",
-          used == ["api", "api", "api", "paused"], str(used))
-
-
-    # r70: any Claude Code failure falls back to the Claude API (within the daily backup cap)
-    from . import analyst as _an70, usage as _us70
-    cfg70 = copy.deepcopy(base)
-    cfg70["analyst"]["engine"] = "claude_code"
-    _us70.USAGE_FILE.unlink(missing_ok=True)
-    rc, ra = _an70._ask_claude_code, _an70._ask_api
-    _an70._ask_claude_code = lambda *x, **k: (_ for _ in ()).throw(RuntimeError("claude CLI crashed"))
-    _an70._ask_api = lambda *x, **k: "<explain>api</explain>"
-    try:
-        got = _an70.ask(cfg70, "s", "u", "explain")
-        d70 = _us70._state()
-        d70["api_spent"] = 5.0
-        from .common import write_json as _wj70
-        _wj70(_us70.USAGE_FILE, d70)
-        try:
-            _an70.ask(cfg70, "s", "u", "explain")
-            capped = False
-        except RuntimeError:
-            capped = True
-    finally:
-        _an70._ask_claude_code, _an70._ask_api = rc, ra
-        _us70.USAGE_FILE.unlink(missing_ok=True)
-    check("Claude Code fails -> the Claude API answers instead (backup); not beyond the daily backup cap",
-          got == "<explain>api</explain>" and capped, f"{got} {capped}")
-
-def shadow_tests(base):
-    from . import shadow, strategy as st
-    shadow.SHADOW_FILE.unlink(missing_ok=True)
-    st.ACTIVE_FILE.write_text(SPIKE_STRATEGY)
-    cfg = copy.deepcopy(base)
-    data = {f"S{k}": synth_intraday(40 + k, days=5) for k in range(6)}
-    day = data["S0"][-1][5]
-    try:
-        sm = shadow.run_day(cfg, day, list(data), loader=lambda s_: data[s_])
-    finally:
-        st.ACTIVE_FILE.unlink(missing_ok=True)
-    check("shadow learning replays today's session on the whole universe (no money involved)",
-          sm["stocks"] == 6 and sm["signals"] > 0 and sm["trades"] > 0, str(sm))
-    check("shadow trades are recorded and summarized for reviews",
-          len(shadow.recent()) == sm["trades"] and "shadow trades" in shadow.summary_text())
-    from . import learning
-    check("a day with shadow trades but no real ones still triggers a review (keeps learning)",
-          learning.review_due() is True)
-    shadow.SHADOW_FILE.unlink(missing_ok=True)
 
 
 def login_tests(base):
@@ -1807,34 +748,6 @@ def robinhood_list_tests(base):
     U.UNIVERSE_FILE.unlink(missing_ok=True)
     cfgl = copy.deepcopy(cfgday); cfgl["management"]["robinhood_lists"] = ["Swing"]
     check("optionally only the lists you name", U.from_robinhood(cfgl, b)[0] == ["BBB", "CCC"])
-
-
-def per_stock_tests(base):
-    from .risk import Risk
-    from . import plan as P_, analyst
-    L = dict(base["limits"]); L["max_trades_per_day"] = 10
-    M = dict(base["management"])
-    r = Risk(L, dict(base["advanced"], buy_cooldown_seconds=0), M)
-    r.state = {"day": "x", "trades": 0, "buys_halted": False}
-    for _ in range(3):
-        r.record("AAA")
-    check("max 3 trades per stock per day (no churning one name)", not r.may_buy("AAA", 15) and r.may_buy("BBB", 15))
-    check("account trade cap scales with stocks watched: 15 stocks -> 30, 3 stocks -> config's 10",
-          r.trade_cap(15) == 30 and r.trade_cap(3) == 10)
-    calm, wild = P_.stop_band(0.012, L), P_.stop_band(0.12, L)
-    check("stop band follows each stock's volatility (calm 1.2%/day vs wild 12%/day)",
-          calm[0] < 0.005 + 1e-9 and calm[1] < 0.03 and wild[0] > 0.03 and wild[1] > 0.2, f"{calm} {wild}")
-    v = P_.check({"stocks": [{"ticker": "KO", "stance": "buy", "entry_below": 60.0, "target_usd": 100,
-                              "stop_loss": 59.4, "take_profit": 62.0, "reason": "x"}]},
-                 {"KO": 60.0}, L, ["KO"], ranges={"KO": 0.012})
-    check("a 1% stop on a calm stock is kept (the old fixed 2% floor would have widened it)",
-          v["KO"].stop_loss == 59.4, str(v["KO"].stop_loss))
-    bars = []
-    for d in ("2026-11-03", "2026-11-04"):
-        for k in range(78):
-            bars.append((50, 50.5 if k == 10 else 50.1, 49.5 if k == 20 else 49.9, 50, 1000, d))
-    rg = analyst.daily_ranges(["X"], loader=lambda s_: bars)
-    check("daily range measured per stock from its own bars", abs(rg["X"] - 0.02) < 1e-6, str(rg))
 
 
 def _shadow_positive(n=100, avg=0.1):
@@ -3261,8 +2174,6 @@ def selloff_tests(base):
     t_.so_beta_loader = lambda syms: (beta_asked.append(list(syms)) or
                                       {"L1": 1.0, "L2": 2.5, "L3": 2.0, "L4": 0.5, "L5": 1.5, "L6": 3.0, "V1": 1.2})
     t_.overnight_reader = lambda: None
-    explained = []
-    t_.explain = explained.append                    # (r105) no Claude explanation for setup trades
     real_spp = LM.shares_per_position
     LM.shares_per_position = lambda: (5, "test: momentum rule says 5 shares")
     # Wednesday 11-18: gap-down at the open (SPY -0.8%) AND a sell-off into the close (SPY -1.5%)
@@ -3363,7 +2274,7 @@ def selloff_tests(base):
     LM.shares_per_position = real_spp
     tr = [json.loads(x) for x in open(LM.TRADES_FILE) if x.strip()]
     check("closed trades record their setup (ekind) for per-setup results; no Claude explanation for them (r105)",
-          {x["ekind"] for x in tr} == {"gapdown", "selloff"} and len(tr) == 7 and not explained
+          {x["ekind"] for x in tr} == {"gapdown", "selloff"} and len(tr) == 7
           and [x["ekind"] for x in tr if x["ticker"] == "V1"] == ["selloff"], str([(x["ticker"], x.get("ekind")) for x in tr]))
     # no signal: SPY -0.6% at 15:50 -> no buys; cash short -> skipped and logged, next pick not forced
     for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), PAPER_FILE):
@@ -3532,6 +2443,15 @@ def show_tests(base):
     for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE):
         f.unlink(missing_ok=True)
     print("\n`show`, learning-mode status and startup line:")
+    # premarket bars must not shift the regular session (the bug that blocked all live trades)
+    import pandas as _pd
+    from . import backtest as bt
+    t_pre = _pd.Timestamp("2026-11-05 08:00", tz="America/New_York")
+    t_reg = _pd.Timestamp("2026-11-05 10:00", tz="America/New_York")
+    t_post = _pd.Timestamp("2026-11-05 17:00", tz="America/New_York")
+    check("session keys: premarket / regular / after-hours bars are separate sessions",
+          (bt.session_day(t_pre), bt.session_day(t_reg), bt.session_day(t_post))
+          == ("2026-11-05 pre", "2026-11-05", "2026-11-05 post"))
     check("cycles: Sunday 9 pm counts toward Monday; Monday 3 pm is Monday; Friday 7 pm is Friday",
           LM.cycle_of(at(15, 21)) == "2026-11-16" and LM.cycle_of(at(16, 15)) == "2026-11-16"
           and LM.cycle_of(at(13, 19)) == "2026-11-13")
@@ -3602,14 +2522,14 @@ def show_tests(base):
           and "Shadow:      " in out and "open" in out,
           out[:300])
     check("startup line states the CURRENT size (1 share now), not a fixed '1 share per stock'",
-          M.entries_text(base, True, True) == f"learning mode (1 share per new position, up to {LM.allowed_stocks(base)} stocks)",
-          M.entries_text(base, True, True))
+          _entries(base) == f"learning mode (1 share per new position, up to {LM.allowed_stocks(base)} stocks)",
+          _entries(base))
     for k in range(20):
         with open(LM.TRADES_FILE, "a") as f_:
             f_.write(json.dumps(tr(f"W{k}", at(17, 10), at(17, 11), 0.5)) + "\n")
     _shadow_positive()
-    check("...and 2 shares once the record allows it", M.entries_text(base, True, True).startswith("learning mode (2 shares"),
-          M.entries_text(base, True, True))
+    check("...and 2 shares once the record allows it", _entries(base).startswith("learning mode (2 shares"),
+          _entries(base))
     for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE):
         f.unlink(missing_ok=True)
 
@@ -4645,7 +3565,6 @@ def file_lock_tests():
 def r153_tests(base):
     """(r153, user 12-21) Pick size rounded DOWN (research rule); startup texts say what really applies."""
     from . import setups as SU
-    from .__main__ import entries_text, startup_prices_text
     print(chr(10) + "Setup pick size and startup texts (r153):")
     eq = 221.0 * 23                                       # a $221 slot
     check("(r153) AZZ $123.67 on a $221 slot -> 1 share (was 2 = $247 when rounded to the nearest share)",
@@ -4656,14 +3575,10 @@ def r153_tests(base):
           SU.pick_qty(110.5, eq, 23) == 2 and SU.pick_qty(73.67, eq, 23) == 2 and SU.pick_qty(73.66, eq, 23) == 3,
           str((SU.pick_qty(110.5, eq, 23), SU.pick_qty(73.67, eq, 23), SU.pick_qty(73.66, eq, 23))))
     cfg_ = {"management": {"exit_mode": "policy", "entry_mode": "gapdown", "setups": ["gapdown", "selloff"]}}
-    et = entries_text(cfg_, True, True)
+    et = _entries(cfg_)
     check("(r153) started record names the setup size rule, not the momentum one ('1 share per new position')",
           "1/23 of the account per pick" in et and "rounded down" in et and "at least 1" in et
           and "share per new position" not in et, et)
-    check("(r153) startup 'Prices:' with no fixed stocks says the setups pick their own (not 'none fresh yet')",
-          startup_prices_text([], {}) == "no fixed stocks (setups pick their own)"
-          and startup_prices_text(["AAPL"], {}) == "none fresh yet"
-          and startup_prices_text(["AAPL"], {"AAPL": 1.5}) == "AAPL $1.5", "")
 
 
 def r152_tests(base):
@@ -4847,7 +3762,7 @@ def r154_tests(base):
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         MN._playbook_banner(cfg, 5000.0)
-    et, bn = MN.entries_text(cfg, True, True), [x for x in buf.getvalue().splitlines() if "gap-down day (" in x]
+    et, bn = _entries(cfg), [x for x in buf.getvalue().splitlines() if "gap-down day (" in x]
     check("(r154) banner and `started` line: sell-off live, gap-down shown as on hold since 2026-12-22",
           len(bn) == 1 and "ON HOLD since 2026-12-22" in bn[0] and et.startswith("setups selloff:")
           and "gapdown ON HOLD since 2026-12-22" in et, str((bn, et)))
@@ -6157,7 +5072,7 @@ def _cli(*words):
     import contextlib
     import io
     from . import __main__ as M
-    old = M._ensure_packages, M.active_symbol, sys_argv(), dict(os.environ)
+    old = M._ensure_packages, getattr(M, "active_symbol", None), sys_argv(), dict(os.environ)       # active_symbol: gone since r169
     out = io.StringIO()
     try:
         M._ensure_packages, M.active_symbol = (lambda: None), (lambda: "SPY")
@@ -10005,7 +8920,7 @@ def r168_tests(base):
             else:
                 continue
             imports += [f"{f.name}:{node.lineno} {x}" for x in named if x.split(".")[-1] in gone]
-    old = M._ensure_packages, M.cmd_go, M.cmd_stop, M.cmd_run, sys_argv(), dict(os.environ), M.active_symbol
+    old = M._ensure_packages, M.cmd_go, M.cmd_stop, M.cmd_run, sys_argv(), dict(os.environ), getattr(M, "active_symbol", None)
     known, went = {}, []
     try:
         M._ensure_packages, M.active_symbol = (lambda: None), (lambda: "SPY")
@@ -10026,10 +8941,153 @@ def r168_tests(base):
               went == [("start", False), ("start", True), ("stop",), ("run",)] and said == [""] * 4, str((went, said)))
     finally:
         M._ensure_packages, M.cmd_go, M.cmd_stop, M.cmd_run = old[:4]
-        M.active_symbol = old[6]
+        if old[6] is None:
+            del M.active_symbol
+        else:
+            M.active_symbol = old[6]
         sys_argv(old[4])
         os.environ.clear()
         os.environ.update(old[5])
+
+
+def r169_tests(base):
+    """(r169) "smaller", run 2: the old strategy engine and the Claude calls are gone; start and the trade record stay."""
+    import ast
+    import contextlib
+    import inspect
+    import io
+    import subprocess
+    from . import __main__ as M
+    print(chr(10) + "Old strategy engine and Claude calls removed (r169):")
+
+    def typed(words):
+        """main() with these words as the command line; what it refused with, or "" when it did not refuse."""
+        sys_argv(["trader", *words])
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                M.main()
+        except SystemExit as e:
+            return str(e)
+        except Exception as e:
+            return "error: " + repr(e)
+        return ""
+
+    gone = ("executor", "risk", "plan", "placement", "strategy", "strategy_default", "evolve", "scanner", "shadow",
+            "activity", "learning", "analyst", "usage")
+    folder = Path(__file__).resolve().parent
+    there = [f"{n}.py" for n in gone if (folder / f"{n}.py").exists()]
+    imports = []
+    for f in sorted(folder.glob("*.py")):
+        if f.stem in gone:
+            continue
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8-sig"))):
+            if isinstance(node, ast.Import):
+                named = [a.name.split(".")[1] for a in node.names if a.name.startswith("trader.")]
+            elif isinstance(node, ast.ImportFrom) and (node.level or (node.module or "").split(".")[0] == "trader"):
+                mod = (node.module or "").split(".")
+                mod = mod[1:] if mod[0] == "trader" else mod
+                named = [mod[0]] if mod and mod[0] else [a.name for a in node.names]
+            else:
+                continue
+            imports += [f"{f.name}:{node.lineno} {x}" for x in named if x in gone]
+    old = M._ensure_packages, sys_argv(), dict(os.environ)
+    known = {}
+    try:
+        M._ensure_packages = lambda: None
+        if not there and not imports:          # the old commands are only typed once their files are gone (they would run)
+            for word in ("symbol", "scan", "setup", "analyze", "lessons", "review", "backtest", "tune", "evolve", "quote"):
+                said = typed([word])
+                if "Unknown command" not in said:
+                    known[word] = said
+    finally:
+        M._ensure_packages = old[0]
+        sys_argv(old[1])
+        os.environ.clear()
+        os.environ.update(old[2])
+    check("(r169) [C1] the files of the old strategy engine and of the Claude calls are not in trader/, nothing imports them, "
+          "and symbol, scan, setup, analyze, lessons, review, backtest, tune, evolve and quote are unknown commands",
+          not there and not imports and not known, str((there, imports[:8], known)))
+
+    # [C2] the arguments `start` gives the background trader (pretend process), then `run` with them (pretend run function)
+    launched, ran, err = [], [], ""
+
+    class Proc:
+        pid = 1
+        def __init__(self, args, **kw): launched.append(list(args))
+        def poll(self): return None
+    run_sig = inspect.signature(M.cmd_run)
+    old = (M._ensure_packages, M.cmd_run, M.run_in_progress, subprocess.Popen, sys_argv(), dict(os.environ),
+           getattr(M, "active_symbol", None))
+    try:
+        M._ensure_packages = lambda: None
+        M.active_symbol = lambda: "SPY"                # the old `run` wants a chosen stock first
+        M.run_in_progress = lambda: False
+        M.cmd_run = lambda *a, **k: ran.append(run_sig.bind(*a, **k).arguments)
+        subprocess.Popen = Proc
+        os.environ["TRADER_START_WAIT"] = "0"
+        os.environ["TRADER_MODE"] = "live"
+        params = inspect.signature(M.cmd_start).parameters
+        with contextlib.redirect_stdout(io.StringIO()):
+            M.cmd_start(**{k: True for k in ("live", "auto") if k in params})
+        args = launched[0]
+        err = typed(args[args.index("run"):])
+    except (Exception, SystemExit) as e:
+        err = repr(e)
+    finally:
+        M._ensure_packages, M.cmd_run, M.run_in_progress, subprocess.Popen = old[:4]
+        if old[6] is None:
+            del M.active_symbol
+        else:
+            M.active_symbol = old[6]
+        sys_argv(old[4])
+        os.environ.clear()
+        os.environ.update(old[5])
+    got = ran[0] if len(ran) == 1 else {}
+    cfg = got.get("cfg") or {}
+    # then the real run function with these arguments, a pretend account and a pretend trader: which trader does it open and loop?
+    from . import common as C, learnmode as LM, universe as U
+    account, opened, looped = types.SimpleNamespace(account="TEST0001", equity=lambda prices: 5000.0, positions=lambda: {},
+                                                    quotes=lambda tickers: {}), [], []
+
+    class Trader:
+        def __init__(self, cfg_, broker, **kw): opened.append((cfg_ is cfg, broker is account))
+        def tick(self, session, candidates):
+            looped.append(session)
+            raise SystemExit                           # one loop is enough
+    old = M.lock_run, M._connect, LM.LearnTrader, C.current_session, U.BROKER, dict(os.environ)
+    try:
+        M.lock_run, M._connect, LM.LearnTrader = (lambda: None), (lambda *a, **k: account), Trader
+        C.current_session = lambda *a, **k: "regular"
+        with contextlib.redirect_stdout(io.StringIO()):
+            M.cmd_run(**got)
+    except (Exception, SystemExit) as e:
+        err = err or repr(e)
+    finally:
+        M.lock_run, M._connect, LM.LearnTrader, C.current_session, U.BROKER = old[:5]
+        os.environ.clear()
+        os.environ.update(old[5])
+    learn = opened == [(True, True)] and looped == ["regular"]
+    check("(r169) [C2] `run` with the arguments `start` gives it calls the run function once: live, with the learning-mode "
+          "trader, in premarket, regular, after hours and overnight",
+          len(launched) == 1 and len(ran) == 1 and got.get("live") is True and learn is True
+          and list(cfg.get("sessions") or []) == ["premarket", "regular", "afterhours", "overnight"],
+          str((err, len(ran), got.get("live"), opened, looped, cfg.get("sessions"))))
+
+    # [C3] 10 L1 bought at $100, sold at the stop at $79.76; no text by Claude is wanted or possible
+    rows, errors = [], []
+    try:
+        w = _owns(base, syms=("L1",))
+        w.px["L1"] = 79.76
+        w.at(10, 0, day=16).go(10, 3, day=16)
+        errors = w.errors[:3]
+        rows = [json.loads(x) for x in w.LM.TRADES_FILE.read_text().splitlines()]
+    except Exception as e:
+        errors.append(repr(e)[:200])
+    got = [(t_["ticker"], float(t_["qty"]), float(t_["entry"]), float(t_["exit"]), round(float(t_["pnl"]), 2)) for t_ in rows]
+    check("(r169) [C3] a sell-off position of 10 L1 bought at $100 and sold at the stop at $79.76 is recorded as one trade with "
+          "its result of -$202.40, without any text by Claude",
+          got == [("L1", 10.0, 100.0, 79.76, -202.4)] and str(rows[0].get("why", "")).startswith("stop"),
+          str((got, errors)))
 
 
 def _run_lock_held(path) -> bool:
@@ -10831,19 +9889,11 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     base.setdefault("management", {})["entry_mode"] = "playbook"   # (r99) older tests cover the r68-r98 entries
     print(f"\nSafety rules ({T} at ${price}, limits from config.yaml):")
     safety_tests(base, T, price)
-    print("\nBacktester and weekly self-tuning (synthetic prices, no download):")
-    backtest_tests(base)
-    print("\nDay-trading strategy and fast evolution (synthetic prices, Claude faked):")
-    strategy_tests(base)
-    print("\nStock scanner, event blackout, measured costs:")
-    improvement_tests(base)
     tradable_tests(base)
     file_lock_tests()
     engine_tests(base)
-    shadow_tests(base)
     robinhood_list_tests(base)
     login_tests(base)
-    per_stock_tests(base)
     learnmode_tests(base)
     playbook_tests(base)
     gapdown_tests(base)
@@ -10870,11 +9920,8 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     r166_tests(base)
     worked_example_tests(base)
     r168_tests(base)
+    r169_tests(base)
     calendar_tests(base)
-    print("\nUsage governor (budget, priorities, backoff):")
-    usage_tests(base)
-    print("\nClaude Code planner (claude faked, no subscription used):")
-    claude_code_tests(base, T, price)
     print("\nRobinhood connection logic (fake server, no internet):")
     robinhood_tests(base)
     if real_home is not None:

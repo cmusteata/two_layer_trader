@@ -7,7 +7,6 @@ Stage 2  filter     one batch download of daily bars: affordable (one share with
                     price >= $2, >= $20M traded per day, daily range 1.5%-8% (moves enough for
                     intraday setups, not wildly). Kept: the 15 most liquid (liquidity leaders,
                     e.g. NVDA, AAPL) plus the top movers by liquidity x movement, up to 55.
-Stage 3  (scanner)  5-minute backtest of the live strategy on those 40, then live Robinhood checks.
 If the screens are unavailable, the last universe built is used (cached), never a fixed list.
 """
 from __future__ import annotations

@@ -2,7 +2,7 @@
 
 Self-configuring: on startup it lists Robinhood's tools, picks the quote / portfolio / order /
 accounts tools by name, reads each tool's required arguments from its schema, and finds your
-agentic account. Nothing to fill in by hand. `python -m trader setup` shows what it found.
+agentic account. Nothing to fill in by hand. `python -m trader tools` shows what the server offers.
 """
 from __future__ import annotations
 
@@ -701,9 +701,6 @@ class RobinhoodBroker(Broker):
             values["ext"] = session in ("premarket", "afterhours")
         return name, build_args(self.schemas[name], {"account": self.account, **values}, name,
                                 order=(role == "order"))
-
-    def order_args_preview(self, ticker, price, session="regular"):
-        return self._args("order", symbol=ticker, side="buy", qty=1, limit=price, session=session)[1]
 
     # -- Broker interface --
     def _rh(self, name, args):

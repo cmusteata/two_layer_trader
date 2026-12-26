@@ -2,6 +2,11 @@
 
 Older entries (r165, r164, r162 and before) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## r169 (2026-12-26): the old strategy engine and the Claude calls removed
+The user wants smaller code. No rule and no trade changes; `start` opens the same live trader in all four sessions.
+- Gone: 13 files (`executor.py`, `evolve.py`, `analyst.py`, `usage.py` and the rest of that engine), most of `backtest.py`, their settings, ten commands (`symbol`, `scan`, `setup`, `analyze`, `lessons`, `review`, `backtest`, `tune`, `evolve`, `quote`) and the options of that engine.
+- `report` and the status show no Claude costs; `bars` reads SPY. Keys in config.yaml that nothing uses do no harm.
+
 ## r168 (2026-12-26): research helpers and the start record removed
 The user wants smaller code. No rule and no trade changes; r167 was never released.
 - Gone: `levels.py`, `m1collect.py`, `shadowhold.py`, `rallies.py`, `whoasked.py`, the commands `stats`, `shadowhold`, `rallies`, and the two collections at 17:00.

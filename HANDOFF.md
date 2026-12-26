@@ -31,7 +31,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - `pause` stops all buys until `resume`, also over a restart; exits and stops go on (B6).
 - `resume` ends a pause; without a pause it ends a -15% stop (B2). Both on: a second `resume` for the stop.
 - `money`: open questions about deposits and withdrawals (B5); `money deposit`, `withdrawal` or `neither` answers; `money record ...` counts an old one in `report` only.
-- `why` (today's picks, orders, exits), `watch` (live feed), `report`, `lessons`, `show [date]`, `bars --live`.
+- `why` (today's picks, orders, exits), `watch` (live feed), `report`, `status`, `show [date]`, `bars` (SPY).
 - `macro`, `mag7`: market readings, no effect on trades (`fact-016`).
 - `test --price 25`: self-tests, only in the clone. `config.yaml` is the user's, never read it; defaults: `common.load_config` (`fact-041`).
 
@@ -72,15 +72,13 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
    **Stop a setup whose rolling 6-month result turns negative.** `ev-061`
 2. Re-test the rules tuned on the same 3 years at 20 new signal days each (G3, G5, X4, X5, scale-in); revert what is negative there. `ev-058`, `fact-010`
 3. Sell-off replay with the stocks removed from the S&P 1500 (survivorship). `ev-062`
-4. 1-minute entry data for gap-down: re-run at 20 new signal days. `ev-063`
+4. Gap-down entry on 1-minute bars: they are no longer collected (r168); a re-run needs new data. `ev-063`
 5. Next research: short gap-ups; premarket volume and float. `ev-064`
 6. Beta picks (E4) and the +3% exit (X3, the user's exception): re-test after every 5 or so live signals; negative with t <= -2: tell the user. `ev-059`
 7. Gap-down comes back only when its rolling 6 months are positive (12-22: negative), P31 is fixed and the user decides. Re-run monthly. `ev-060`
 8. After each SPY +3% day: note its driver (by hand, in the user's own list); look at X3 again after 10 NEW rallies with a noted driver. Due: 2026-12-17 (+3.3%). `ev-065`
 9. For the user to decide: option D (slots), pattern-day-trader status. `ev-066`
 10. Problems P23, P24, P27 to P31, P33, P34: RULES.md, "Open problems"; P35, P36: `chg-059`. Until P34 is fixed: no trading by hand in a stock with an open or unanswered order.
-11. Does the trader's Claude API backup work? The user checks the balance. `fact-040`
-
 ## Robinhood traps
 - Rate limit: about 15 requests at once, then 0.6 a second (estimate); the quotes at 15:50 hit it (`fact-031`). Answers over 1 MB are rejected (`fact-001`).
 - After a fill, positions and cash lag some seconds (`fact-017`). Only `cash` is the cash, not `buying_power` (`fact-030`).
