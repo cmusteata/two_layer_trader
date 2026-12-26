@@ -19,7 +19,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - Work only in the clone `trader_work/repo`, never in the live folder `two_layer_trader` (the Python `.venv` is there).
 - **Drafts:** CLAUDE.md, RULES.md and `.claude/agents/*.md` change only as whole files in `../reports/<build>/draft/`, under their repo path. The scripts use them
   in place of the repo's files.
-- `gate.py`: suite on old and new code, 16 replays, records check. `gate.py suite`: only the suite, in any copy.
+- `gate.py`: suite on old and new code, 16 replays, records check; a removed or changed old check needs a reason in `checks.json`. `gate.py suite`: only the suite, in any copy.
 - `audit.py`: after a gate PASS the audit (PASS, FAIL, or NOT FINISHED, which blocks nothing); after a gate FAIL a short check (`check.md`).
 - `release.py dev`: a build without drafts, after both PASSes. `release.py main`, only the user, on dev or on a build branch: shows the changed
   sentences, one yes, approves them, releases, restarts if `trader/` changed.

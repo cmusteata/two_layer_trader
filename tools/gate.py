@@ -13,8 +13,12 @@ Every new check carries its case in its name, such as [C1], from ../reports/<bui
 [{"id": "C1", "rule": "O6", "type": "bug" or "guard", "inputs": ..., "calculation": ..., "expected": ...}, ...]
 bug: fails on the old code, passes on the new. guard: passes on both. "replaces": [names] in a case lists old checks that an approved
 rule change removes. A build without cases has a task.md there instead. Writes gate.json and diff.patch next to it.
+These need a reason in checks.json there: an old check that no longer runs or whose call in selftest.py changed; every old function or
+class there that is gone or differs, also only by a new check; changed lines outside them; a new one that holds an old check or uses an old name:
+[{"names": [...], "reason": "..."}, ...], each name exactly as the gate's line shows it.
 """
-import hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile
+import ast, hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -128,9 +132,9 @@ def base_commit():
 
 
 def diff_id(base, tree):
-    """Names exactly this diff, with exactly these cases (or task) and this commit message."""
-    h = hashlib.sha256(f"{base} {tree}".encode())
-    for f in (folder() / "cases.json", folder() / "message.txt", folder() / "task.md"):
+    """Names exactly this diff, with exactly these cases (or task), this commit message and these reasons for changed checks."""
+    h, reasons = hashlib.sha256(f"{base} {tree}".encode()), folder() / "checks.json"
+    for f in (folder() / "cases.json", folder() / "message.txt", folder() / "task.md", *([reasons] if reasons.exists() else [])):
         h.update(hashlib.sha256(f.read_bytes() if f.exists() else b"").digest())
     return h.hexdigest()[:12]
 
@@ -204,6 +208,42 @@ def compare(cases, before, old, new):
     return bad, rows
 
 
+def read_tests(src):
+    """Of a selftest.py: {function or class: its code}, the checks with their calls, the checks with their functions."""
+    code, calls, places = {}, Counter(), Counter()
+    for f in ast.parse(src).body:
+        if isinstance(f, (ast.FunctionDef, ast.ClassDef)):
+            top = ("class " if isinstance(f, ast.ClassDef) else "def ") + f.name
+            code[top] = ast.dump(f)
+            for n in ast.walk(f):
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("check", "case") and n.args:
+                    texts = [a.value if isinstance(a, ast.Constant) else ast.unparse(a) for a in n.args[:1 if n.func.id == "check" else None]
+                             if isinstance(a, ast.JoinedStr) or isinstance(a, ast.Constant) and isinstance(a.value, str)]
+                    name = " ".join(texts) or ast.unparse(n.args[0])     # a case(...) is named by all its texts
+                    calls[name, ast.unparse(n)] += 1
+                    places[name, top] += 1
+        else:                                                       # imports and constants can be inputs too
+            code["lines outside functions"] = code.get("lines outside functions", "") + ast.dump(f)
+    return code, calls, places
+
+
+def changed_checks(old, new, ran_old, ran_new):
+    """{name: what happened to it}. old, new: the two selftest.py; ran_old, ran_new: the names of the checks that ran."""
+    (code, calls, places), (code2, calls2, places2) = read_tests(old), read_tests(new)
+    left, words = {n for n, _ in places - places2}, set(re.findall(r"\w+", old.decode("utf-8")))
+    return {**{f: "code differs or removed" for f in code if code[f] != code2.get(f)},
+            **{f: "new, but the old file uses this name" for f in code2 if f not in code and f.split()[1] in words},
+            **{f: "an old check moved into it" for n, f in places2 - places if n in left},
+            **{n: "check changed or removed" for n, _ in calls - calls2},
+            **{n: "check removed" for n in ran_old if n not in ran_new}}
+
+
+def unexplained(changed, reasons):
+    given = {n for r in reasons if str(r.get("reason") or "").strip() for n in r["names"]}
+    return [f"no reason in checks.json, {what}: {n}" for n, what in changed.items() if n not in given] + \
+           [f"checks.json: not removed or changed: {n}" for n in sorted({n for r in reasons for n in r["names"]} - set(changed))]
+
+
 def main():
     if not branch().startswith("build/"):
         sys.exit("refused: run it on a build branch")
@@ -211,6 +251,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     f = out / "cases.json"
     cases, this = json.loads(f.read_text(encoding="utf-8")) if f.exists() else [], diff_id(base, tree)
+    f = out / "checks.json"
+    reasons = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
     (out / "gate.json").unlink(missing_ok=True)
     (out / "diff.patch").write_bytes(git("diff", "--binary", base, tree, raw=True))
     folder_bad, size_bad, _ = records.check(drafts=drafts())
@@ -220,7 +262,9 @@ def main():
         with ThreadPoolExecutor(3) as ex:
             runs = list(ex.map(suite, (a, b, c)))
         odd = replays(c)
+        tests = [(d / "trader/selftest.py").read_bytes() for d in (a, c)]
     bad, rows = compare(cases, *runs)
+    bad += unexplained(changed_checks(*tests, runs[0]["checks"], runs[2]["checks"]), reasons)
     bad = [f"records: {x}" for x in folder_bad + size_bad] + [f"replay: {x}" for x in odd] + bad
     res = {"id": this, "verdict": "FAIL" if bad else "PASS", "problems": bad, "new_checks": rows,
            "checks": {"before": len(runs[0]["checks"]), "new": len(runs[2]["checks"])}, "replays": odd or "16 of 16 good",

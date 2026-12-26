@@ -2,6 +2,9 @@
 
 Older entries (r165, r164, r162 and before) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## Build tools (2026-12-26, after r169): checkguard
+`gate.py` refuses a removed or changed old check without a reason in the report folder's `checks.json` (user; it happened twice in r169).
+
 ## r169 (2026-12-26): the old strategy engine and the Claude calls removed
 The user wants smaller code. No rule and no trade changes; `start` opens the same live trader in all four sessions.
 - Gone: 13 files (`executor.py`, `evolve.py`, `analyst.py`, `usage.py` and the rest of that engine), most of `backtest.py`, their settings, ten commands (`symbol`, `scan`, `setup`, `analyze`, `lessons`, `review`, `backtest`, `tune`, `evolve`, `quote`) and the options of that engine.
