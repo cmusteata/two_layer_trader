@@ -2,7 +2,7 @@
 
 Self-configuring: on startup it lists Robinhood's tools, picks the quote / portfolio / order /
 accounts tools by name, reads each tool's required arguments from its schema, and finds your
-agentic account. Nothing to fill in by hand. `python -m trader tools` shows what the server offers.
+agentic account. Nothing to fill in by hand.
 """
 from __future__ import annotations
 
@@ -30,7 +30,6 @@ FIELD_NAMES = {
     "type": ["type", "order_type"],
     "tif": ["time_in_force", "tif", "duration"],
     "hours": ["market_hours", "trading_hours", "trading_session", "session"],
-    "list_id": ["list_id", "watchlist_id"],
     "order_id": ["order_id"],
     "cursor": ["cursor"],
     "ext": ["extended_hours", "extended", "allow_extended_hours"],
@@ -182,39 +181,6 @@ def _enum(spec: dict) -> list:
     for alt in spec.get("anyOf", []) + spec.get("oneOf", []):
         out += _enum(alt)
     return [e for e in out if e is not None]
-
-
-def _pick_enum(spec: dict, preferred: list):
-    """First preferred value that the schema allows (case-insensitive), or None."""
-    allowed = _enum(spec)
-    if not allowed:
-        return None
-    for want in preferred:
-        for a in allowed:
-            if str(a).lower() == str(want).lower():
-                return a
-    return None
-
-
-def session_key(ts: str) -> str:
-    """Session key for a bar timestamp (New York time): 'YYYY-MM-DD' regular, '... pre', '... post',
-    or '... night' (8 pm-4 am, keyed to the evening it started)."""
-    import datetime as _dt
-    from zoneinfo import ZoneInfo
-    try:
-        t = _dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00")).astimezone(ZoneInfo("America/New_York"))
-    except ValueError:
-        return str(ts)[:10]
-    hm = t.hour * 60 + t.minute
-    if hm >= 20 * 60:
-        return f"{t.date()} night"
-    if hm < 4 * 60:
-        return f"{(t - _dt.timedelta(days=1)).date()} night"
-    if hm < 9 * 60 + 30:
-        return f"{t.date()} pre"
-    if hm >= 16 * 60:
-        return f"{t.date()} post"
-    return str(t.date())
 
 
 def _coerce(value, spec: dict, field: str):
@@ -813,39 +779,13 @@ class RobinhoodBroker(Broker):
             log("positions_unmanaged", symbols=sorted(set(held)), why="Robinhood login pending",
                 effect="stops and exits cannot run until the login is done")
 
-    # ---------- account-level tools (lists, tradability, approvals) ----------
+    # ---------- account-level tools (tradability, approvals) ----------
     def rh_tool(self, name: str, **values):
         """Call any Robinhood tool by name, filling its arguments from its schema."""
         if name not in self.schemas:
             raise RuntimeError(f"Robinhood has no tool {name}")
         args = build_args(self.schemas[name], {"account": self.account, **values}, name)
         return self._rh(name, args)
-
-    def watchlist_symbols(self, names: list | None = None) -> dict:
-        """{list name: [symbols]} for your Robinhood lists (stocks/ETFs only). names: only these lists."""
-        out = {}
-        lists = []
-        for d in _walk(self.rh_tool("get_watchlists")):
-            lid = _get(d, ["list_id", "id"])
-            name = _get(d, ["display_name", "name", "title"])
-            if lid and name:
-                lists.append((str(lid), str(name)))
-        for lid, name in lists:
-            if names and name.lower() not in {n.lower() for n in names}:
-                continue
-            try:
-                items = self.rh_tool("get_watchlist_items", list_id=lid)
-            except Exception as e:
-                out[name] = []
-                continue
-            syms = []
-            for d in _walk(items):
-                sym = _get(d, ["symbol"])
-                kind = str(_get(d, ["object_type", "type", "asset_type"]) or "").lower()
-                if isinstance(sym, str) and sym and not any(k in kind for k in ("crypto", "currency", "index", "option", "future")):
-                    syms.append(sym.upper())
-            out[name] = list(dict.fromkeys(syms))
-        return out
 
     def tradability(self, symbols: list) -> dict:
         """{symbol: {"tradable": bool|None, "overnight": bool|None, "raw": {...}}} via
@@ -1066,83 +1006,6 @@ class RobinhoodBroker(Broker):
             if ts and (best is None or str(ts) > best["time"]):
                 best = {"time": str(ts), "price": px}
         return best
-
-    MAX_BARS_PER_CALL = 2400        # Robinhood rejects answers over 1 MB (~5,000 bars); stay well under
-
-    def historicals(self, symbols: list, days: int = 5, interval: str = "5minute",
-                    lookback_hours: float | None = None) -> dict:
-        """5-minute OHLCV bars from Robinhood (get_equity_historicals), including extended/overnight
-        trading when Robinhood provides it. {symbol: [(o, h, l, c, v, session_key), ...]}
-        Requests are split so each answer stays under Robinhood's 1 MB limit (10 symbols x 7 days of
-        24/5 bars is ~4x too big: before r60 every batch failed silently and Yahoo was used instead,
-        which has no premarket/overnight volume). A chunk that is still too big is halved and retried."""
-        import datetime as _dt
-        from .common import log
-        name = "get_equity_historicals"
-        if name not in self.schemas:
-            return {}
-        props = (self.schemas[name] or {}).get("properties", {})
-        end = _dt.datetime.now(_dt.timezone.utc)
-        hours = lookback_hours if lookback_hours else (days + 2) * 24
-        start = end - _dt.timedelta(hours=hours)
-        per_call = max(1, min(10, self.MAX_BARS_PER_CALL // max(1, int(hours * 12))))
-        bound_key = next((p_ for p_ in props if p_.lower() == "bounds"), None)
-        out, failed = {}, []
-        queue = [symbols[k:k + per_call] for k in range(0, len(symbols), per_call)]
-        while queue:
-            chunk = queue.pop(0)
-            args = {}
-            for prop, spec in props.items():
-                lp = prop.lower()
-                if lp in ("symbols", "symbol"):
-                    args[prop] = chunk if "array" in _types(spec) else ",".join(chunk)
-                elif lp in ("start_time", "start"):
-                    args[prop] = start.isoformat(timespec="seconds").replace("+00:00", "Z")
-                elif lp in ("end_time", "end"):
-                    args[prop] = end.isoformat(timespec="seconds").replace("+00:00", "Z")
-                elif lp == "interval":
-                    args[prop] = _pick_enum(spec, [interval, "5minute", "5min", "5m", "five_minute"]) or interval
-                elif lp == "bounds":
-                    # Robinhood lists the options in the description: regular, extended, trading, 24_5, ...
-                    args[prop] = _pick_enum(spec, ["24_5", "24_7", "extended"]) or "24_5"
-            data, too_big, err = None, False, ""
-            for bounds in ([args.get(bound_key)] + ["extended"] if bound_key else [None]):
-                if bound_key:
-                    args[bound_key] = bounds
-                try:
-                    data = self._rh(name, args)
-                except Exception as e:
-                    data, err = None, str(e)
-                    if "exceeded" in err or "byte limit" in err:
-                        too_big = True
-                        break
-                if data and any(_get(d, ["begins_at", "timestamp"]) for d in _walk(data)):
-                    break                                # got bars; otherwise try the next bounds
-            if too_big and len(chunk) > 1:
-                h = len(chunk) // 2
-                queue[:0] = [chunk[:h], chunk[h:]]
-                continue
-            if data is None:
-                failed += chunk
-            for d, sym, path in _walk_ctx(data):
-                ts = _get(d, ["begins_at", "timestamp", "time", "start_time"])
-                o, h = _num(d, ["open_price", "open"]), _num(d, ["high_price", "high"])
-                l, c = _num(d, ["low_price", "low"]), _num(d, ["close_price", "close"])
-                if not (sym and ts and o and h and l and c):
-                    continue
-                v = _num(d, ["volume"]) or 0.0
-                out.setdefault(sym, []).append((str(ts), (o, h, l, c, v)))
-            if data is None and err:
-                self._last_bars_error = err[:120]
-        if failed and _time.time() - getattr(self, "_last_bars_log", 0) > 1800:
-            log("bars_error", source="Robinhood", symbols=len(failed), error=getattr(self, "_last_bars_error", "")[:120],
-                effect="those stocks use Yahoo bars (no premarket/overnight volume) until Robinhood answers")
-            self._last_bars_log = _time.time()
-        bars = {}
-        for sym, rows in out.items():
-            rows.sort()
-            bars[sym] = [b + (session_key(ts),) for ts, b in rows]
-        return bars
 
     def daily_bars(self, symbols: list, start) -> dict:
         """(r128) Completed regular-hours daily bars, split-adjusted: {sym: {date: (open, low, close)}}.

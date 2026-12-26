@@ -1,6 +1,14 @@
 # Changelog
 
-Older entries (r165, r164, r162 and before) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+Older entries (r165 and before) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+
+## r171 (2026-12-26): signals, weights, lessons and statistics removed
+The user wants smaller code. No rule and no trade of a setup changes.
+- Gone: `learnshadow.py`, `backtest.py`, the commands `show`, `bars`, `tools`, the daily list of candidates and its refresh every 30 minutes, price bars for shares bought by hand, and in `_sell` the wait for a tighter spread, which no sale used any more.
+- A sale no longer writes the weights file. New trade records and `TRADE closed` events have no signals or lessons. Old files stay as they are.
+- `status` has no Universe, Size, Shadow, Learning and no stop per position (it was never the stop that sells); the start screen has no "Learning mode" line.
+- Old settings are ignored: `robinhood_lists`, `learn_max_stocks`, `exit_mode`; `entry_mode: playbook` still means no buys.
+- To log in without starting the trader there is no command any more (it was `tools` or `bars`).
 
 ## r170 (2026-12-26): the old momentum entries removed
 The user wants smaller code. The setups are the only mode now; no rule changes, and no trade of a setup.
@@ -58,6 +66,3 @@ HANDOFF.md and CHANGELOG.md are short now (user): at most 10,000 bytes each, lik
 
 ## Build tools (2026-12-23, after r163, no version change: no trading code changed)
 `auditor.md` (user): limit 250k tokens instead of 80k, which was too little for r164. Fixed order of work: order code, exits and state file, new tests, texts. "Not finished" stays a FAIL, now with a list of what was not read.
-
-## r163 (2026-12-23)
-P14 (user). B5, new: deposits and withdrawals. Before, a deposit raised the peak like a gain and could hide a loss from the breakers, a withdrawal looked like a loss, and `report` counted a deposit as profit. Now each guard check compares the change in cash with the shares bought and sold (`trader/money.py`). Money that no trade explains does not raise the peak; from 1% of the account the status asks what it was. `python -m trader money deposit | withdrawal | neither` answers: the peak and the day's start shift by the amount (not one that already contains it), the order ceilings are recalculated, and `report` adds it to the starting amount. An answer never ends a breaker stop. `money record` counts an old deposit in `report` only. An error in this code never stops exits or the guard; the peak is then not raised. RULES.md: row B5, P14 closed, P23 new (a large purchase by hand looks like a loss; not fixed here). The log-analyst checks deposits before sizes and breakers.

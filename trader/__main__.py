@@ -10,19 +10,17 @@ Everyday use:
   python -m trader money     deposits and withdrawals: open questions; answer with  money deposit | withdrawal | neither
 
 Everything else below is optional, for inspection or manual control:
-  run | status | log | report | show | bars | tools | test | close | pause | resume
+  run | status | log | report | test | close | pause | resume
   Options: --paper (paper records), --sessions ..., --price X
   (--live is the default now; still accepted and ignored)
 """
 import argparse
-import json
 import os
 import sys
 import tempfile
-import threading
 import time
 
-COMMANDS = ("close", "start", "restart", "watch", "why", "show", "money", "bars", "tools", "stop", "log", "report", "test", "run", "status", "pause", "resume")
+COMMANDS = ("close", "start", "restart", "watch", "why", "money", "stop", "log", "report", "test", "run", "status", "pause", "resume")
 
 
 def get_broker(cfg, live):
@@ -97,20 +95,6 @@ def run_in_progress() -> bool:
         return True
     f.close()                                  # closing releases the lock
     return False
-
-
-def cmd_tools(cfg):
-    """Every tool Robinhood's MCP server offers, with its arguments. Calls nothing."""
-    from .robinhood import Connection
-    adv = cfg["advanced"]
-    conn = Connection(adv["mcp_url"], adv["login_port"])
-    tools = conn.list_tools()
-    print(f"Robinhood offers {len(tools)} tools:\n")
-    for t in tools:
-        schema = getattr(t, "input_schema", None) or getattr(t, "inputSchema", None) or {}
-        args = ", ".join(schema.get("properties", {}).keys()) or "none"
-        desc = " ".join((getattr(t, "description", "") or "").split())[:220]
-        print(f"- {t.name}({args})\n    {desc}")
 
 
 def cmd_start():
@@ -508,135 +492,6 @@ def cmd_why():
         print(f"\n(Stale quotes ignored: {c['stale_quote']}; normal outside regular hours.)")
 
 
-def cmd_show(cycle: str | None = None):
-    """What the trader learned in one cycle (trading day) compared with the previous one."""
-    import datetime as _dt
-    import json as _json
-    from zoneinfo import ZoneInfo
-    from . import learnmode as LM
-    from .common import JOURNAL, load_config
-    events = []
-    if JOURNAL.exists():
-        for line in JOURNAL.read_text(errors="replace").splitlines():
-            if any(k in line for k in ('"lesson"', '"ORDER FAILED"', '"learn_equity"', '_cash"')):
-                try:
-                    events.append(_json.loads(line))
-                except ValueError:
-                    pass
-    r = LM.compare(cycle, events, LM.allowed_stocks(load_config()))
-    if not r:
-        sys.exit("No closed trades yet: nothing learned so far.")
-    if r.get("error"):
-        sys.exit(r["error"])
-    et = ZoneInfo("America/New_York")
-    hm = lambda ts: _dt.datetime.fromtimestamp(ts, et).strftime("%H:%M") if ts else "-"
-    day = lambda d: _dt.date.fromisoformat(d).strftime("%a %b %d") if d else "none"
-    a, b = r["this"], r["prev"]
-    print(f"What I learned: cycle {day(r['cycle'])} vs previous {day(r['previous'])}")
-    print("(a cycle = one trading day; the evening/overnight session before it counts toward it)")
-    print(f"\nResults{'':<22}{'previous':>12}{'this cycle':>14}")
-    rows = [("closed trades", b["n"], a["n"], "{}"), ("net $", b["net"], a["net"], "{:+.2f}"),
-            ("in profit", b["wins"], a["wins"], "{}"), ("at a loss", b["losses"], a["losses"], "{}"),
-            ("average win $", b["avg_win"], a["avg_win"], "{:+.2f}"),
-            ("average loss $", b["avg_loss"], a["avg_loss"], "{:+.2f}"),
-            ("best running total $", b["peak"], a["peak"], "{:+.2f}"),
-            ("given back from best $", b["gave_back"], a["gave_back"], "{:.2f}")]
-    for label, pv, tv, f in rows:
-        print(f"  {label:<27}{(f.format(pv) if r['previous'] else '-'):>12}{f.format(tv):>14}")
-    if a["peak_at"]:
-        print(f"  best running total this cycle reached at {hm(a['peak_at'])} New York time (realized trades only)")
-    eq = r.get("equity")
-    if eq:
-        bt = _dt.datetime.fromisoformat(eq["best_ts"]).astimezone(et).strftime("%H:%M")
-        print(f"  incl. open positions: best ${eq['best']:+.2f} at {bt}, latest ${eq['last']:+.2f} "
-              f"(gave back ${eq['best'] - eq['last']:.2f})")
-    else:
-        print("  incl. open positions: not recorded for this cycle (recorded from r60 on)")
-    if a["best"] and a["worst"]:
-        print(f"  best trade {a['best']['ticker']} {a['best']['pnl']:+.2f}, worst {a['worst']['ticker']} "
-              f"{a['worst']['pnl']:+.2f}")
-    print("  exits this cycle: " + "; ".join(f"{k} {v[0]} ({v[1]:+.2f})" for k, v in
-                                             sorted(a["exits"].items(), key=lambda kv: -kv[1][0])))
-    cs, cp = r.get("cash") or {}, r.get("cash_prev")
-    if cs:
-        f_ = lambda c: (f"{c['skipped']} buys skipped, {c['size_cut']} size cuts, {c['unaffordable']} candidates "
-                        f"unaffordable, {c['rejected']} rejected by Robinhood") if c else "-"
-        print(f"\nBuying power (each counted once per stock per 30 min; recorded from r63 on)")
-        print(f"  this cycle: {f_(cs)}" + (f"  [{', '.join(cs['skipped_stocks'][:8])}]" if cs["skipped_stocks"] else ""))
-        print(f"  previous:   {f_(cp)}")
-    top = lambda w: ", ".join(k for k, _ in sorted(w.items(), key=lambda kv: -kv[1])[:3])
-    for g, label in (("regular", "regular hours, 9:30-16:00"), ("extended", "extended hours: pre, after, overnight")):
-        w0, w1 = r["w_before"][g], r["w_after"][g]
-        n_g = (r.get("groups_n") or {}).get(g, 0)
-        print(f"\nSignal weights, {label} - {n_g} trade(s) this cycle (used only to rank picks in those hours)")
-        if not n_g:
-            print(f"  unchanged; most trusted: {top(w1)}")
-            continue
-        print(f"  {'signal':<22}{'before':>8}{'after':>8}{'change':>9}")
-        for k in sorted(w1, key=lambda k: -abs(w1[k] - w0.get(k, 0))):
-            d = w1[k] - w0.get(k, 0)
-            mark = ("  now trusted" if w0.get(k, 0) <= 0 < w1[k] else "  now distrusted" if w1[k] < 0 <= w0.get(k, 0)
-                    else "")
-            print(f"  {k:<22}{w0.get(k, 0):>+8.2f}{w1[k]:>+8.2f}{d:>+9.2f}{mark}")
-        print(f"  most trusted before: {top(w0)}\n  most trusted now:    {top(w1)}")
-    if not r["replay_matches"]:
-        print("  (note: the saved weights differ from this replay; they were reset or edited at some point)")
-    if r["signals"]:
-        print("\nThis cycle, by signal at entry (avg % per trade when present vs absent)")
-        for s in r["signals"][:6]:
-            print(f"  {s['feature']:<22} present {s['n_on']:>2}: {s['avg_on']:+.2f}% ({s['win_on']:.0%} won)   "
-                  f"absent {s['n_off']:>2}: {s['avg_off']:+.2f}% ({s['win_off']:.0%} won)")
-    if r["lessons"]:                                   # only in cycles before r169
-        print(f"\nLessons: {len(r['lessons'])} new lesson lines this cycle (not used in decisions)")
-        for x in r["lessons"][-5:]:
-            print(f"  - {x}")
-    wa, wc = r.get("windows_all") or {}, r.get("windows") or {}
-    if wa:
-        print("\nBy time of entry (New York time)        this cycle        all cycles")
-        for name, a_, b_ in LM.WINDOWS:
-            if name == "overnight" and a_ == 0:
-                continue
-            x, y = wc.get(name), wa.get(name)
-            lim = (y and y["n"] >= LM.WINDOW_MIN_TRADES and y["net"] < 0)
-            f = lambda z: f"{z['n']:>3} trades {z['net']:+7.2f}" if z else f"{'-':>18}"
-            print(f"  {name:<11} {a_ // 60:02d}:{a_ % 60:02d}-{b_ // 60 % 24:02d}:{b_ % 60:02d}       {f(x)}    {f(y)}"
-                  + (f"   limited to {LM.WINDOW_LOSING_MAX} positions" if lim else ""))
-    from . import learnshadow as LS
-    sh_c = LS.summarize(LS.done(r["cycle"], LM.cycle_of))
-    sh_a = LS.summarize(LS.done())
-    print(f"\nShadow trades (virtual, every momentum stock, spread charged; from r67): "
-          f"{sh_c['n']} closed this cycle, {sh_a['n']} in all")
-    if sh_a["n"]:
-        f_ = lambda d: f"{d['n']:>4} {d['avg']:+.3f}% {d['won']:>4.0%}" if d else f"{'-':>17}"
-        print(f"  {'exit rule':<30}{'this cycle (n, avg, won)':>26}{'all (n, avg, won)':>22}")
-        names = [LS.LIVE_RULE] + sorted((n for n in sh_a["all"] if n != LS.LIVE_RULE),
-                                        key=lambda n: -sh_a["all"][n]["avg"])[:6]
-        for n in names:
-            print(f"  {n:<30}{f_(sh_c['all'].get(n)):>26}{f_(sh_a['all'].get(n)):>22}")
-        if sh_a.get("context"):
-            print("  by context (entry kind | hours | day type): live policy and the best policy so far")
-            for key, agg in sorted(sh_a["context"].items()):
-                live = agg.get(LS.LIVE_RULE)
-                pols = {n: agg[n] for n in LS.POLICY_RULES if n in agg}
-                best = max(pols.items(), key=lambda kv: kv[1]["avg"]) if pols else None
-                if best:
-                    print(f"    {key:<30} n={best[1]['n']:>4}  live {live['avg'] if live else 0:+.3f}%   best {best[0]} {best[1]['avg']:+.3f}%")
-        for key, label in (("regime", "market"), ("macro_side", "macro"), ("leader", "leader"), ("group", "hours")):
-            parts = []
-            for k, agg in sh_a[key].items():
-                live = agg.get(LS.LIVE_RULE)
-                best = max(agg.items(), key=lambda kv: kv[1]["avg"]) if agg else None
-                if live and best:
-                    parts.append(f"{label} {k}: live {live['avg']:+.3f}% (n={live['n']}), best {best[0]} {best[1]['avg']:+.3f}%")
-            if parts:
-                print("  " + " | ".join(parts))
-        print(f"  size: {LM.shares_per_position()[1]}")
-    print("\nPlan check (did the trader follow its own rules?)")
-    for ok, text in r["plan"]:
-        print(f"  {'ok' if ok else '!!'}  {text}")
-    print(f"\nOther cycles: python -m trader show YYYY-MM-DD   ({', '.join(r['cycles'][-6:])})")
-
-
 # (r165, RULES.md B6) on both status screens
 PAUSED_TEXT = ("PAUSED: no new buys, and a buy that is still open is cancelled. Exits and stops go on. "
                "To buy again: python -m trader resume")
@@ -645,9 +500,8 @@ PAUSED_TEXT = ("PAUSED: no new buys, and a buy that is still open is cancelled. 
 def cmd_status_learning():
     """`status`: the details."""
     from . import learnmode as LM, __version__
-    from .common import MODE, PAUSE_FILE, ROOT, current_session, load_config, read_json
+    from .common import MODE, PAUSE_FILE, ROOT, current_session, read_json
     info = read_json(ROOT / "run_info.json") or {}
-    cfg = load_config()
     h = health()
     now_s = current_session() or "closed"
     sess = info.get("sessions", [])
@@ -657,36 +511,23 @@ def cmd_status_learning():
     print(f"Trader:      {'RUNNING' if h == 'running' else 'NOT RESPONDING' if h == 'stalled' else 'not running'}")
     print(f"Sessions:    {', '.join(sess) or '?'}   (now: {now_s}, {'ACTIVE' if now_s in sess else 'inactive'})")
     print(f"Orders:      {PAUSED_TEXT if PAUSE_FILE.exists() else 'allowed'}")
-    try:
-        from .universe import UNIVERSE_FILE
-        u = read_json(UNIVERSE_FILE) or {}
-        print(f"Universe:    {len(u.get('symbols', []))} stocks pass the filters ({u.get('source', '?')})")
-    except Exception:
-        pass
-    k, why_k = LM.shares_per_position()
-    print(f"Size:        {why_k}")
     st = read_json(LM.STATE_FILE) or {}
     pos = st.get("positions", {})
-    print(f"Positions:   {len(pos)} of up to {LM.allowed_stocks(cfg)}")
+    print(f"Positions:   {len(pos)}")
     for sym, p in pos.items():
         held = (time.time() - p.get("at", time.time())) / 60
-        print(f"  {sym:<6} {p.get('qty', 1)} @ {p.get('entry')}  held {held:.0f} min  stop {p.get('stop', '-')}"
-              + ("  (selling)" if p.get("selling") else ""))
+        print(f"  {sym:<6} {p.get('qty', 1)} @ {p.get('entry')}  held {held:.0f} min" + ("  (selling)" if p.get("selling") else ""))
     from . import money
     for line in money.status_lines():                  # (r163, RULES.md B5)
         print(line)
     today = LM.cycle_of(time.time())
     ts = [t for t in LM.trades() if t.get("exit") and t.get("closed") and LM.cycle_of(t["closed"]) == today]
     print(f"Today:       {len(ts)} closed, net ${sum(t.get('pnl') or 0 for t in ts):+.2f}"
-          f"   (details: python -m trader why / show)")
-    from . import learnshadow as LS
-    sa = LS.summarize(LS.done())["all"].get(LS.LIVE_RULE)
-    print(f"Shadow:      {len(LS.load_open())} open, " + (f"{sa['n']} closed, live rule {sa['avg']:+.3f}% avg" if sa else "none closed yet"))
-    print(f"Learning:    {LM.summary()}")
+          f"   (details: python -m trader why)")
 
 
 def cmd_dashboard():
-    """One screen: is it running, positions, today's live results, learning."""
+    """One screen: is it running, positions, today's live results."""
     import json
     from .common import JOURNAL, PEAK_FILE, load_config, read_json, current_session
     from .common import ROOT
@@ -730,7 +571,7 @@ def cmd_dashboard():
     _pos = (read_json(_lm.STATE_FILE) or {}).get("positions", {})
     from . import setups as _su
     _en = _su.enabled(cfg)
-    print(f"Mode:     {'setups: ' + ', '.join(_en) + ' (buys in regular hours only; each pick 1/' + str(_su.slots(cfg)) + ' of the account)' if _en else 'learning (momentum)'}; "
+    print(f"Mode:     setups: {', '.join(_en) or 'none'} (buys in regular hours only; each pick 1/{_su.slots(cfg)} of the account); "
           f"{len(_pos)} position(s) open"
           f"      market session now: {current_session() or 'closed'}")
     _tr = []
@@ -783,10 +624,6 @@ def cmd_dashboard():
     print(f"Today:    {len(_ts)} completed trades, realized ${sum(t.get('pnl') or 0 for t in _ts):+.2f}")
     if (read_json(PEAK_FILE) or {}).get("halted"):
         print("ATTENTION: drawdown limit reached; new buys halted until  python -m trader resume")
-    try:
-        print(f"Learning mode: {_lm.summary()}   (what changed: python -m trader show)")
-    except Exception:
-        pass
     for r in last_events[-5:]:
         ts = r.get("ts", "")[11:16]
         print(f"  {ts} UTC  {r.get('event')}  " + "  ".join(f"{k}={v}" for k, v in r.items()
@@ -852,17 +689,11 @@ def heartbeat_age() -> tuple[float | None, dict]:
 
 
 def entries_text(cfg) -> str:
-    """How entries are made, for the `started` record (learning mode: the CURRENT size and limit)."""
-    m = (cfg or {}).get("management") or {}
+    """How entries are made, for the `started` record. The audit of a day reads this text."""
     from . import setups as SU
-    if m.get("exit_mode", "policy") == "policy" and m.get("entry_mode", "gapdown") != "playbook" and (SU.enabled(cfg) or SU.ON_HOLD):
-        # (r153) the tested setups trade (learnmode tick -> _run_setups): their size rule, not the momentum one
-        return (f"setups {', '.join(SU.enabled(cfg)) or 'none'}: 1/{SU.slots(cfg)} of the account per pick, "
-                f"whole shares rounded down, at least 1"
-                + "".join(f"; {n} {SU.on_hold_text(n)}" for n in sorted(SU.ON_HOLD)))
-    from .learnmode import allowed_stocks, shares_per_position
-    k = shares_per_position()[0]
-    return f"learning mode ({k} share{'s' if k > 1 else ''} per new position, up to {allowed_stocks(cfg)} stocks)"
+    return (f"setups {', '.join(SU.enabled(cfg)) or 'none'}: 1/{SU.slots(cfg)} of the account per pick, "
+            f"whole shares rounded down, at least 1"
+            + "".join(f"; {n} {SU.on_hold_text(n)}" for n in sorted(SU.ON_HOLD)))
 
 
 def cmd_run(cfg, live):
@@ -924,9 +755,6 @@ def _run(cfg, live):
     _heartbeat(stage="connecting to the broker")
     log("startup", step="connecting to the broker")
     broker = _connect(cfg, live)
-    if live:
-        from . import universe as _uni
-        _uni.BROKER = broker                       # daily universe from your Robinhood lists
     _heartbeat(stage="reading the account")
     log("startup", step="connected; reading the account")
     from .common import scale_limits
@@ -948,9 +776,7 @@ def _run(cfg, live):
         print(f"\nLIVE TRADING with REAL MONEY in account {mask(broker.account)}")
     _playbook_banner(cfg, eq)
     from .learnmode import LearnTrader
-    from .universe import cached
     lt = LearnTrader(cfg, broker)
-    busy = threading.Lock()
 
     from .common import ROOT, write_json as _wj
     from . import __version__
@@ -960,7 +786,6 @@ def _run(cfg, live):
     log("started", version=__version__, mode="LIVE" if live else "paper", sessions=cfg["sessions"],
         entries=entries_text(cfg))
     last_session = "start"
-    last_list_refresh = time.time()
     try:
         while True:
             _heartbeat(stage="running")
@@ -973,18 +798,8 @@ def _run(cfg, live):
             if session != last_session:
                 log("session", now=session or "closed", status="active" if active else "waiting")
                 last_session = session
-            if live and time.time() - last_list_refresh > 1800 and not busy.locked():
-                last_list_refresh = time.time()
-                def do_refresh():                          # your Robinhood lists, every 30 minutes
-                    with busy:
-                        try:
-                            from . import universe as _u
-                            _u.refresh(cfg, broker)
-                        except Exception as e:
-                            log("universe_refresh_error", error=repr(e)[:160])
-                threading.Thread(target=do_refresh, daemon=True).start()
             try:
-                lt.tick(session, list(dict.fromkeys(cached())))
+                lt.tick(session, [])
             except Exception as e:
                 # (r142) while a Robinhood login is pending every loop fails at once: log that every 5 min only
                 if type(e).__name__ != "LoggedOut" or time.time() - globals().get("_lo_logged", 0) > 300:
@@ -1073,11 +888,6 @@ def main():
         from . import money
         print(money.command(argv[1:]))
         return
-    if argv[0] == "show":
-        os.environ["TRADER_MODE"] = "live"            # learning records are live records
-        rest = [x for x in argv[1:] if not x.startswith("-")]
-        cmd_show(rest[0] if rest else None)
-        return
     if argv[0] == "go":                                   # r76: renamed
         sys.exit("`go` is now:  python -m trader start   (or  restart  to stop and start again)")
     if argv[0] in ("start", "restart"):
@@ -1151,22 +961,6 @@ def main():
         cfg["sessions"] = chosen
     if a.command == "run":
         cmd_run(cfg, not a.paper)                     # live by default (r70)
-    elif a.command == "tools":
-        cmd_tools(cfg)
-    elif a.command == "bars":
-        from .robinhood import RobinhoodBroker
-        b = RobinhoodBroker(cfg)
-        sch = b.schemas.get("get_equity_historicals", {})
-        print("get_equity_historicals arguments:", json.dumps(sch.get("properties", {}), indent=1)[:1500])
-        sym = "SPY"
-        bars = b.historicals([sym]).get(sym, [])
-        sessions = {}
-        for x in bars:
-            k = str(x[5]).split(" ")[-1] if " " in str(x[5]) else "regular"
-            sessions[k] = sessions.get(k, 0) + 1
-        print(f"\n{sym}: {len(bars)} bars from Robinhood; by session: {sessions}")
-        for x in bars[-6:]:
-            print("  ", x)
 
 
 if __name__ == "__main__":

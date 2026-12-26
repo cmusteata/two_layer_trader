@@ -2,13 +2,11 @@
 
 - Each loop (`LearnTrader.tick`): read the account, look up lost orders, exits and stops, then the buys.
 - Only the setups buy (setups.py); each position is sold by its own setup's rule, shares bought by hand by the 20% stop.
-- Statistics: each closed trade nudges the weight of the context features (`show`, `status`); no trade depends on them.
 """
 from __future__ import annotations
 
 import datetime as dt
 import json
-import math
 import os
 import tempfile
 import time
@@ -25,16 +23,6 @@ from .robinhood import names_ref, refused_for_ref
 STATE_FILE = DATA / "learn_state.json"
 NAMED_REF = "Robinhood's error named it"      # (r164, RULES.md O8) why an order goes out without the ref_id
 TRADES_FILE = DATA / "learn_trades.jsonl"
-WEIGHTS_FILE = DATA / "learn_weights.json"
-FEATURES = ["above_y_poc", "above_vwap", "vwap_above_y_vwap", "pre_poc_above_y_poc", "above_sma20",
-            "sma20_above_sma50", "sma50_above_sma150", "above_sma200", "near_support", "room_to_hvn_above",
-            "inside_lvn", "momentum_on", "pullback_to_trend", "volume_rising", "near_vwap", "upper_range"]
-# near_vwap / upper_range (r62) start at 0: the trader learns their weight from its own results
-DEFAULT_WEIGHTS = {f: 1.0 for f in FEATURES} | {"inside_lvn": -0.5, "momentum_on": 2.0, "pullback_to_trend": 1.5,
-                                                "near_vwap": 0.0, "upper_range": 0.0}
-REENTRY_COOLDOWN_MIN = 360        # `show`, plan check: the momentum entries (until r98) left a stock alone this long after an exit
-WINDOW_MIN_TRADES = 20           # a time window with >= 20 trades and a net loss ...
-WINDOW_LOSING_MAX = 3             # ... allows new buys only while fewer than 3 positions are open
 FAILED_BUY_BACKOFF_MIN = 60       # a rejected buy: leave that stock alone for an hour
 UNSURE_HOLD_S = 90                # (r162, O6) an order without an answer: no other setup buy for at most this long ...
 UNSURE_ABSENT_S = 20              # ... or until it was not listed at two readings this far apart
@@ -44,221 +32,11 @@ LATE_LOOK_S = 15 * 60             # after that an order given up is looked for t
 CANCEL_AGAIN_S = 15               # (r164, O5, O7) a cancel not confirmed yet is asked again this often
 ORDERS_KEPT_S = 7 * 86400         # (r164, O8) the trader's own orders are remembered this long
 UNSURE_GIVE_UP_S = 120           # given up (and replaced) only if still not listed this long after the error: it may arrive late
-VWAP_MAX_ATR = 2.0                # (a) a pullback counts only within 2 five-minute ATRs of VWAP (r62)
-UPPER_RANGE = 0.9                 # top 10% of the session's range
 SPREAD_MAX = 0.0025               # quoted spread cap of a buy without its own cap (the setups have one)
-SPREAD_EXIT_MAX = {"regular": 0.005, "extended": 0.01}     # discretionary sells wait while wider ...
-SPREAD_EXIT_WAIT_MIN = 30                                  # ... at most 30 min; stops never wait
 SELL_BUFFER_REG = 0.003    # (r132) regular-hours sell limit 0.3% under min(bid, price): still fills at the best bid,
                            # but a stale cached bid can no longer leave it above the market (MARA 11-24 15:55)
 SELL_WAIT_NEAR_CLOSE = 60  # (r132) 15:54-16:00 ET: an unfilled regular sell is re-priced after 60 s, not 5 min
-# (r67) exits follow the market's direction (SPY). Starting values from the 11-06..11-10 exit search:
-# rally days paid for holding 45-120 min with a trail, the down day for getting out within minutes.
-REGIME_EXITS = {"up": {"stop_pct": 1.0, "trail_after_pct": 1.0, "trail_pct": 1.0, "max_min": 120},
-                "weak": {"take_pct": 0.3, "stop_pct": 0.25, "max_min": 15}}
-GROUPS = ("regular", "extended")  # (r64) separate signal weights for regular and extended hours
 CASH_LOG_MIN = 30                 # a cash shortfall is logged once per stock per 30 min (r63)
-WINDOWS = [("overnight", 0, 4 * 60), ("premarket", 4 * 60, 9 * 60 + 30), ("open", 9 * 60 + 30, 10 * 60),
-           ("morning", 10 * 60, 11 * 60 + 30), ("midday", 11 * 60 + 30, 13 * 60 + 30),
-           ("afternoon", 13 * 60 + 30, 16 * 60), ("afterhours", 16 * 60, 20 * 60), ("overnight", 20 * 60, 24 * 60)]
-
-
-# ---------------------------------------------------------------- context
-def profile(bars, bins: int = 40) -> dict:
-    """Volume profile of bars: POC, value range, HVNs and LVNs (local peaks / valleys)."""
-    if not bars:
-        return {}
-    lo, hi = min(b[2] for b in bars), max(b[1] for b in bars)
-    if hi <= lo:
-        return {"poc": bars[-1][3], "low": lo, "high": hi, "hvn": [], "lvn": []}
-    step = (hi - lo) / bins
-    vol = [0.0] * bins
-    for b in bars:
-        price = (b[1] + b[2] + b[3]) / 3
-        vol[min(bins - 1, int((price - lo) / step))] += b[4]
-    mid = lambda k: lo + (k + 0.5) * step
-    poc = mid(max(range(bins), key=lambda k: vol[k]))
-    avg = sum(vol) / bins or 1
-    hvn = [mid(k) for k in range(1, bins - 1) if vol[k] > vol[k - 1] and vol[k] >= vol[k + 1] and vol[k] > 1.2 * avg]
-    lvn = [mid(k) for k in range(1, bins - 1) if vol[k] < vol[k - 1] and vol[k] <= vol[k + 1] and vol[k] < 0.5 * avg]
-    return {"poc": poc, "low": lo, "high": hi, "hvn": hvn, "lvn": lvn, "step": step}
-
-
-def vwap(bars) -> float | None:
-    v = sum(b[4] for b in bars)
-    return sum((b[1] + b[2] + b[3]) / 3 * b[4] for b in bars) / v if v else None
-
-
-def sma(closes, n) -> float | None:
-    return sum(closes[-n:]) / n if len(closes) >= n else None
-
-
-def context(intraday: list, daily: list, px: float | None = None) -> dict:
-    """Where price stands. intraday: 5-min bars (with 'YYYY-MM-DD pre'/'post' session keys);
-    daily: daily (o, h, l, c, v) bars, ~1 year."""
-    if not intraday:
-        return {}
-    px = px or intraday[-1][3]
-    reg_days = sorted({b[5] for b in intraday if " " not in str(b[5])})
-    today = str(intraday[-1][5]).split(" ")[0]
-    y_day = next((d for d in reversed(reg_days) if d < today), None)
-    y_bars = [b for b in intraday if b[5] == y_day]
-    on_bars = [b for b in intraday if b[5] == f"{y_day} post"] if y_day else []
-    pre_bars = [b for b in intraday if b[5] == f"{today} pre"]
-    on_bars = on_bars + pre_bars                                    # evening + early-morning trading
-    t_bars = [b for b in intraday if b[5] == today]
-    yp, onp, prp = profile(y_bars), profile(on_bars), profile(pre_bars)
-    multi = profile([b for b in intraday if " " not in str(b[5])][-78 * 5:])
-    vw_t, vw_y = vwap(t_bars) or vwap(pre_bars), vwap(y_bars)
-    closes = [d[3] for d in daily]
-    s20, s50, s150, s200 = (sma(closes, n) for n in (20, 50, 150, 200))
-    rng_d = sum((d[1] - d[2]) / d[3] for d in daily[-10:] if d[3]) / max(1, len(daily[-10:])) if daily else 0.03
-    supports = [x for x in (yp.get("poc"), vw_t, prp.get("poc"), onp.get("poc"), yp.get("high")) if x and x <= px]
-    supports += [h for h in multi.get("hvn", []) if h <= px]
-    near = max(supports) if supports else None
-    dist = (px - near) / px if near else None
-    hvn_above = [h for h in multi.get("hvn", []) if h > px * 1.002]
-    overhead = [x for x in (yp.get("high"), onp.get("high"), prp.get("high"), s20, s50, s150, s200) if x and x > px * 1.002]
-    resistance = min(overhead + hvn_above) if (overhead or hvn_above) else None
-    in_lvn = any(abs(px - l) <= (multi.get("step") or 0) for l in multi.get("lvn", []))
-    f = {
-        "above_y_poc": px > yp["poc"] if yp else None,
-        "above_vwap": px > vw_t if vw_t else None,
-        "vwap_above_y_vwap": vw_t > vw_y if vw_t and vw_y else None,
-        "pre_poc_above_y_poc": prp["poc"] > yp["poc"] if prp and yp else None,
-        "above_sma20": px > s20 if s20 else None,
-        "sma20_above_sma50": s20 > s50 if s20 and s50 else None,
-        "sma50_above_sma150": s50 > s150 if s50 and s150 else None,
-        "above_sma200": px > s200 if s200 else None,
-        "near_support": dist is not None and dist <= 0.25 * rng_d,
-        "room_to_hvn_above": (not hvn_above) or (min(hvn_above) - px) / px >= 0.3 * rng_d,
-        "inside_lvn": in_lvn,
-    }
-    r = lambda x: round(x, 4) if isinstance(x, float) else x
-    levels = {"price": r(px), "y_high": r(yp.get("high")), "y_low": r(yp.get("low")), "y_poc": r(yp.get("poc")),
-              "y_vwap": r(vw_y), "on_high": r(onp.get("high")), "on_low": r(onp.get("low")),
-              "on_poc": r(onp.get("poc")), "pre_high": r(prp.get("high")), "pre_low": r(prp.get("low")),
-              "pre_poc": r(prp.get("poc")), "vwap": r(vw_t), "sma20": r(s20), "sma50": r(s50),
-              "sma150": r(s150), "sma200": r(s200), "support": r(near), "resistance": r(resistance),
-              "daily_range": r(rng_d),
-              "hvn": [r(x) for x in multi.get("hvn", [])][:6], "lvn": [r(x) for x in multi.get("lvn", [])][:6]}
-    m = momentum(intraday)
-    f.update({"momentum_on": m.get("on"), "pullback_to_trend": m.get("pullback"),
-              "volume_rising": (m["rel_volume"] >= 1.0) if m.get("rel_volume") is not None else None,
-              "near_vwap": (m["vwap_atr"] <= VWAP_MAX_ATR) if m.get("vwap_atr") is not None else None,
-              "upper_range": (m["range_pos"] >= UPPER_RANGE) if m.get("range_pos") is not None else None})
-    return {"features": f, "levels": levels, "momentum": {k: (round(v, 4) if isinstance(v, float) else v)
-                                                         for k, v in m.items()}}
-
-
-def _ema(vals, n):
-    if not vals:
-        return None
-    k, e = 2 / (n + 1), vals[0]
-    for v in vals[1:]:
-        e = v * k + e * (1 - k)
-    return e
-
-
-def momentum(bars) -> dict:
-    """Momentum on 5-minute bars: 9/20 EMA trend, VWAP and its slope, volatility (ATR), and how many
-    of the latest closes are below the 20-EMA."""
-    b = [x for x in bars if x[4] is not None][-150:]
-    if len(b) < 30:
-        return {}
-    closes = [x[3] for x in b]
-    e9, e20 = _ema(closes, 9), _ema(closes, 20)
-    e20_prev = _ema(closes[:-6], 20)
-    key = b[-1][5]
-    sess = [x for x in b if x[5] == key] or b[-30:]
-    vw_now = vwap(sess)
-    vw_prev = vwap(sess[:-6]) if len(sess) > 8 else vw_now
-    trs = [max(b[k][1] - b[k][2], abs(b[k][1] - b[k - 1][3]), abs(b[k][2] - b[k - 1][3])) for k in range(len(b) - 14, len(b))]
-    atr = sum(trs) / len(trs)
-    below = 0
-    for c_ in reversed(closes):
-        e20_c = e20                                      # approximate: current 20-EMA as the trend line
-        if c_ < e20_c:
-            below += 1
-        else:
-            break
-    px = closes[-1]
-    recent_high = max(x[1] for x in b[-12:])
-    vol_now = sum(x[4] for x in b[-12:]) / 12
-    vol_base = sum(x[4] for x in b[-60:-12]) / max(1, len(b[-60:-12]))
-    on = bool(e9 > e20 and e20 > (e20_prev or e20) and vw_now and px > vw_now and (vw_prev is None or vw_now >= vw_prev))
-    vwap_atr = (px - vw_now) / atr if vw_now and atr else None
-    s_hi, s_lo = max(x[1] for x in sess), min(x[2] for x in sess)
-    range_pos = (px - s_lo) / (s_hi - s_lo) if s_hi > s_lo else None
-    # a real pullback (r62): off the recent high, near the 20-EMA, AND back within 2 ATR of VWAP; entries
-    # further above VWAP lost money on 11-06/11-09 (35 trades, -$9.33) while 0-2 ATR made +$9.35 (29)
-    pullback = bool(on and px <= recent_high - 0.5 * atr and px >= e20 - 0.5 * atr
-                    and vwap_atr is not None and vwap_atr <= VWAP_MAX_ATR)
-    return {"on": on, "pullback": pullback, "ema9": e9, "ema20": e20, "vwap": vw_now, "atr": atr,
-            "closes_below_ema20": below, "recent_high": recent_high, "close": px,
-            "vwap_atr": vwap_atr, "range_pos": range_pos,
-            "rel_volume": (vol_now / vol_base) if vol_base else None}
-
-
-# ---------------------------------------------------------------- learning
-def group_of_time(when) -> str:
-    """'regular' for 9:30-16:00 New York time, else 'extended' (premarket, after hours, overnight)."""
-    return "regular" if window_of(when) in ("open", "morning", "midday", "afternoon") else "extended"
-
-
-def trade_group(t: dict) -> str:
-    o = opened_at(t)
-    return group_of_time(o) if o else "regular"
-
-
-def _weights_data(persist: bool = False) -> dict:
-    """The weights file, split into regular/extended groups. A file from before r64 (one set for all
-    hours) is rebuilt from the trade history by entry time, so thin-hours trades stop teaching the
-    regular-hours weights."""
-    d = read_json(WEIGHTS_FILE) or {}
-    if d and "groups" not in d:
-        d = {"groups": {g: replay_weights(trades(), g) for g in GROUPS}, "updates": d.get("updates", 0),
-             "updated": now().isoformat(), "migrated": "r64: one set split into regular/extended by entry time"}
-        if persist:                    # only the trading process saves it; status/show/why never write
-            write_json(WEIGHTS_FILE, d)
-            log("weights_split", note="signal weights rebuilt from the trade history: regular and extended hours "
-                                      "now learn separately")
-    return d
-
-
-def weights(group: str = "regular") -> dict:
-    return {**DEFAULT_WEIGHTS, **((_weights_data().get("groups") or {}).get(group) or {})}
-
-
-def all_weights() -> dict:
-    return {g: weights(g) for g in GROUPS}
-
-
-def _update(w: dict, trade: dict) -> dict:
-    """One learning step (pure): used live and to replay the weights' history for `show`."""
-    w = dict(w)
-    ret = trade.get("return_pct", 0.0)
-    lr = 0.25 if trade.get("approx_context") else 0.5
-    for k, v in (trade.get("entry_context", {}).get("features") or {}).items():
-        if v is None or k not in w:
-            continue
-        w[k] = max(-3.0, min(3.0, w[k] + lr * (1 if v else -1) * math.tanh(ret / 2.0)))
-    return w
-
-
-def learn_from(trade: dict) -> dict:
-    """After a closed trade: features present at entry gain weight if the trade made money, lose
-    weight if it lost (scaled by the % result). Small steps, never more than +-3."""
-    g = trade_group(trade)
-    raw = read_json(WEIGHTS_FILE) or {}
-    if raw and "groups" not in raw:               # first close after the upgrade: the rebuild includes it
-        return weights(g)
-    w = _update(weights(g), trade)
-    d = _weights_data(persist=True)
-    d.setdefault("groups", {})[g] = w
-    d["updates"], d["updated"] = d.get("updates", 0) + 1, now().isoformat()
-    write_json(WEIGHTS_FILE, d)
-    return w
 
 
 def trades() -> list:
@@ -283,85 +61,6 @@ GUARD_PEAK_PCT = 15.0        # no new setup buys once 15% under the peak, until 
 ROOM_NO_REBUY_MIN = 30        # a stock sold to make room is not bought back in the same signal
 
 
-def shares_per_position() -> tuple[int, str]:
-    """1 share until a track record exists. Then: 20+ closed trades with net profit and at least
-    half of them closed in profit -> 2 shares; 40+ -> 3; 60+ -> 4; 80+ -> 5 (max)."""
-    closed = [t for t in trades() if t.get("status") == "closed" and t.get("exit")]
-    n = len(closed)
-    net = sum(t.get("pnl", 0) for t in closed)
-    wins = sum(1 for t in closed if t.get("pnl", 0) > 0)
-    from . import learnshadow as _LS
-    ok_sh, why_sh = _LS.live_rule_ok()
-    if not ok_sh:                                  # (r67) real trades stay at 1 share until shadow proves it
-        return 1, f"{n} closed, net ${net:+.2f}: 1 share until shadow trades show a positive average ({why_sh})"
-    if n < 20 or net <= 0 or wins < n / 2:
-        return 1, f"{n} closed, net ${net:+.2f}, {wins} in profit: 1 share (needs 20+ closed, net profit, half in profit)"
-    k = min(5, 1 + n // 20)
-    return k, f"{n} closed, net ${net:+.2f}, {wins} in profit: {k} shares per new position"
-
-
-def allowed_stocks(cfg: dict | None = None) -> int:
-    """How many stocks at once: management.learn_max_stocks (default 15; buying power is the
-    natural limit at one share each)."""
-    if cfg is not None:
-        return int((cfg.get("management") or {}).get("learn_max_stocks", 15))
-    closed = [t for t in trades() if t.get("status") == "closed"]
-    net = sum(t.get("pnl", 0) for t in closed)
-    if len(closed) < 5 or net <= 0:
-        return 1
-    wins = sum(1 for t in closed if t.get("pnl", 0) > 0)
-    return min(5, 1 + wins // 5 + 1)
-
-
-def regime_exit(entry: float, px: float, high: float, held_min: float, regime: str,
-                params: dict | None = None) -> str | None:
-    """(r67) The exit for the current market direction. Market up: stop -1%; once up 1%, the stop trails 1%
-    under the high; at most 120 min. Market weak: +0.3% take profit, -0.25% stop, at most 15 min.
-    Returns the reason to sell, or None. Shared by real trades and shadow trades."""
-    P = (params or REGIME_EXITS).get(regime) or (params or REGIME_EXITS)["weak"]
-    ret, hi = (px / entry - 1) * 100, (high / entry - 1) * 100
-    if regime == "up":
-        stop = -P["stop_pct"]
-        if hi >= P["trail_after_pct"]:
-            stop = max(stop, ((high * (1 - P["trail_pct"] / 100)) / entry - 1) * 100)
-        if ret <= stop:
-            return (f"trailing stop {stop:+.2f}% hit (market up; high was {hi:+.2f}%)" if stop > 0 else
-                    f"stop {stop:+.2f}% hit (market up)")
-        if held_min >= P["max_min"]:
-            return f"time limit {P['max_min']} min (market up), {ret:+.2f}%"
-        return None
-    if ret >= P["take_pct"]:
-        return f"take profit {ret:+.2f}% (market weak: quick gains)"
-    if ret <= -P["stop_pct"]:
-        return f"stop {ret:+.2f}% (market weak: cut fast)"
-    if held_min >= P["max_min"]:
-        return f"time limit {P['max_min']} min (market weak), {ret:+.2f}%"
-    return None
-
-
-def window_of(when) -> str:
-    """Time-of-day window (New York time) of an epoch time."""
-    import datetime as dt
-    from zoneinfo import ZoneInfo
-    t = dt.datetime.fromtimestamp(when, ZoneInfo("America/New_York"))
-    hm = t.hour * 60 + t.minute
-    return next(n for n, a, b in WINDOWS if a <= hm < b)
-
-
-def window_record(ts: list | None = None) -> dict:
-    """Closed trades by the time window of their ENTRY: {window: {"n", "net", "wins"}}."""
-    out: dict = {}
-    for t in (ts if ts is not None else trades()):
-        o = opened_at(t)
-        if not t.get("exit") or not o or t.get("kind") == "adopted":
-            continue
-        r = out.setdefault(window_of(o), {"n": 0, "net": 0.0, "wins": 0})
-        r["n"] += 1
-        r["net"] = round(r["net"] + float(t.get("pnl") or 0), 2)
-        r["wins"] += (t.get("pnl") or 0) > 0.005
-    return out
-
-
 # ---------------------------------------------------------------- the trader
 def _et_now():
     import datetime as dt
@@ -369,10 +68,9 @@ def _et_now():
     return dt.datetime.now(ZoneInfo("America/New_York"))
 
 
-def friday_rule(at=None, playbook: bool = False) -> str | None:
-    """Fridays: nothing is held over the weekend. Classic: 'no_buys' from 2:30 pm, 'flatten' from 3:50 pm.
-    Playbook (r68, keeps trading): no buys 3:30-3:50 pm, flatten 3:50-4:00 pm; after hours trade again, no buys
-    from 7:30 pm, flatten from 7:45 pm (no overnight session on Friday night).
+def friday_rule(at=None) -> str | None:
+    """Fridays: only setups that hold overnight keep a position over the weekend. 'no_buys' 3:30-3:50 pm, 'flatten' 3:50-4:00 pm;
+    after hours 'no_buys' from 7:30 pm, 'flatten' from 7:45 pm (no overnight session on Friday night).
     (r102) Applies to the last trading day before any break (weekend or exchange holiday, e.g. the Wednesday
     before Thanksgiving); times follow the close (3 hours earlier on a 13:00 early-close day)."""
     import datetime as dt
@@ -381,12 +79,6 @@ def friday_rule(at=None, playbook: bool = False) -> str | None:
     if not trading_day(t.date()) or trading_day(t.date() + dt.timedelta(days=1)):
         return None
     hm = close_clock(t)
-    if not playbook:
-        if hm >= 15 * 60 + 50:
-            return "flatten"
-        if hm >= 14 * 60 + 30:
-            return "no_buys"
-        return None
     if 15 * 60 + 50 <= hm < 16 * 60 or hm >= 19 * 60 + 45:
         return "flatten"
     if 15 * 60 + 30 <= hm < 15 * 60 + 50 or hm >= 19 * 60 + 30:
@@ -476,17 +168,13 @@ def fill_cost(p: dict, exit_px) -> dict | None:
 
 class LearnTrader:
     def __init__(self, cfg, broker, intraday_loader=None, daily_loader=None, clock=time.time, et_now=None):
+        # intraday_loader, daily_loader: unused since r171; tests and replays still pass them
         self.cfg, self.broker, self.clock = cfg, broker, clock
         self.et_now = et_now or _et_now
-        self.intraday = intraday_loader or _default_intraday
-        self._custom_intraday = intraday_loader is not None
-        self.daily = daily_loader or _default_daily
         self._save_failed, self._aside_later, self._stale = False, set(), False
         self.state = {"positions": {}}
         self._load_state()
         self._after_restart()
-        _weights_data(persist=True)                       # split old weights (pre-r64) before any trade closes
-        self._bars_cache: dict = {}
 
     # ---- (r164, RULES.md O9) the state file
     def _load_state(self) -> None:
@@ -750,24 +438,6 @@ class LearnTrader:
                     return True
         return False
 
-    def _ctx(self, sym, px=None):
-        """Market context for one stock; bars are re-downloaded at most once a minute per stock."""
-        c = self._bars_cache.get(sym)
-        try:
-            if not c or self.clock() - c[0] > 60:
-                if not self._custom_intraday and hasattr(self.broker, "historicals"):
-                    bars_ = (self.broker.historicals([sym]).get(sym) or [])
-                    if len(bars_) < 30:
-                        bars_ = self.intraday(sym)            # fallback: Yahoo
-                else:
-                    bars_ = self.intraday(sym)
-                c = (self.clock(), bars_, self.daily(sym))
-                self._bars_cache[sym] = c
-            return context(c[1], c[2], px)
-        except Exception as e:
-            log("context_error", ticker=sym, error=repr(e)[:120])
-            return {}
-
     def _et_hm(self) -> int:
         t = self.et_now()
         return t.hour * 60 + t.minute
@@ -871,7 +541,7 @@ class LearnTrader:
         rec = self._new_order(sym, "buy", qty, limit, noref=bool(noref))
         p = {"entry": px, "at": rec["sent"], "kind": why, "ekind": ekind,
              "policy": SU.POLICY[ekind], "stop_px": stop_px, "qty": qty, "filled": False, "buy_order": None,
-             "entry_context": {"features": {}, "levels": {}}, "id": f"{sym}-{int(self.clock())}",
+             "entry_context": {}, "id": f"{sym}-{int(self.clock())}",      # entry_context: unused; r170 and older sell nothing without it
              "spread_pct": round(sp * 100, 3) if sp is not None else None,
              # (r114) fill cost: the quote the buy was decided on, and the price the backtest assumed
              # (gap-down: the 9:30 print; sell-off: the quote at 15:50)
@@ -1737,7 +1407,7 @@ class LearnTrader:
                 break
             qty_ = float(self.state["positions"][s_].get("qty") or 1)
             self._sell(s_, q_, f"making room for a new signal ({for_sym}): day 4 of 5, in profit {pr_ * 100:+.2f}%",
-                       session, protective=True)
+                       session)
             p_after = self.state["positions"].get(s_)
             if p_after is None or p_after.get("selling"):
                 freed += qty_ * q_ * 0.997
@@ -1807,7 +1477,7 @@ class LearnTrader:
         return True
 
     def _cash_short(self, event, sym, **kw):
-        """Log (and so count) a buy blocked or shrunk by buying power: once per stock per 30 min."""
+        """Log a buy blocked by cash or a ceiling: once per stock per 30 min."""
         seen = self.state.setdefault("cash_logged", {})
         key = f"{event}:{sym}"
         if self.clock() - seen.get(key, 0) < CASH_LOG_MIN * 60:
@@ -1827,10 +1497,6 @@ class LearnTrader:
         q = (getattr(self.broker, "quote_info", {}) or {}).get(sym) or {}
         return q.get("bid"), q.get("ask")
 
-    @staticmethod
-    def _kind(session) -> str:
-        return "regular" if (session or "regular") == "regular" else "extended"
-
     def _login_watch(self) -> None:
         """(r142) Robinhood login expiry warnings (24 h, 2 h, inside the next regular session), once a minute."""
         if self.clock() - getattr(self, "_login_watch_at", 0) < 60:
@@ -1849,11 +1515,12 @@ class LearnTrader:
             log("login_watch_error", error=repr(e)[:120])
 
     def tick(self, session: str | None, candidates: list) -> None:
-        """One loop: exits, then buys; the reading that only shows whether the ref_id is kept comes last."""
-        self._one_loop(session, candidates)
+        """One loop: exits, then buys; the reading that only shows whether the ref_id is kept comes last.
+        candidates: unused since r171; tests and replays still pass it."""
+        self._one_loop(session)
         self._check_ref(session)
 
-    def _one_loop(self, session: str | None, candidates: list) -> None:
+    def _one_loop(self, session: str | None) -> None:
         for line in self.state.pop("tell", None) or []:
             _tell(line)                                # (r164, RULES.md O9) what the start found
             self._save()
@@ -1957,7 +1624,7 @@ class LearnTrader:
         self._px = self.broker.quotes(list(dict.fromkeys([*self.state["positions"], "SPY"])))      # ONE request per loop
         if closing and self._close_all(session, positions):
             return                                    # (r118) closing everything: nothing else this loop
-        rule = friday_rule(self.et_now(), playbook=True)
+        rule = friday_rule(self.et_now())
         if rule == "flatten":                          # never hold over the weekend ...
             # (r145) the setups first: the sell-off check (15:50) may hand today's gap-down pick over (r109)
             # before the weekend sale. It used to run after it, so the handover never fired on a Friday or
@@ -1971,7 +1638,7 @@ class LearnTrader:
                     continue
                 px = self._px.get(sym)
                 if px and not p_.get("selling"):
-                    self._sell(sym, px, "Friday close: no positions over the weekend", session, protective=True)
+                    self._sell(sym, px, "Friday close: no positions over the weekend", session)
             self._raise_trouble()
             return
         for sym, p in list(self.state["positions"].items()):
@@ -2022,9 +1689,8 @@ class LearnTrader:
         late = ((self.state.get("gave_up") or {}).get(sym) or {}).get("given_up")
         if late:
             late["manual"] = True                      # (r164, O6) the search for the trader's own order goes on all the same
-        c = self._ctx(sym, pos.avg_cost)
         self.state["positions"][sym] = {"entry": pos.avg_cost, "at": self.clock(), "kind": "adopted", "qty": pos.qty,
-                                        "entry_context": c or {"features": {}, "levels": {}},
+                                        "entry_context": {},      # unused; r170 and older sell nothing without it (rollback)
                                         "id": f"{sym}-{int(self.clock())}", "filled": True,
                                         # (r111, user) bought by hand or transferred in: kept, with the sell-off stop under the average
                                         "ekind": SU.MANUAL.EKIND, "policy": SU.MANUAL.POLICY, "cost_confirmed": True}
@@ -2034,7 +1700,7 @@ class LearnTrader:
         self._save()
 
     def _close_all(self, session, positions) -> bool:
-        """(r118) `python -m trader close`: sell every position at the bid (protective); the setups then carry on
+        """(r118) `python -m trader close`: sell every position at the bid; the setups then carry on
         as usual. Returns True while closing. (r165, RULES.md O10) A buy that is not known to have ended is cancelled first
         (`_cancel_buys`), then what arrived is sold; done only when no buy is open any more."""
         from .common import CLOSE_FILE
@@ -2065,7 +1731,7 @@ class LearnTrader:
                 continue                               # the shares of an ended buy are not in the account yet
             px = (self._px or {}).get(sym) or (self.broker.quotes([sym]) or {}).get(sym)
             if px:
-                self._sell(sym, px, "closed by you (python -m trader close)", session or "regular", protective=True)
+                self._sell(sym, px, "closed by you (python -m trader close)", session or "regular")
         return True
 
     def _run_setups(self, session, rule) -> None:
@@ -2231,39 +1897,17 @@ class LearnTrader:
         px = (getattr(self, "_px", {}) or {}).get(sym)          # from the loop's single batched request
         if not px:
             return
-        # `stop` is only shown by `status`; the stops that sell are those of the setups
-        rng0 = (p["entry_context"].get("levels") or {}).get("daily_range") or 0.03
-        if "stop" not in p:
-            p["stop"] = round_px(p["entry"] * (1 - 3 * rng0))         # ~3 daily ranges below entry
-            p["high"] = p["entry"]
-        p["high"] = max(p.get("high", p["entry"]), px)
         # (r99/r101) setup trades exit by their setup's own rule (gap-down: 15:55 + emergency stop;
         # sell-off: day 5 or 10, rally exit, -20% stop); a kind no setup knows: the 20% stop of shares by hand (r170)
         why = SU.BY_EKIND.get(p.get("ekind"), SU.MANUAL).exit(self, p, px, session)
         if why:
-            self._sell(sym, px, why, session, protective=True)
+            self._sell(sym, px, why, session)
 
-    def _sell(self, sym, px, why, session, protective=False):
-        """Sell after confirming, with a fresh account read, that the shares are held.
-        Spread rule (r62): stops and the Friday close sell at the bid right away. Other exits wait while
-        the quoted spread is wider than SPREAD_EXIT_MAX (0.5% regular / 1% extended), at most 30 min,
-        then sell at the bid."""
+    def _sell(self, sym, px, why, session, protective=True):
+        """Sell at the bid after confirming, with a fresh account read, that the shares are held. No sale waits for a tighter spread.
+        protective: unused since r171, a test still passes it."""
         pos0 = self.state["positions"].get(sym, {})
         sp = self._spread(sym)
-        if not protective and sp is not None:
-            k = self._kind(session)
-            cap = SPREAD_EXIT_MAX[k]
-            if sp > cap:
-                since = pos0.setdefault("exit_wait_since", self.clock())
-                if self.clock() - since < SPREAD_EXIT_WAIT_MIN * 60:
-                    if not pos0.get("exit_wait_logged"):
-                        log("sell_waiting", ticker=sym, why=f"{why}; spread {sp:.2%} is over {cap:.2%}: waiting up to "
-                                                            f"{SPREAD_EXIT_WAIT_MIN} min for a tighter quote")
-                        pos0["exit_wait_logged"] = True
-                    self._save()
-                    return
-        pos0.pop("exit_wait_since", None)
-        pos0.pop("exit_wait_logged", None)
         kind_ = _sale_kind(why) if pos0.get("ekind") == SO.EKIND else None
         if kind_:                                         # (r164, RULES.md X11) by day or by a rally: decided, whatever SPY does later
             day_ = self.et_now().date().isoformat()
@@ -2328,7 +1972,7 @@ class LearnTrader:
                 pos_["retry_sell_at"] = max(self.clock(), getattr(self.broker, "throttled_until", 0) or 0)
             elif named and not noref and self._without_ref(NAMED_REF):
                 self._save()                              # (r164, RULES.md O8) clearly refused, so not placed: at once without it
-                self._sell(sym, px, why, session, protective=True)
+                self._sell(sym, px, why, session)
                 return
             else:
                 self._sale_refused(pos_, self.clock(), session)
@@ -2420,16 +2064,13 @@ class LearnTrader:
             return None
         return float(r["price"]) if t >= p.get("at", 0) - 60 else None
 
-    SPLIT_PRICE_KEYS = ("ref_px", "bt_px", "exit_ref", "high", "stop", "stop_px")
+    SPLIT_PRICE_KEYS = ("ref_px", "bt_px", "exit_ref", "high", "stop", "stop_px")      # high, stop: only positions of r170 and older
 
     def _rescale(self, p, f) -> None:
         """(r144) Multiply the position's stored prices by f (a split of k shares for 1: f = 1/k)."""
         for k_ in self.SPLIT_PRICE_KEYS:
             if isinstance(p.get(k_), (int, float)):
                 p[k_] = round_px(p[k_] * f)
-        ps = p.get("pstate") or {}
-        if isinstance(ps.get("best"), (int, float)):
-            ps["best"] = round_px(ps["best"] * f)
 
     def _split_repair(self, sym, p) -> None:
         """(r144) A position whose split was taken for shares added by hand before r144 (12-07 SITM): its quote at
@@ -2490,15 +2131,12 @@ class LearnTrader:
         t = {"status": "closed", "ticker": sym, "id": f"{p['id']}-{tag}{int(self.clock())}", "kind": p["kind"],
              "ekind": p.get("ekind"),             # (r148) setup of the position
              "entry": p["entry"], "qty": sold, "exit": fill, "pnl": pnl,
-             "return_pct": round((fill / p["entry"] - 1) * 100, 2), "why": why,
-             "entry_context": p.get("entry_context"), "assessments": [], "approx_context": False,
-             "spread_pct": p.get("spread_pct"), "day_pct": p.get("day_pct"), "vs_spy": p.get("vs_spy"),
+             "return_pct": round((fill / p["entry"] - 1) * 100, 2), "why": why, "spread_pct": p.get("spread_pct"),
              "closed": now().isoformat(timespec="minutes")}
         TRADES_FILE.parent.mkdir(parents=True, exist_ok=True)
         with open(TRADES_FILE, "a") as f_:
             f_.write(json.dumps(t) + "\n")
-        log("TRADE closed", ticker=sym, trade=t["id"], qty=sold, entry=p["entry"], exit=fill, pnl=pnl, why=why,
-            lesson="recorded, not learned from " + ("(a manual decision)" if tag == "hand" else "(a part of the position)"))
+        log("TRADE closed", ticker=sym, trade=t["id"], qty=sold, entry=p["entry"], exit=fill, pnl=pnl, why=why)
 
     def _closed(self, sym, exit_px, why, sold=None):
         """The position is over: its trade record. sold: the shares of the trader's own sale; without one all of the position's."""
@@ -2507,7 +2145,7 @@ class LearnTrader:
             self._give_up_buy(sym, dict(p), p["seek"])          # (r164, O6) its buy order was not found yet: a rest is still cancelled
         elif p and (p.get("buy_cancel") or p.get("more")):
             self._follow_rest(sym, p)                           # sold (a stop) while its buy still works: it is cancelled on
-        self.state.setdefault("cooldown", {})[sym] = self.clock()   # no immediate re-entry in this stock
+        self.state.setdefault("cooldown", {})[sym] = self.clock()   # (r149) not adopted from a late account list
         self._save()
         if not p:
             return
@@ -2516,10 +2154,7 @@ class LearnTrader:
         t = {"status": "closed", "ticker": sym, "id": p["id"], "kind": p["kind"], "ekind": p.get("ekind"),
              "entry": p["entry"], "qty": qty,
              "exit": exit_px, "pnl": round(pnl, 2), "return_pct": round((exit_px / p["entry"] - 1) * 100, 2) if exit_px else 0.0,
-             "why": why, "entry_context": p["entry_context"], "assessments": p.get("assessments", [])[-10:],
-             "approx_context": bool(p.get("kind") == "adopted" and not p.get("rebuilt")),
-             "spread_pct": p.get("spread_pct"), "day_pct": p.get("day_pct"), "vs_spy": p.get("vs_spy"),
-             "closed": now().isoformat(timespec="minutes")}
+             "why": why, "spread_pct": p.get("spread_pct"), "closed": now().isoformat(timespec="minutes")}
         fc = fill_cost(p, exit_px)
         if fc:
             t["fill"] = fc
@@ -2528,54 +2163,9 @@ class LearnTrader:
         with open(TRADES_FILE, "a") as f:
             f.write(json.dumps(t) + "\n")
         if exit_px:
-            w = learn_from(t)
-            log("TRADE closed", ticker=sym, trade=p["id"], qty=qty, entry=p["entry"], exit=exit_px, pnl=t["pnl"],
-                why=why, lesson="feature weights updated",
-                strongest=", ".join(k for k, _ in sorted(w.items(), key=lambda kv: -kv[1])[:3]))
+            log("TRADE closed", ticker=sym, trade=p["id"], qty=qty, entry=p["entry"], exit=exit_px, pnl=t["pnl"], why=why)
 
 
-def _default_intraday(sym):
-    from .backtest import load_intraday
-    return load_intraday(sym, period="5d", prepost=True)
-
-
-_daily_cache: dict = {}
-
-
-def _default_daily(sym):
-    import yfinance as yf
-    from .universe import quiet
-    c = _daily_cache.get(sym)
-    if c and time.time() - c[0] < 6 * 3600:
-        return c[1]
-    try:
-        with quiet():
-            df = yf.download(sym, period="1y", interval="1d", progress=False, auto_adjust=False)
-        cols = {k[0] if isinstance(k, tuple) else k: k for k in df.columns}
-        rows = [(o, h, l, c_, v) for o, h, l, c_, v in zip(df[cols["Open"]], df[cols["High"]], df[cols["Low"]],
-                                                            df[cols["Close"]], df[cols["Volume"]])
-                if not any(map(math.isnan, (o, h, l, c_)))]
-    except Exception:
-        rows = []
-    _daily_cache[sym] = (time.time(), rows)
-    return rows
-
-
-def summary() -> str:
-    ts = trades()
-    closed = [t for t in ts if t.get("status") == "closed" and t.get("exit")]
-    st = read_json(STATE_FILE) or {}
-    top = sorted(weights("regular").items(), key=lambda kv: -kv[1])
-    top_x = sorted(weights("extended").items(), key=lambda kv: -kv[1])
-    return (f"open: {', '.join(st.get('positions', {})) or 'none'}; size: {shares_per_position()[0]} share(s); "
-            f"closed: {len(closed)}, net "
-            f"${sum(t['pnl'] for t in closed):+.2f}; most trusted signals (regular hours): "
-            + ", ".join(f"{k} {v:+.2f}" for k, v in top[:3]) + "; least: "
-            + ", ".join(f"{k} {v:+.2f}" for k, v in top[-2:])
-            + "; extended hours: " + ", ".join(f"{k} {v:+.2f}" for k, v in top_x[:3]))
-
-
-# ---------------------------------------------------------------- `show`: what changed since the previous cycle
 def cycle_of(when) -> str:
     """Trading cycle (New York date) of a time: the overnight session (8 pm-4 am) and the evening
     before belong to the NEXT trading day, so 'Sunday 9 pm' counts toward Monday."""
@@ -2588,210 +2178,3 @@ def cycle_of(when) -> str:
         if t.tzinfo is None:
             t = t.replace(tzinfo=dt.timezone.utc)
     return (t.astimezone(ZoneInfo("America/New_York")) + dt.timedelta(hours=4)).strftime("%Y-%m-%d")
-
-
-def opened_at(t: dict) -> float | None:
-    """Entry time of a trade (epoch seconds), from its id 'SYM-<epoch>'."""
-    try:
-        return float(str(t.get("id", "")).rsplit("-", 1)[1])
-    except (IndexError, ValueError):
-        return None
-
-
-def closed_at(t: dict) -> float | None:
-    import datetime as dt
-    try:
-        c = dt.datetime.fromisoformat(str(t.get("closed")).replace("Z", "+00:00"))
-        return (c if c.tzinfo else c.replace(tzinfo=dt.timezone.utc)).timestamp()
-    except ValueError:
-        return None
-
-
-def replay_weights(ts: list, group: str | None = None) -> dict:
-    """Weights after learning from these trades, in order, starting from the defaults (only the
-    trades of one group - regular/extended hours by entry time - when given)."""
-    w = dict(DEFAULT_WEIGHTS)
-    for t in ts:
-        if t.get("status") == "closed" and t.get("exit") and (group is None or trade_group(t) == group):
-            w = _update(w, t)
-    return w
-
-
-def _exit_kind(why: str) -> str:
-    why = why or ""
-    return ("momentum stalled" if "stalled" in why else "momentum gone" if "momentum gone" in why else
-            "no follow-through" if "follow-through" in why else "Friday close" if "Friday" in why else
-            "trailing stop" if "trailing" in why else "break-even stop" if "break-even" in why else
-            "loose stop" if "loose stop" in why else
-            "bad entry location" if "bad entry" in why else "take profit (context)" if "take profit" in why
-            else "other")
-
-
-def cycle_stats(ts: list) -> dict:
-    """Results of one cycle's closed trades, incl. the realized high-water mark and what was given back."""
-    ts = sorted([t for t in ts if t.get("exit")], key=lambda t: closed_at(t) or 0)
-    pnls = [float(t.get("pnl") or 0) for t in ts]
-    wins = [p for p in pnls if p > 0.005]
-    losses = [p for p in pnls if p < -0.005]
-    run, peak, peak_at = 0.0, 0.0, None
-    for t, p in zip(ts, pnls):
-        run += p
-        if run > peak:
-            peak, peak_at = run, closed_at(t)
-    exits: dict = {}
-    for t in ts:
-        e = exits.setdefault(_exit_kind(t.get("why")), [0, 0.0])
-        e[0] += 1
-        e[1] += float(t.get("pnl") or 0)
-    return {"n": len(ts), "net": round(sum(pnls), 2), "wins": len(wins), "losses": len(losses),
-            "avg_win": round(sum(wins) / len(wins), 2) if wins else 0.0,
-            "avg_loss": round(sum(losses) / len(losses), 2) if losses else 0.0,
-            "best": max(ts, key=lambda t: t.get("pnl") or 0) if ts else None,
-            "worst": min(ts, key=lambda t: t.get("pnl") or 0) if ts else None,
-            "peak": round(peak, 2), "peak_at": peak_at, "end": round(run, 2),
-            "gave_back": round(peak - run, 2), "exits": exits}
-
-
-def signal_results(ts: list, min_n: int = 3) -> list:
-    """For each feature: how trades did when it was present at entry vs absent (this cycle only)."""
-    out = []
-    feat = lambda t, f: (t.get("entry_context", {}).get("features") or {}).get(f)
-    avg = lambda g: sum(float(t.get("return_pct") or 0) for t in g) / len(g)
-    win = lambda g: sum(1 for t in g if (t.get("pnl") or 0) > 0.005) / len(g)
-    for f in FEATURES:
-        on = [t for t in ts if t.get("exit") and feat(t, f) is True]
-        off = [t for t in ts if t.get("exit") and feat(t, f) is False]
-        if len(on) < min_n or len(off) < min_n:
-            continue
-        out.append({"feature": f, "n_on": len(on), "win_on": win(on), "avg_on": avg(on),
-                    "n_off": len(off), "win_off": win(off), "avg_off": avg(off), "edge": avg(on) - avg(off)})
-    return sorted(out, key=lambda r: -abs(r["edge"]))
-
-
-FRIDAY_RULE_SINCE = "2026-11-09"       # r49: trades opened before this weren't under the Friday rule
-
-
-def plan_check(all_trades: list, cycle: str, events: list, max_stocks: int) -> list:
-    """Did the trader follow its own rules during this cycle? Returns (ok, text) pairs."""
-    import datetime as dt
-    import re
-    from zoneinfo import ZoneInfo
-    et = ZoneInfo("America/New_York")
-    mine = [t for t in all_trades if t.get("closed") and cycle_of(t["closed"]) == cycle]
-    out = []
-    # 1. re-entry cooldown: no buy within 6 h after closing the same stock
-    bad = []
-    for t in mine:
-        o = opened_at(t)
-        if o is None or t.get("kind") == "adopted" or str(t.get("kind", "")).startswith("re-entry"):
-            continue
-        prev = [closed_at(x) for x in all_trades if x is not t and x.get("ticker") == t.get("ticker")
-                and x.get("exit") and (closed_at(x) or 0) <= o]
-        if prev and o - max(prev) < REENTRY_COOLDOWN_MIN * 60:
-            bad.append(f"{t['ticker']} {(o - max(prev)) / 3600:.1f} h after its exit")
-    out.append((not bad, "re-entry cooldown (6 h) respected" if not bad else "re-entered too soon: " + ", ".join(bad)))
-    # 2. never more positions than allowed
-    ev = []
-    for t in all_trades:
-        o, c = opened_at(t), closed_at(t)
-        if o and c and t.get("exit") is not None and (cycle_of(o) == cycle or cycle_of(c) == cycle):
-            ev += [(o, 1), (c, -1)]
-    n = top = 0
-    for _, d in sorted(ev):
-        n += d
-        top = max(top, n)
-    out.append((top <= max_stocks, f"at most {top} positions at once (limit {max_stocks})"))
-    # 3. Friday: no buys after 2:30 pm, nothing held over the weekend (rule exists since FRIDAY_RULE_SINCE)
-    late, kept, friday = [], [], False
-    for t in mine:
-        o, c = opened_at(t), closed_at(t)
-        if not o or not c or dt.datetime.fromtimestamp(o, et).strftime("%Y-%m-%d") < FRIDAY_RULE_SINCE:
-            continue
-        ot, ct = dt.datetime.fromtimestamp(o, et), dt.datetime.fromtimestamp(c, et)
-        friday = friday or ot.weekday() == 4
-        if ot.weekday() == 4 and ot.hour * 60 + ot.minute >= 14 * 60 + 30 and t.get("kind") != "adopted":
-            late.append(t["ticker"])
-        if any((ot.date() + dt.timedelta(days=k)).weekday() == 5 for k in range((ct.date() - ot.date()).days + 1)):
-            kept.append(t["ticker"])
-    if friday or late or kept:
-        parts = ([f"bought after 2:30 pm: {', '.join(late)}"] if late else []) + \
-                ([f"held over the weekend: {', '.join(kept)}"] if kept else [])
-        out.append((not parts, "Friday rule respected" if not parts else "Friday rule broken: " + "; ".join(parts)))
-    # 4. 'momentum gone' should fire at 2 closes below the 20-EMA: late exits
-    slow = []
-    for t in mine:
-        m = re.search(r"momentum gone \((\d+) closes", t.get("why") or "")
-        if m and int(m.group(1)) > 3 and "close below VWAP" not in (t.get("why") or ""):   # r62 waits for VWAP
-            slow.append(f"{t['ticker']} {m.group(1)} closes {float(t.get('pnl') or 0):+.2f}")
-    out.append((not slow, "momentum exits on time (2-3 closes below the 20-EMA)" if not slow else
-                f"{len(slow)} momentum exit(s) came late: " + ", ".join(slow[:6])))
-    # 5. the same order failing again and again
-    fails: dict = {}
-    for r in events:
-        if r.get("event") == "ORDER FAILED" and r.get("ts") and cycle_of(r["ts"]) == cycle:
-            k = f"{r.get('ticker')} {r.get('side')}"
-            fails[k] = fails.get(k, 0) + 1
-    rep = {k: v for k, v in fails.items() if v >= 3}
-    out.append((not rep, "no order retried over and over" if not rep else
-                "orders retried over and over: " + ", ".join(f"{k} x{v}" for k, v in rep.items())))
-    return out
-
-
-CASH_EVENTS = ("buy_skipped_cash", "size_cut_cash", "pick_skipped_cash")
-
-
-def cash_counts(events: list, cycle: str) -> dict:
-    """How often buying power got in the way during a cycle (each counted once per stock per 30 min),
-    plus buys Robinhood rejected for buying power."""
-    out = {"skipped": 0, "skipped_stocks": set(), "size_cut": 0, "unaffordable": 0, "rejected": 0}
-    for r in events:
-        if not r.get("ts") or cycle_of(r["ts"]) != cycle:
-            continue
-        e = r.get("event")
-        if e == "buy_skipped_cash":
-            out["skipped"] += 1
-            out["skipped_stocks"].add(r.get("ticker"))
-        elif e == "size_cut_cash":
-            out["size_cut"] += 1
-        elif e == "pick_skipped_cash":
-            out["unaffordable"] += int(r.get("count") or 1)
-        elif e == "ORDER FAILED" and r.get("side") == "buy" and "can only purchase" in str(r.get("note") or ""):
-            out["rejected"] += 1
-    out["skipped_stocks"] = sorted(x for x in out["skipped_stocks"] if x)
-    return out
-
-
-def compare(cycle: str | None = None, events: list | None = None, max_stocks: int = 15) -> dict | None:
-    """Everything `python -m trader show` prints: one cycle vs the one before it."""
-    ts = [t for t in trades() if t.get("status") == "closed" and t.get("closed")]
-    ts.sort(key=lambda t: closed_at(t) or 0)
-    days = sorted({cycle_of(t["closed"]) for t in ts if t.get("exit")})
-    if not days:
-        return None
-    cycle = cycle or days[-1]
-    if cycle not in days:
-        return {"error": f"no closed trades in cycle {cycle}; cycles with trades: {', '.join(days)}"}
-    prev = ([d for d in days if d < cycle] or [None])[-1]
-    w0 = {g: replay_weights([t for t in ts if cycle_of(t["closed"]) < cycle], g) for g in GROUPS}
-    w1 = {g: replay_weights([t for t in ts if cycle_of(t["closed"]) <= cycle], g) for g in GROUPS}
-    stored = (_weights_data().get("groups") or {})
-    in_cycle = [t for t in ts if cycle_of(t["closed"]) == cycle]
-    prev_ts = [t for t in ts if prev and cycle_of(t["closed"]) == prev]
-    events = events or []
-    lesson = lambda r: r.get("event") == "lesson" and r.get("ts") and r.get("text")
-    seen = {r["text"] for r in events if lesson(r) and cycle_of(r["ts"]) < cycle}
-    new_lessons = list(dict.fromkeys(r["text"] for r in events if lesson(r) and cycle_of(r["ts"]) == cycle
-                                     and r["text"] not in seen))
-    eq = [r for r in events if r.get("event") == "learn_equity" and r.get("cycle") == cycle and r.get("total") is not None]
-    equity = ({"best": max(r["total"] for r in eq), "best_ts": max(eq, key=lambda r: r["total"])["ts"],
-               "last": eq[-1]["total"]} if eq else None)
-    return {"cycle": cycle, "previous": prev, "this": cycle_stats(in_cycle), "prev": cycle_stats(prev_ts),
-            "cash": cash_counts(events, cycle), "cash_prev": cash_counts(events, prev) if prev else None,
-            "equity": equity, "windows": window_record(in_cycle), "windows_all": window_record(ts),
-            "w_before": w0, "w_after": w1,
-            "replay_matches": cycle != days[-1] or all(abs(w1[g].get(k, 0) - v) < 1e-6
-                                                       for g in GROUPS for k, v in (stored.get(g) or {}).items()),
-            "groups_n": {g: sum(1 for t in ts if t.get("exit") and cycle_of(t["closed"]) == cycle and trade_group(t) == g)
-                         for g in GROUPS},
-            "signals": signal_results(in_cycle), "lessons": new_lessons,
-            "plan": plan_check(ts, cycle, events, max_stocks), "cycles": days}

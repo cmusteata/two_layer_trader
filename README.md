@@ -97,7 +97,6 @@ any sell-off position is open, the pick size is capped at its value when that ep
 Reference commands:
 
     python -m trader report       results, win rate, fill cost per setup
-    python -m trader show [date]  what was learned this cycle
     python -m trader test --price 25   self-tests (no live services, no money)
 
 ## First-time setup (Windows PowerShell)
@@ -107,7 +106,7 @@ Reference commands:
     .venv\Scripts\Activate.ps1
     pip install -r requirements.txt
     copy config.example.yaml config.yaml
-    python -m trader tools        Robinhood login, then the list of its tools (no orders)
+    python -m trader start        self-test, Robinhood login, then LIVE trading with real money
 
 The trader re-runs itself with `.venv` if it isn't activated.
 
@@ -121,11 +120,6 @@ are **not public** (not in this repository). What is published: the status and t
 test results of each live rule in RULES.md, and what is still to be tested in HANDOFF.md under "Open items".
 The full log of tested and rejected ideas is private. Backtests use today's index members, so they are
 flattered by survivorship; live fills are compared with the backtest per setup.
-
-## Older code still in the repository
-
-The momentum trader that bought until r98 is gone since r170. What is left of it are statistics in `learnmode.py` and
-`learnshadow.py` (signal weights, virtual trades), shown by `show` and `status`; no trade depends on them.
 
 ## Rollback
 
