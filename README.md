@@ -1,12 +1,12 @@
 # Two-layer trader
 
-**Two layers:** code decides and enforces every trade and every risk limit; Claude explains trades and reviews results, but never places orders. The whole project (research, code, tests and 150 versions) was built with Claude Code.
+Code decides and enforces every trade and every risk limit. No AI model runs in the trader. The whole project (research, code, tests and 150 versions) was built with Claude Code.
 
 The story behind it, including what broke and what didn't work: [Software engineering isn't about coding anymore. It's about guardrails](https://www.linkedin.com/pulse/software-engineering-isnt-coding-anymore-its-lessons-from-musteata-ojapc/)
 
 **Disclaimer:** a personal project trading a small real-money account. Not investment advice. Past results don't predict future ones. Use at your own risk.
 
-**To run it you need:** a Robinhood agentic trading account, Python 3, and Claude Code (optional: a Claude API key as backup).
+**To run it you need:** a Robinhood agentic trading account and Python 3.
 
 An automated trader for a Robinhood agentic account (real money). It buys only on two market setups
 that were tested on years of history and found profitable after costs. It trades regular hours only
@@ -25,9 +25,6 @@ with real money. Pull requests go to `dev`, see `CONTRIBUTING.md`.
   `python -m trader` warns before it expires.
 - **Data:** Robinhood quotes and bars for decisions; Yahoo (yfinance) for daily history (betas,
   volatility lists, research). The S&P 1500 member list is refreshed daily after 16:30 from Wikipedia.
-- **Claude:** does not choose trades. Claude Code (Claude subscription) writes a plain-words
-  explanation for closed trades and a daily review; the Claude API is the backup when Claude Code
-  is unavailable (capped per day). Entries, exits and limits are plain code.
 - **Rule changes:** a live rule changes only when the new rule beats the current one on the same
   historical days with a paired t >= 2 and both halves of the period agree. Weaker results are
   logged as "unproven" and re-tested later. User rules can be exceptions.
@@ -102,7 +99,6 @@ Reference commands:
     python -m trader macro        market reading for the current session (--all: full detail)
     python -m trader mag7         the 7 largest stocks: prices, votes, shocks
     python -m trader report       results, win rate, fill cost per setup
-    python -m trader lessons      Claude's lessons from closed trades
     python -m trader show [date]  what was learned this cycle
     python -m trader test --price 25   self-tests (no live services, no money)
 
@@ -115,11 +111,9 @@ The macro, MAG7 and overnight readings are recorded for research; they do not de
     .venv\Scripts\Activate.ps1
     pip install -r requirements.txt
     copy config.example.yaml config.yaml
-    python -m trader setup        Robinhood login + read-only checks
+    python -m trader tools        Robinhood login, then the list of its tools (no orders)
 
-Optional: `setx ANTHROPIC_API_KEY "your-key"` (API backup for Claude), and Claude Code installed
-and logged in with your Claude account (`claude` once). The trader re-runs itself with `.venv`
-if it isn't activated.
+The trader re-runs itself with `.venv` if it isn't activated.
 
 `config.yaml` (not committed) holds your settings; missing settings get defaults from
 `trader/common.py`. Records, logs and research data live in `data/` and `logs/` (not committed).
@@ -134,11 +128,8 @@ flattered by survivorship; live fills are compared with the backtest per setup.
 
 ## Older code still in the repository
 
-The learning-mode momentum trader (`learnmode.py`, `playbook.py`), the Claude-planned strategy mode
-(`executor.py`, `risk.py`, `evolve.py`, `strategy*.py`, `scanner.py`, `shadow.py`, `activity.py`) and
-their commands (`run`, `analyze`, `evolve`, `tune`, `backtest`, `scan`, `symbol`) are kept for
-rollback but **do not trade**: since r99 live money goes only to the two setups above. Their exit
-rules still manage any older position they opened.
+The momentum trader inside `learnmode.py`, with `playbook.py`, **does not trade**: since r99 live money goes
+only to the two setups above. Its exit rules still manage any older position it opened.
 
 ## Rollback
 

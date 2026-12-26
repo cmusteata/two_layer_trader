@@ -601,9 +601,8 @@ def fill_cost(p: dict, exit_px) -> dict | None:
 
 
 class LearnTrader:
-    def __init__(self, cfg, broker, intraday_loader=None, daily_loader=None, clock=time.time, explain=None,
-                 et_now=None):
-        self.cfg, self.broker, self.clock, self.explain = cfg, broker, clock, explain
+    def __init__(self, cfg, broker, intraday_loader=None, daily_loader=None, clock=time.time, et_now=None):
+        self.cfg, self.broker, self.clock = cfg, broker, clock
         self.et_now = et_now or _et_now
         self.intraday = intraday_loader or _default_intraday
         self._custom_intraday = intraday_loader is not None
@@ -3892,13 +3891,6 @@ class LearnTrader:
         with open(TRADES_FILE, "a") as f:
             f.write(json.dumps(t) + "\n")
         if exit_px:
-            if self.explain and p.get("ekind") not in SU.BY_EKIND:
-                # (r105) no Claude explanation for tested-setup trades: its momentum-era framing ("no entry
-                # context") produced misleading lessons; setups are judged on their per-setup results instead
-                try:
-                    self.explain(t)
-                except Exception as e:
-                    log("explain_error", error=repr(e)[:120])
             w = learn_from(t)
             log("TRADE closed", ticker=sym, trade=p["id"], qty=qty, entry=p["entry"], exit=exit_px, pnl=t["pnl"],
                 why=why, lesson="feature weights updated",
