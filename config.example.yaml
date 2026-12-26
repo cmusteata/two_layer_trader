@@ -1,6 +1,2 @@
 # Copy to config.yaml and edit. Missing settings get safe defaults (see trader/common.py).
-management:
-  robinhood_lists: ["Swing"]     # your Robinhood list(s); remove the line to use all lists
-  # learn_max_stocks: 15
-
 paper_cash: 5000

@@ -4,12 +4,12 @@ A new session reads this file first, all of it. LIVE trading system, real money.
 Then CLAUDE.md (how we work), RULES.md only for the rule IDs you need (47 KB), and `../PLAN.md` (private: what is next, the user's decisions).
 IDs such as `ev-061` are records, private, in `../records`: `python tools/records.py show ev-061`. More under "How to find the rest".
 
-## Current state (2026-12-25)
-- **r166 is live since 2026-12-24** (CHANGELOG.md; P25, P26, O2, E6).
+## Current state (2026-12-26)
+- **r166 is live since 2026-12-24** (P25, P26, O2, E6). r168 to r171 (smaller code, no rule changes) are built, not live.
 - Agents: `analyst` (cases), `keeper` (causes of failures), `reconciler` (a day against the rules, not log-analyst), `quant` (studies).
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
 - No positions, no open orders. Last sell-off signal: 12-10. Closed trades: sell-off 29 (16 won), gap-down 16 (8 won), all modes 339.
-- Fri 12-25: market closed. The Robinhood login expires on Tue 12-29 at 15:14 ET: the user logs in before.
+- The Robinhood login expires on Tue 12-29 at 15:14 ET: the user logs in before.
 - No order has gone out since r164. After the first one, look for the event `ref_id_kept` or `ref_id_not_kept`.
 - `python -m trader` (live folder): version, positions, login expiry, results. No account amounts here.
 
@@ -31,7 +31,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - `pause` stops all buys until `resume`, also over a restart; exits and stops go on (B6).
 - `resume` ends a pause; without a pause it ends a -15% stop (B2). Both on: a second `resume` for the stop.
 - `money`: open questions about deposits and withdrawals (B5); `money deposit`, `withdrawal` or `neither` answers; `money record ...` counts an old one in `report` only.
-- `why` (today's picks, orders, exits), `watch` (live feed), `report`, `status`, `show [date]`, `bars` (SPY).
+- `why` (today's picks, orders, exits), `watch` (live feed), `log`, `report`, `status`.
 - `test --price 25`: self-tests, only in the clone. `config.yaml` is the user's, never read it; defaults: `common.load_config` (`fact-041`).
 
 ## The setups in short (the rules are in RULES.md)
@@ -88,5 +88,5 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - `python tools/records.py find "rate limit"`: quotes = the phrase, else each word alone; 20 hits at most; `find stop "group: evidence"` searches one group. No hit: other
   words. Groups: `chg-` builds and decisions, `ev-` research, `fact-` how things work, `old-` rules no longer used.
 - A build's record: `chg-r104`. Its working notes: `../reports/<build>/`.
-- Code map: `fact-056` (files it names and `trader/` lacks went in r168 to r170). Start with `learnmode.py` (loop, orders, exits), `setups.py`, `selloff.py`, `robinhood.py`, `money.py`, `__main__.py`.
+- Code map: `fact-056` (files it names and `trader/` lacks went in r168 to r171). Start with `learnmode.py` (loop, orders, exits), `setups.py`, `selloff.py`, `robinhood.py`, `money.py`, `__main__.py`.
 - Research data and its weekly collector: `fact-019`. Suite and replays on a copy: `fact-037`, `chg-031`.

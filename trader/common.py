@@ -26,7 +26,6 @@ MANAGEMENT_DEFAULTS = {
     "max_position_pct": 0.25,      # largest position in one stock: 25%
     "max_total_pct": 0.50,         # all positions combined: 50%
     "daily_loss_pct": 0.01,        # daily_loss_usd in the limits: 1% of equity
-    "robinhood_lists": None,       # None = all your Robinhood lists; or e.g. ["My Momentum"]
 }
 
 _PCT_TO_USD = {"max_order_pct": "max_order_usd", "max_position_pct": "max_position_usd",

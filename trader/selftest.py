@@ -30,6 +30,13 @@ def _entries(cfg):
     return entries_text(cfg, *[True] * (len(inspect.signature(entries_text).parameters) - 1))
 
 
+def _friday(LM, at):
+    """friday_rule as the trader's loop asks it; before r171 it took playbook=True for that."""
+    import inspect
+    two = "playbook" in inspect.signature(LM.friday_rule).parameters
+    return LM.friday_rule(at, **({"playbook": True} if two else {}))
+
+
 class Prices:
     def __init__(self, px): self.px = dict(px)
     def quotes(self, tickers): return {t: self.px[t] for t in tickers if t in self.px}
@@ -308,46 +315,12 @@ def tradable_tests(base):
     """The universe lists."""
     cfg = copy.deepcopy(base)
     from . import universe as U
-    U.UNIVERSE_FILE.unlink(missing_ok=True)
-    screens = {"most_actives": [{"symbol": "AAA", "quoteType": "EQUITY", "market": "us_market"},
-                                {"symbol": "BRK.B", "quoteType": "EQUITY", "market": "us_market"},
-                                {"symbol": "^VIX", "quoteType": "INDEX", "market": "us_market"},
-                                {"symbol": "SHOP.TO", "quoteType": "EQUITY", "market": "ca_market"}],
-               "day_gainers": [{"symbol": "BBB", "quoteType": "EQUITY", "market": "us_market"},
-                               {"symbol": "AAA", "quoteType": "EQUITY", "market": "us_market"}]}
-    found = U.discover(screens=list(screens), fetch=lambda n: screens.get(n, []))
-    check("universe comes from live market screens (US stocks/ETFs only, no duplicates)", found == ["AAA", "BBB"], str(found))
-    mk = lambda px, vol, rng: [(px, px * (1 + rng / 2), px * (1 - rng / 2), px, vol)] * 20
-    daily = {"AAA": mk(20, 3_000_000, 0.03), "BBB": mk(1.5, 50_000_000, 0.05),     # BBB: under $2
-             "CCC": mk(500, 1_000_000, 0.03), "DDD": mk(20, 100_000, 0.03),       # CCC: unaffordable, DDD: illiquid
-             "EEE": mk(20, 3_000_000, 0.005), "FFF": mk(30, 5_000_000, 0.04)}    # EEE: doesn't move enough
-    ranked = [r["symbol"] for r in U.filter_rank(daily, 200.0)]
-    check("filter keeps affordable, liquid stocks that move enough",
-          set(ranked) == {"FFF", "AAA"}, str(ranked))
-    many = {f"M{k}": mk(20, 30_000_000, 0.07) for k in range(50)}          # volatile small movers
-    many["NVDA"] = mk(180, 30_000_000_000 / 180, 0.025)                    # huge volume, modest range
-    lead = [r["symbol"] for r in U.filter_rank(many, 200.0)]
-    check("liquidity leaders (e.g. NVDA at $180, 2.5% range) always make the universe, ahead of movers",
-          "NVDA" in lead and lead.index("NVDA") == 0, str(lead[:5]))
-    cfgU = copy.deepcopy(cfg); cfgU["limits"]["max_order_usd"] = 200.0       # a ~$2,000 account
-    syms = U.build(cfgU, fetch=lambda n: screens.get(n, []), daily_loader=lambda f: daily)
-    check("universe is cached for the day", set(syms) == {"FFF", "AAA"} and U.cached() == syms)
-    syms2 = U.build(cfgU, fetch=lambda n: (_ for _ in ()).throw(RuntimeError("screens down")), daily_loader=lambda f: {})
-    check("screens unavailable => last built universe is used (never a fixed list)", syms2 == syms)
     import io as _io, contextlib as _cl
     buf = _io.StringIO()
     with _cl.redirect_stdout(buf), _cl.redirect_stderr(buf):
         with U.quiet():
             print("['MPW']: possibly delisted; no price data found")
     check("Yahoo's raw warnings never reach the screen", buf.getvalue() == "")
-    real_build = U.build
-    U.build = lambda *a_, **k_: (_ for _ in ()).throw(AssertionError("test tried to use the internet"))
-    try:
-        check("today's universe is reused all day (New York date, also after 7 pm ET)",
-              U.today_universe(cfgU) == syms)
-    finally:
-        U.build = real_build
-    U.UNIVERSE_FILE.unlink(missing_ok=True)
 
 
 def engine_tests(base):
@@ -570,45 +543,10 @@ def robinhood_list_tests(base):
             return super().call(name, args)
 
     b = RobinhoodBroker(base, conn=FR(True))
-    lists = b.watchlist_symbols()
-    check("reads your Robinhood lists (stocks only, crypto left out)",
-          lists == {"My Picks": ["AAA", "BBB"], "Swing": ["BBB", "CCC"]}, str(lists))
     tr = b.tradability(["AAA", "BBB", "CCC"])
     check("reads Robinhood's per-session eligibility (CCC not in the overnight session)",
           tr["AAA"]["overnight"] is True and tr["CCC"]["overnight"] is False, str({k: v["overnight"] for k, v in tr.items()}))
     check("detects that orders require your manual approval", b.approvals_required() is True)
-
-    # bars from Robinhood, including the overnight session
-    class FRH(FR):
-        seen = {}
-        def __init__(self):
-            super().__init__(False)
-            self.tools.append(types.SimpleNamespace(name="get_equity_historicals", input_schema=sch({
-                "symbols": {"type": "array", "items": {"type": "string"}}, "start_time": {"type": "string"},
-                "end_time": {"type": "string"}, "interval": {"type": "string", "enum": ["5minute", "hour", "day"]},
-                "bounds": {"type": "string", "description": "One of 'regular' (RTH, default), 'extended', 'trading', '24_5', '24_7'."}},
-                ["symbols"])))
-        def call(self, name, args):
-            if name == "get_equity_historicals":
-                FRH.seen = args
-                rows = []
-                for hh, mm in ((21, 0), (21, 5), (2, 30), (8, 0), (10, 0)):          # UTC-5 => ET
-                    import datetime as _d
-                    t = _d.datetime(2026, 11, 10, (hh + 5) % 24, mm, tzinfo=_d.timezone.utc)
-                    if hh >= 21:
-                        t = t - _d.timedelta(days=1)
-                    rows.append({"begins_at": t.isoformat().replace("+00:00", "Z"), "open_price": "10",
-                                 "high_price": "10.1", "low_price": "9.9", "close_price": "10.05", "volume": 500})
-                return {"results": [{"symbol": s_, "historicals": rows} for s_ in args["symbols"]]}
-            return super().call(name, args)
-    bh = RobinhoodBroker(base, conn=FRH())
-    hb = bh.historicals(["NVDA"])
-    keys = [x[5].split(" ")[-1] if " " in x[5] else "regular" for x in hb.get("NVDA", [])]
-    check("bars come from Robinhood, asking for 5-minute bars over the 24/5 session (overnight included)",
-          FRH.seen.get("interval") == "5minute" and FRH.seen.get("bounds") == "24_5" and len(hb.get("NVDA", [])) == 5,
-          str(FRH.seen))
-    check("overnight bars (8 pm-4 am ET) are recognized as their own session",
-          keys.count("night") == 3 and "pre" in keys and "regular" in keys, str(keys))
 
     # r65: a dead session (every call times out) is replaced by a new one
     class FRDead(FR):
@@ -668,23 +606,6 @@ def robinhood_list_tests(base):
     check("a rejected request is not mistaken for a dead session",
           not _R._connection_dead(RuntimeError("get_quote: invalid symbol")) and _R._connection_dead(TimeoutError()))
 
-    class FRBig(FRH):                         # Robinhood's 1 MB answer limit (the r59 premarket blackout)
-        calls = []
-        def call(self, name, args):
-            if name == "get_equity_historicals":
-                FRBig.calls.append(len(args["symbols"]))
-                if len(args["symbols"]) > 2:
-                    raise RuntimeError("SSE stream failed: Server-sent event exceeded the 1048576 byte limit.")
-            return super().call(name, args)
-    bb = RobinhoodBroker(base, conn=FRBig())
-    six = ["A1", "A2", "A3", "A4", "A5", "A6"]
-    got = bb.historicals(six, lookback_hours=30)
-    check("bars: an answer over Robinhood's 1 MB limit is split and retried; every stock still gets Robinhood bars",
-          sorted(got) == six and FRBig.calls[0] == 6, f"{sorted(got)} {FRBig.calls}")
-    FRBig.calls = []
-    bb.historicals(["A1", "A2", "A3"])
-    check("bars: 7 days of 24/5 bars are asked one stock per call (fits the limit)", FRBig.calls == [1, 1, 1], str(FRBig.calls))
-
     class FRP(FR):
         def __init__(self):
             super().__init__(False)
@@ -716,53 +637,11 @@ def robinhood_list_tests(base):
     check("holdings read from get_equity_positions (the portfolio tool only has totals)",
           set(pos) == {"OKLO", "PLTR"} and pos["OKLO"].avg_cost == 23.55 and bp.cash() == 1312.81, str(pos))
     check("...and when they don't", RobinhoodBroker(base, conn=FR(False)).approvals_required() is False)
-    cfg24 = copy.deepcopy(base); cfg24["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
-    cfgday = copy.deepcopy(base); cfgday["sessions"] = ["regular"]
-    for c_ in (cfg24, cfgday):                    # tests use their own lists, not your config's names
-        c_["management"]["robinhood_lists"] = None
-    s24, d24 = U.from_robinhood(cfg24, b)
-    sday, _ = U.from_robinhood(cfgday, b)
-    check("24/5 mode: stocks not eligible overnight stay in the universe (traded 7 am-8 pm)",
-          s24 == ["AAA", "BBB", "CCC"] and U.OVERNIGHT_INELIGIBLE == ["CCC"], f"{s24} {U.OVERNIGHT_INELIGIBLE}")
-    check("market-hours mode: all stocks from your lists", sday == ["AAA", "BBB", "CCC"], str(sday))
-    U.UNIVERSE_FILE.unlink(missing_ok=True)
-    syms = U.build(cfg24, broker=b, daily_loader=lambda f: {})
-    check("universe built from your lists (Yahoo not used to choose stocks); overnight-ineligible ones remembered",
-          syms == ["AAA", "BBB", "CCC"] and "Robinhood lists" in (read_json(U.UNIVERSE_FILE) or {}).get("source", "")
-          and U.overnight_ineligible() == {"CCC"})
-    # lists re-read every 30 min: a stock added intraday joins the universe
-    from .universe import _et_day
-    rb_, _ = U.refresh(cfg24, b, daily_loader=lambda f: {})
-    check("lists unchanged: no rebuild", rb_ is False)
-    orig_call = b.conn.call
-    def added_call(name, args):
-        r_ = orig_call(name, args)
-        if name == "get_watchlist_items" and args.get("list_id") == "L2":
-            r_ = {"results": r_["results"] + [{"symbol": "SPCX", "object_type": "instrument"}]}
-        return r_
-    b.conn.call = added_call
-    rb2, desc2 = U.refresh(cfg24, b, daily_loader=lambda f: {})
-    check("a stock added to your list intraday (SPCX) joins the universe at the next refresh",
-          rb2 and "SPCX" in U.cached() and "added SPCX" in desc2, desc2)
-    b.conn.call = orig_call
-    U.UNIVERSE_FILE.unlink(missing_ok=True)
-    cfgl = copy.deepcopy(cfgday); cfgl["management"]["robinhood_lists"] = ["Swing"]
-    check("optionally only the lists you name", U.from_robinhood(cfgl, b)[0] == ["BBB", "CCC"])
-
-
-def _shadow_positive(n=100, avg=0.1):
-    """Seed closed shadow trades so the size rule's shadow gate (r67) is open."""
-    from . import learnshadow as LS
-    LS.DONE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with open(LS.DONE_FILE, "w") as f_:
-        for _ in range(n):
-            f_.write(json.dumps({"sym": "S", "t": 0, "closed": 1, "px": 1, "cost": 0, "info": {},
-                                 "res": {LS.LIVE_RULE: avg}}) + "\n")
 
 
 def playbook_tests(base):
     """(r90, r144) positions changed by hand in the account, and stock splits."""
-    from . import learnmode as LM, learnshadow as LS
+    from . import learnmode as LM
     from .brokers import PaperBroker, Result
     print("\nPositions changed by hand (r90) and splits (r144):")
     cfg = copy.deepcopy(base)
@@ -773,7 +652,7 @@ def playbook_tests(base):
     when = {"t": dt.datetime(2026, 11, 16, 9, 0, tzinfo=ny)}
 
     def reset():
-        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
             f.unlink(missing_ok=True)
 
     def at(h, m):
@@ -891,7 +770,7 @@ def playbook_tests(base):
 
 def manual_tests(base):
     """(r111, user) Shares bought by hand or transferred in: adopted, kept, -20% stop under the average cost."""
-    from . import learnmode as LM, learnshadow as LS, setups as SU
+    from . import learnmode as LM, setups as SU
     from .brokers import Position as _Pos
     print(chr(10) + "Manual / transferred positions (r111): adopted, held, stop -20% under the average cost:")
     ny = _ZoneInfo("America/New_York")
@@ -902,7 +781,7 @@ def manual_tests(base):
         when["t"] = dt.datetime(2026, 11, d, h, m, tzinfo=ny)
         clock["t"] = when["t"].timestamp()
 
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
     cfg = copy.deepcopy(base)
     cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown", "setups": []}
@@ -966,13 +845,13 @@ def manual_tests(base):
 
 def close_tests(base):
     """(r118) `python -m trader close`: every position sold at once; the setups carry on."""
-    from . import learnmode as LM, learnshadow as LS
+    from . import learnmode as LM
     from .brokers import Position as _Pos
     from .common import CLOSE_FILE, write_json
     print(chr(10) + "Close all (r118):")
     ny = _ZoneInfo("America/New_York")
     clock = {"t": dt.datetime(2026, 11, 18, 11, 0, tzinfo=ny).timestamp()}
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE, CLOSE_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE, CLOSE_FILE):
         f.unlink(missing_ok=True)
     cfg = copy.deepcopy(base)
     cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown", "setups": []}
@@ -1020,11 +899,11 @@ def banner_tests(base):
 def guard_tests(base):
     """(r114) Account crash breakers for setup buys, and the fill-cost record."""
     from .common import read_json, write_json
-    from . import learnmode as LM, learnshadow as LS
+    from . import learnmode as LM
     print(chr(10) + "Account guards and fill cost (r114):")
     ny = _ZoneInfo("America/New_York")
     clock = {"t": dt.datetime(2026, 11, 18, 15, 51, tzinfo=ny).timestamp()}
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
     cfg = copy.deepcopy(base)
     cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown", "setups": []}
@@ -1078,7 +957,7 @@ def _gapdown_on(fn):
 @_gapdown_on
 def gapdown_tests(base):
     """(r99) Market gap-down setup: list, signal, picks, buy window, regular hours only, hold to the close."""
-    from . import learnmode as LM, learnshadow as LS, gapdown as GD
+    from . import learnmode as LM, gapdown as GD
     from .brokers import Result
     print(chr(10) + "Gap-down setup (r99): market gap-down day, most volatile gap-downs bought at the open, sold at 15:55:")
     ny = _ZoneInfo("America/New_York")
@@ -1098,7 +977,7 @@ def gapdown_tests(base):
     check("exit: held to 15:55; only an emergency stop at -10% before that",
           GD.exit_reason(100, 95, 12 * 60) is None and GD.exit_reason(100, 89.9, 10 * 60).startswith("emergency")
           and GD.exit_reason(100, 101, 15 * 60 + 55).startswith("time"))
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
     cfg = copy.deepcopy(base)
     cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
@@ -1236,7 +1115,7 @@ def gapdown_tests(base):
     # (r141) 12-03 COIN: a dip order rested unfilled (price bounced), was dropped as a "closed" trade at 9:40 and its
     # order stayed open at Robinhood. Now: unfilled at the cut-off -> cancelled and bought at the cut-off price;
     # unfilled 10 minutes after any buy -> cancelled, dropped, no trade record.
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.TRADES_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
 
     class RB(GB):
@@ -1255,7 +1134,7 @@ def gapdown_tests(base):
             return True
 
     for rest_n, lab in ((1, "cut"), (9, "drop")):
-        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.TRADES_FILE, PAPER_FILE):
             f.unlink(missing_ok=True)
         GB.orders.clear()
         RB.cancels.clear()
@@ -1299,7 +1178,7 @@ def gapdown_tests(base):
                   str((RB.cancels, list(t4.state["positions"]), trades[:2])))
     # (r143) 12-04: SPY -0.72% at 9:30 -> signal; CLSK bought on its dip; at 9:32 SPY was back to -0.49% and the
     # re-check ended the day's buys (MARA, COHR never bought). The SPY gap is decided once, at the first look.
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.TRADES_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
     GB.orders = []
     b5 = GB(5000.0, Prices({"SPY": 600.0, **{s_: 20.0 for s_ in stocks}}))
@@ -1321,14 +1200,14 @@ def gapdown_tests(base):
     check("(r143) SPY's gap is decided once at the open: SPY recovering to -0.48% after the signal does not call "
           "off the picks still waiting (12-04: only CLSK of 3 was bought)",
           buys5 == ["V3", "V1", "V4"], str(buys5))
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.TRADES_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
 
 
 @_gapdown_on
 def calendar_tests(base):
     """(r102) NYSE calendar: holidays (no trading), 13:00 early closes (close-relative rules move 3 hours earlier)."""
-    from . import common as C, learnmode as LM, learnshadow as LS, selloff as SO
+    from . import common as C, learnmode as LM, selloff as SO
     print(chr(10) + "Exchange calendar (r102): holidays and 13:00 early closes:")
     ny = _ZoneInfo("America/New_York")
     et = lambda y, mo, d, h, m: dt.datetime(y, mo, d, h, m, tzinfo=ny)
@@ -1345,14 +1224,14 @@ def calendar_tests(base):
           C.close_clock(et(2026, 11, 27, 12, 55)) == 15 * 60 + 55 and C.close_clock(et(2026, 11, 30, 15, 55)) == 15 * 60 + 55)
     check("calendar covers the next 60 days (extend HOLIDAYS / EARLY_CLOSE in common.py)",
           dt.date.today() + dt.timedelta(days=60) <= C.CALENDAR_END)
-    fr = [LM.friday_rule(et(*x)) for x in ((2026, 11, 25, 15, 51), (2026, 11, 24, 15, 51), (2026, 11, 27, 11, 31),
+    fr = [_friday(LM, et(*x)) for x in ((2026, 11, 25, 15, 51), (2026, 11, 24, 15, 51), (2026, 11, 27, 12, 31),
                                            (2026, 11, 27, 12, 51), (2026, 12, 24, 12, 51), (2026, 11, 20, 15, 51),
                                            (2026, 11, 26, 15, 51))]
     check("weekend rule on the last trading day before any break (Wed before Thanksgiving, Thu Dec 24), at "
           "close-relative times on early closes", fr == ["flatten", None, "no_buys", "flatten", "flatten", "flatten", None], str(fr))
     # Fridays: keep trading, still flat for the weekend
     fri = lambda h, m: dt.datetime(2026, 11, 13, h, m, tzinfo=ny)
-    fr = [LM.friday_rule(fri(*x), playbook=True) for x in ((14, 45), (15, 35), (15, 51), (17, 0), (19, 35), (19, 46))]
+    fr = [_friday(LM, fri(*x)) for x in ((14, 45), (15, 35), (15, 51), (17, 0), (19, 35), (19, 46))]
     check("Fridays (playbook): trading until 3:30 pm and again after hours; flat before 4 pm and before 8 pm",
           fr == [None, "no_buys", "flatten", None, "no_buys", "flatten"], str(fr))
     e = et(2026, 11, 20, 15, 51).timestamp()
@@ -1366,7 +1245,7 @@ def calendar_tests(base):
         when["t"] = et(2026, 11, 27, h, m)
         clock["t"] = when["t"].timestamp()
 
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
     cfg = copy.deepcopy(base)
     cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
@@ -1425,7 +1304,7 @@ def calendar_tests(base):
 @_gapdown_on
 def selloff_tests(base):
     """(r101) Sell-off reversal setup running beside the gap-down setup."""
-    from . import learnmode as LM, learnshadow as LS, selloff as SO, setups as SU
+    from . import learnmode as LM, selloff as SO, setups as SU
     print(chr(10) + "Sell-off reversal setup (r101): SPY <= -1% near the close, 5 biggest losers held 5 days; runs beside gap-down:")
     ny = _ZoneInfo("America/New_York")
     clock = {"t": 0.0}
@@ -1498,7 +1377,7 @@ def selloff_tests(base):
     check("enabled setups: both by default; management.setups selects; entry_mode playbook = none",
           SU.enabled({}) == ["gapdown", "selloff"] and SU.enabled({"management": {"setups": ["selloff", "x"]}}) == ["selloff"]
           and SU.enabled({"management": {"entry_mode": "playbook"}}) == [])
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
     cfg = copy.deepcopy(base)
     cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
@@ -1533,8 +1412,6 @@ def selloff_tests(base):
     t_.so_beta_loader = lambda syms: (beta_asked.append(list(syms)) or
                                       {"L1": 1.0, "L2": 2.5, "L3": 2.0, "L4": 0.5, "L5": 1.5, "L6": 3.0, "V1": 1.2})
     t_.overnight_reader = lambda: None
-    real_spp = LM.shares_per_position
-    LM.shares_per_position = lambda: (5, "test: momentum rule says 5 shares")
     # Wednesday 11-18: gap-down at the open (SPY -0.8%) AND a sell-off into the close (SPY -1.5%)
     at(18, 8, 5)
     t_.tick("premarket", [])
@@ -1630,7 +1507,6 @@ def selloff_tests(base):
     t_.tick("regular", [])
     check("sold near the close 5 trading days after the buy (Wed -> next Wed), not before",
           mid == set(so_buys) - {"L2"} and not t_.state["positions"], str((mid, t_.state["positions"].keys())))
-    LM.shares_per_position = real_spp
     tr = [json.loads(x) for x in open(LM.TRADES_FILE) if x.strip()]
     check("closed trades record their setup (ekind) for per-setup results; no Claude explanation for them (r105)",
           {x["ekind"] for x in tr} == {"gapdown", "selloff"} and len(tr) == 7
@@ -1799,18 +1675,9 @@ def show_tests(base):
     from .common import JOURNAL
     ny = ZoneInfo("America/New_York")
     at = lambda d, h, m=0: dt.datetime(2026, 11, d, h, m, tzinfo=ny).timestamp()
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
         f.unlink(missing_ok=True)
-    print("\n`show`, learning-mode status and startup line:")
-    # premarket bars must not shift the regular session (the bug that blocked all live trades)
-    import pandas as _pd
-    from . import backtest as bt
-    t_pre = _pd.Timestamp("2026-11-05 08:00", tz="America/New_York")
-    t_reg = _pd.Timestamp("2026-11-05 10:00", tz="America/New_York")
-    t_post = _pd.Timestamp("2026-11-05 17:00", tz="America/New_York")
-    check("session keys: premarket / regular / after-hours bars are separate sessions",
-          (bt.session_day(t_pre), bt.session_day(t_reg), bt.session_day(t_post))
-          == ("2026-11-05 pre", "2026-11-05", "2026-11-05 post"))
+    print("\nCycles and learning-mode status:")
     check("cycles: Sunday 9 pm counts toward Monday; Monday 3 pm is Monday; Friday 7 pm is Friday",
           LM.cycle_of(at(15, 21)) == "2026-11-16" and LM.cycle_of(at(16, 15)) == "2026-11-16"
           and LM.cycle_of(at(13, 19)) == "2026-11-13")
@@ -1828,68 +1695,14 @@ def show_tests(base):
     for t in ts:
         with open(LM.TRADES_FILE, "a") as f_:
             f_.write(json.dumps(t) + "\n")
-        LM.learn_from(t)
-    iso = lambda x: dt.datetime.fromtimestamp(x, dt.timezone.utc).isoformat()
-    ev = ([{"event": "ORDER FAILED", "ticker": "RH", "side": "buy", "ts": iso(at(16, 9, 50))}] * 4
-          + [{"event": "lesson", "text": "L1", "ts": iso(at(13, 12))}, {"event": "lesson", "text": "L1", "ts": iso(at(16, 12))},
-             {"event": "lesson", "text": "L2", "ts": iso(at(16, 12))}]
-          + [{"event": "learn_equity", "cycle": "2026-11-16", "total": v_, "ts": iso(at(16, 10 + k))}
-             for k, v_ in enumerate((1.0, 5.0, 2.0))])
-    r = LM.compare(None, ev, max_stocks=1)
-    check("show: latest cycle (Mon) vs the previous one (Fri)", r["cycle"] == "2026-11-16" and r["previous"] == "2026-11-13",
-          f"{r['cycle']} {r['previous']}")
-    check("show: weights before = learned from Friday only; after = the saved weights (replay matches)",
-          r["w_before"]["regular"] == LM.replay_weights(ts[:2], "regular") and r["replay_matches"]
-          and all(abs(r["w_after"][g][k] - v) < 1e-9 for g in LM.GROUPS for k, v in LM.weights(g).items()))
-    a = r["this"]
-    check("show: results incl. the Sunday-evening trade; best running total +1.50, given back 1.50",
-          a["n"] == 4 and abs(a["net"] + 0.0) < 1e-9 and a["peak"] == 1.5 and a["gave_back"] == 1.5, str(a)[:200])
-    check("show: only lessons not seen in earlier cycles are new", r["lessons"] == ["L2"], str(r["lessons"]))
-    check("show: best and latest day total incl. open positions (from the 5-minute records)",
-          r["equity"] and r["equity"]["best"] == 5.0 and r["equity"]["last"] == 2.0, str(r.get("equity")))
-    check("show: results by time window of entry (open / morning / ...)",
-          r["windows"].get("morning", {}).get("n") == 2 and r["windows"].get("midday", {}).get("n") == 1, str(r["windows"]))
-    txt = " | ".join(t_ for _, t_ in r["plan"])
-    check("plan check: re-entry within 6 h, too many positions, late momentum exit and repeated failed "
-          "orders are flagged", "re-entered too soon: A" in txt
-          and "at most 2 positions at once (limit 1)" in txt and "came late: A 7 closes" in txt
-          and "RH buy x4" in txt, txt)
-    rf = LM.compare("2026-11-13", ev, max_stocks=15)
-    check("plan check: Friday buy after 2:30 pm flagged; earlier cycle compared with none before it",
-          any((not ok) and "bought after 2:30 pm: LATE" in t_ for ok, t_ in rf["plan"]) and rf["previous"] is None,
-          str(rf["plan"]))
-    check("plan check: a clean cycle passes every check",
-          all(ok for ok, _ in LM.plan_check([ts[0]], "2026-11-13", [], 15)), str(LM.plan_check([ts[0]], "2026-11-13", [], 15)))
-    check("show: unknown cycle gives a clear message", "no closed trades in cycle" in LM.compare("2026-01-01", ev)["error"])
-    JOURNAL.parent.mkdir(parents=True, exist_ok=True)
-    with open(JOURNAL, "a") as f_:
-        for e in ev:
-            f_.write(json.dumps(e) + "\n")
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        M.cmd_show()
-    out = buf.getvalue()
-    check("`python -m trader show` prints results, weight changes, lessons and the plan check",
-          all(s_ in out for s_ in ("cycle Mon Nov 16 vs previous Fri Nov 13", "Signal weights", "near_support",
-                                   "Plan check", "!!", "L2")), out[-400:])
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         M.cmd_status_learning()
     out = buf.getvalue()
     check("learning-mode status: positions, size, cooldown; no strategy leftovers (plans/challenger/activity/shadow)",
-          "Positions:" in out and "Size:" in out and not any(s_ in out for s_ in ("Challenger", "Activity", "Plans"))
-          and "Shadow:      " in out and "open" in out,
+          "Positions:" in out and not any(s_ in out for s_ in ("Challenger", "Activity", "Plans")),
           out[:300])
-    check("startup line states the CURRENT size (1 share now), not a fixed '1 share per stock'",
-          _entries(base) == f"learning mode (1 share per new position, up to {LM.allowed_stocks(base)} stocks)",
-          _entries(base))
-    for k in range(20):
-        with open(LM.TRADES_FILE, "a") as f_:
-            f_.write(json.dumps(tr(f"W{k}", at(17, 10), at(17, 11), 0.5)) + "\n")
-    _shadow_positive()
-    check("...and 2 shares once the record allows it", _entries(base).startswith("learning mode (2 shares"),
-          _entries(base))
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
         f.unlink(missing_ok=True)
 
 
@@ -1897,36 +1710,13 @@ def _learnmode_tests(base, LM):
     from .brokers import PaperBroker
     base = copy.deepcopy(base)
     base.setdefault("management", {})["exit_mode"] = "classic"     # these tests cover the classic exits
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
         f.unlink(missing_ok=True)
-    # context from real-looking bars: yesterday, evening, premarket, today + a year of daily bars
-    intr = []
-    for d, base_px in (("2026-11-04", 50.0), ("2026-11-05", 51.0)):
-        for k in range(78):
-            p_ = base_px + 0.5 * math.sin(k / 6)
-            intr.append((p_, p_ + 0.1, p_ - 0.1, p_, 1000 + (3000 if 30 < k < 40 else 0), d))
-    intr += [(51.2, 51.3, 51.1, 51.2, 300, "2026-11-05 post")] * 20
-    intr += [(51.4, 51.5, 51.3, 51.4, 300, "2026-11-06 pre")] * 30
-    intr += [(51.6, 51.7, 51.5, 51.6, 1500, "2026-11-06")] * 12
-    daily = [(40 + k * 0.05, 40.5 + k * 0.05, 39.5 + k * 0.05, 40 + k * 0.05, 1e6) for k in range(230)]
-    c = LM.context(intr, daily)
-    lv = c["levels"]
-    check("context: yesterday / overnight / premarket ranges and POCs, VWAPs, 20/50/150/200 SMAs, HVN/LVN",
-          all(lv[k] is not None for k in ("y_poc", "y_vwap", "on_poc", "pre_poc", "vwap", "sma20", "sma50",
-                                           "sma150", "sma200")) and isinstance(lv["hvn"], list), str(lv)[:200])
     cfg = copy.deepcopy(base); cfg["sessions"] = ["regular"]
     cfg["limits"] = {**cfg["limits"], "max_position_usd": 1e9, "max_total_usd": 1e9}
     clock = {"t": 1_000_000.0}
-    up = [(10 + k * 0.01, 10 + k * 0.01 + 0.2, 10 + k * 0.01 - 0.2, 10 + k * 0.01, 1000, "2026-11-06") for k in range(80)]
-    t_up = up[-1][3]                                          # a dip back toward VWAP (r62: within 2 ATR)
-    up += [(t_up - 0.05, t_up + 0.05, t_up - 0.2, t_up - 0.12, 900, "2026-11-06"),
-           (t_up - 0.12, t_up - 0.05, t_up - 0.25, t_up - 0.2, 900, "2026-11-06")]
-    down = [(12 - k * 0.02, 12 - k * 0.02 + 0.03, 12 - k * 0.02 - 0.03, 12 - k * 0.02, 1000, "2026-11-06") for k in range(80)]
-    mu, md = LM.momentum(up), LM.momentum(down)
-    check("momentum measured on 5-min bars: uptrend with a small dip = momentum + pullback; downtrend = none",
-          mu.get("on") and mu.get("pullback") and not md.get("on"), f"{mu.get('on')},{mu.get('pullback')},{md.get('on')}")
     mom_on = {"on": True, "closes_below_ema20": 0, "atr": 0.1}
-    strong = {"features": {f_: True for f_ in LM.FEATURES} | {"inside_lvn": False},
+    strong = {"features": {"inside_lvn": False},
               "levels": {"support": 19.8, "resistance": 22.0, "daily_range": 0.03, "vwap": 19.9, "price": 20.0},
               "momentum": mom_on}
     class Rejecting(PaperBroker):
@@ -1948,9 +1738,6 @@ def _learnmode_tests(base, LM):
     tr2._sell("CHEAP", 20.0, "t", "afterhours")
     check("sells send whole shares as integers (1, not 1.0) and wait 5 min after a rejection",
           Rejecting.sent == [1] and isinstance(Rejecting.sent[0], int), str(Rejecting.sent))
-    check("time windows: 9:45 am = open, 3 pm = afternoon, 9 pm = overnight",
-          [LM.window_of(dt.datetime(2026, 11, 16, h, m, tzinfo=_ZoneInfo("America/New_York")).timestamp())
-           for h, m in ((9, 45), (15, 0), (21, 0))] == ["open", "afternoon", "overnight"])
     # a setup buy, as the sell-off sends it
     def buy(t_, sym, px):
         t_._spread = lambda s_: 0.001
@@ -1978,19 +1765,6 @@ def _learnmode_tests(base, LM):
         buy(t2, "NEW", 10.0)
     check("a rejected buy: that stock rests for an hour (one attempt, not 33)",
           RB.tries == 1 and t2.state.get("pick") is None and "NEW" in t2.state.get("backoff", {}), str(RB.tries))
-    # ---- r62 (a): a pullback must come back within 2 ATR of VWAP
-    k_ = "2026-11-04"
-    up_ = [(10 + i * 0.05, 10 + i * 0.05 + 0.03, 10 + i * 0.05 - 0.03, 10 + i * 0.05, 5000, k_) for i in range(60)]
-    top_ = up_[-1][3]
-    ext = ([(10, 10.02, 9.98, 10, 5000, k_)] * 60 + up_ +
-           [(top_ - 0.02, top_, top_ - 0.05, top_ - 0.04, 5000, k_), (top_ - 0.04, top_ - 0.02, top_ - 0.08, top_ - 0.07, 5000, k_)])
-    me = LM.momentum(ext)
-    check("a tiny dip far above VWAP is NOT a pullback (11-06/11-09: entries >2 ATR above VWAP lost $9.33)",
-          me["on"] and not me["pullback"] and me["vwap_atr"] > LM.VWAP_MAX_ATR and me["range_pos"] > 0.9, str(me)[:150])
-    cx_ = LM.context(ext, daily)
-    check("entry location recorded as learned signals: near_vwap / upper_range (start at weight 0)",
-          cx_["features"]["near_vwap"] is False and cx_["features"]["upper_range"] is True
-          and LM.DEFAULT_WEIGHTS["near_vwap"] == 0.0 and "upper_range" in LM.FEATURES)
     # ---- r63: buying-power shortfalls are logged and counted (no silent skips)
     from .common import JOURNAL as _J
 
@@ -2010,110 +1784,17 @@ def _learnmode_tests(base, LM):
     again = n_ev("buy_skipped_cash") - before
     check("cash short: the skipped buy is logged (once per stock per 30 min, not every loop)",
           once == 1 and again == 2 and "NEW" not in b_.positions(), f"{once},{again}")
-    iso_c = dt.datetime.fromtimestamp(clock["t"], dt.timezone.utc).isoformat()
-    cc = LM.cash_counts([{"event": "buy_skipped_cash", "ticker": "A", "ts": iso_c},
-                         {"event": "buy_skipped_cash", "ticker": "B", "ts": iso_c},
-                         {"event": "size_cut_cash", "ticker": "A", "ts": iso_c},
-                         {"event": "pick_skipped_cash", "count": 4, "ts": iso_c},
-                         {"event": "ORDER FAILED", "side": "buy", "note": "You can only purchase 0 shares", "ts": iso_c}],
-                        LM.cycle_of(clock["t"]))
-    check("show/why count buying-power shortfalls per cycle (skips, size cuts, unaffordable, Robinhood rejections)",
-          (cc["skipped"], cc["size_cut"], cc["unaffordable"], cc["rejected"], cc["skipped_stocks"]) == (2, 1, 4, 1, ["A", "B"]),
-          str(cc))
-    # ---- r67: market-direction exits (shared by real and shadow trades)
-    rx = LM.regime_exit
-    check("market up: holds +0.5%, stop -1%, trail 1% under the high once up 1%, sells at 120 min",
-          rx(100, 100.5, 100.5, 30, "up") is None and rx(100, 98.95, 100.2, 30, "up").startswith("stop")
-          and rx(100, 100.9, 102.0, 30, "up").startswith("trailing") and rx(100, 100.4, 100.6, 121, "up").startswith("time"))
-    check("market weak: takes +0.3%, cuts at -0.25%, sells at 15 min",
-          rx(100, 100.31, 100.31, 3, "weak").startswith("take") and rx(100, 99.74, 100, 3, "weak").startswith("stop")
-          and rx(100, 100.1, 100.2, 16, "weak").startswith("time") and rx(100, 100.1, 100.2, 5, "weak") is None)
-    # ---- r67: shadow trades
-    from . import learnshadow as LS
-    for f in (LS.OPEN_FILE, LS.DONE_FILE):
-        f.unlink(missing_ok=True)
-    sh = LS.new("X", 0.0, 100.0, 0.1, {"regime": "up", "leader": True, "group": "regular"})
-    path_ = [(60, 100.4), (300, 100.8), (600, 101.2), (900, 100.1), (1800, 99.0), (7200, 99.5), (14400, 99.5)]
-    for t_, px_ in path_:
-        if LS.step(sh, t_, px_, "up", LM.regime_exit):
-            break
-    rec = LS.finish(sh, 14400)
-    res = rec["res"]
-    check("a shadow trade is scored under every exit rule at once, spread charged",
-          abs(res["hold 5m"] - (0.8 - 0.1)) < 1e-9 and abs(res["tp 0.3 / sl 0.25 / 15m"] - (0.4 - 0.1)) < 1e-9
-          and abs(res["trail 1% after +1% / 120m"] - (0.1 - 0.1)) < 1e-9
-          and len(res) == len(LS.RULES) + len(LS.POLICY_RULES) + 1, str(res))
-    for f in (LS.OPEN_FILE, LS.DONE_FILE):
-        f.unlink(missing_ok=True)
-    with open(LS.DONE_FILE, "a") as f_:
-        for k in range(LS.MIN_FOR_SIZE):
-            f_.write(json.dumps({"sym": "S", "t": 0, "closed": 1, "px": 1, "cost": 0, "info": {},
-                                 "res": {LS.LIVE_RULE: -0.1}}) + "\n")
-    neg = LS.live_rule_ok()[0]
-    LS.DONE_FILE.unlink(missing_ok=True)
-    with open(LS.DONE_FILE, "a") as f_:
-        for k in range(LS.MIN_FOR_SIZE):
-            f_.write(json.dumps({"sym": "S", "t": 0, "closed": 1, "px": 1, "cost": 0, "info": {},
-                                 "res": {LS.LIVE_RULE: 0.1}}) + "\n")
-    pos_ok = LS.live_rule_ok()[0]
-    few = None
-    LS.DONE_FILE.unlink(missing_ok=True)
-    few = LS.live_rule_ok()[0]
-    check("real trades stay at 1 share until 100+ shadow trades show a positive average for the live rule",
-          not neg and pos_ok and not few and LM.shares_per_position()[0] == 1, f"{neg},{pos_ok},{few}")
-    for f in (LS.OPEN_FILE, LS.DONE_FILE, LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.TRADES_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.TRADES_FILE):
         f.unlink(missing_ok=True)
     PAPER_FILE.unlink(missing_ok=True)
-    # ---- r64: regular and extended hours learn separately; read-only commands never rewrite the file
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE):
-        f.unlink(missing_ok=True)
-    ny_ = _ZoneInfo("America/New_York")
-    o_reg = dt.datetime(2026, 11, 16, 11, 0, tzinfo=ny_).timestamp()
-    o_ext = dt.datetime(2026, 11, 16, 21, 0, tzinfo=ny_).timestamp()
-    def tr_(sym, o, ret, feats):
-        return {"status": "closed", "ticker": sym, "id": f"{sym}-{int(o)}", "kind": "pullback in momentum", "entry": 10,
-                "qty": 1, "exit": 10 * (1 + ret / 100), "pnl": ret / 10, "return_pct": ret, "why": "t",
-                "entry_context": {"features": feats},
-                "closed": dt.datetime.fromtimestamp(o + 1800, dt.timezone.utc).isoformat(timespec="minutes")}
-    reg_t = tr_("REG", o_reg, 1.0, {"near_vwap": True})
-    ext_t = tr_("EXT", o_ext, -1.0, {"near_vwap": True})
-    with open(LM.TRADES_FILE, "a") as f_:
-        f_.write(json.dumps(reg_t) + "\n" + json.dumps(ext_t) + "\n")
-    from .common import write_json as _wjw, read_json as _rjw
-    _wjw(LM.WEIGHTS_FILE, {"w": LM.replay_weights([reg_t, ext_t]), "updates": 2})       # a pre-r64 file
-    wr, wx = LM.weights("regular"), LM.weights("extended")
-    untouched = "groups" not in (_rjw(LM.WEIGHTS_FILE) or {})
-    check("weights split by entry time: the evening loss teaches only the extended-hours set",
-          wr["near_vwap"] > 0 > wx["near_vwap"] and wr == LM.replay_weights([reg_t], "regular"), f"{wr['near_vwap']} {wx['near_vwap']}")
-    check("reading the weights (status/show/why) never rewrites the file", untouched)
-    LM.LearnTrader(cfg, PaperBroker(500.0, Prices({})), intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
-                   clock=lambda: clock["t"])
-    check("the trader itself saves the split at startup", "groups" in (_rjw(LM.WEIGHTS_FILE) or {}))
-    w_reg0 = LM.weights("regular")["near_vwap"]
-    LM.learn_from(tr_("EXT2", o_ext + 60, -2.0, {"near_vwap": True}))
-    check("an extended-hours trade leaves the regular-hours weights alone",
-          LM.weights("regular")["near_vwap"] == w_reg0 and LM.weights("extended")["near_vwap"] < wx["near_vwap"])
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE):
-        f.unlink(missing_ok=True)
     PAPER_FILE.unlink(missing_ok=True)                      # the low-cash test account must not carry over
     for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
         f.unlink(missing_ok=True)
-    # a sale teaches the weights
-    lw = PaperBroker(500.0, Prices({"CHEAP": 20.0}))
-    lw.acct["positions"] = {"CHEAP": {"qty": 1.0, "avg_cost": 20.0}}
-    tw = LM.LearnTrader(cfg, lw, clock=lambda: clock["t"])
-    tw._ctx = lambda s_, px=None: strong
-    tw.tick("regular", [])
-    w_before = LM.all_weights()
-    lw.prices.px["CHEAP"] = 19.0
-    lw.quotes(["CHEAP"])
-    tw._sell("CHEAP", 19.0, "test", "regular")
-    check("each closed trade updates what it trusts (feature weights change)", LM.all_weights() != w_before)
     # spread rule: a stop sells at once, however wide the quote
     class SB(PaperBroker):
         def spread_pct(self, t):
             return 0.03
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, PAPER_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
     sw = SB(5000.0, Prices({"HELD": 20.0}))
     sw.acct["positions"] = {"HELD": {"qty": 1, "avg_cost": 20.0}}
@@ -2125,23 +1806,6 @@ def _learnmode_tests(base, LM):
     clock["t"] += 60
     th.tick("regular", [])
     check("spread rule: a stop never waits, even on a 3% spread", held_ and "HELD" not in sw.positions())
-    # spread rule: a sale that is no stop waits (_sell without `protective`; no caller sends one after r170)
-    class SW(PaperBroker):
-        def spread_pct(self, t):
-            return 0.008
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, PAPER_FILE):
-        f.unlink(missing_ok=True)
-    sw = SW(5000.0, Prices({"HELD": 20.0}))
-    sw.acct["positions"] = {"HELD": {"qty": 1, "avg_cost": 20.0}}
-    sw.quote_info = {"HELD": {"bid": 19.92, "ask": 20.08}}
-    th = LM.LearnTrader(cfg, sw, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: clock["t"])
-    th.tick("regular", [])
-    th._sell("HELD", 20.0, "test", "regular")
-    waits = "HELD" in sw.positions()
-    clock["t"] += 31 * 60
-    th._sell("HELD", 20.0, "test", "regular")
-    check("spread rule, exits: momentum gone with a 0.8% spread waits for a tighter quote, sells after 30 min at the bid",
-          waits and "HELD" not in sw.positions(), f"{waits} {list(sw.positions())}")
     # untracked shares adopted; never sell what isn't held
     for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
@@ -2168,14 +1832,6 @@ def _learnmode_tests(base, LM):
     check("(r165) [C22] closed by you: still there after the 1st and 2nd new reading without the shares, gone after the 3rd, "
           "nothing sold (X12)", there == [True, True, False] and sold_ == [] and sb.acct["positions"]["OTHER"]["qty"] == 0,
           str((there, sold_, sb.acct["positions"]["OTHER"]["qty"])))
-    LM.WEIGHTS_FILE.unlink(missing_ok=True)
-    feats = {"features": {"above_vwap": True}}
-    w_full = LM.learn_from({"return_pct": 2.0, "entry_context": feats})["above_vwap"]
-    LM.WEIGHTS_FILE.unlink(missing_ok=True)
-    w_half = LM.learn_from({"return_pct": 2.0, "entry_context": feats, "approx_context": True})["above_vwap"]
-    LM.WEIGHTS_FILE.unlink(missing_ok=True)
-    check("approximate trades move the weights half as much",
-          abs((w_half - 1.0) * 2 - (w_full - 1.0)) < 1e-9, f"{w_full} vs {w_half}")
     # profit uses REAL fills: Robinhood's average cost for the entry, the order's fill for the exit
     class LiveLike(PaperBroker):
         def place_order(self, t, side, qty, limit, session="regular"):
@@ -2256,15 +1912,6 @@ def _learnmode_tests(base, LM):
                 w_ = k < int(n * win_frac)
                 f_.write(json.dumps({"status": "closed", "ticker": "X", "exit": 1,
                                      "pnl": pnl_each if w_ else -0.1}) + "\n")
-    _shadow_positive()                         # (r67) size can grow only once shadow trades are positive
-    record(19, 0.8, 1.0); s19 = LM.shares_per_position()[0]
-    record(20, 0.6, 1.0); s20 = LM.shares_per_position()[0]
-    record(20, 0.4, 1.0); s20w = LM.shares_per_position()[0]
-    record(20, 0.6, 0.01); s20n = LM.shares_per_position()[0]
-    record(40, 0.6, 1.0); s40 = LM.shares_per_position()[0]
-    check("1 share until 20 closed trades; 2 at 20+ with net profit and half in profit; 3 at 40+",
-          (s19, s20, s40) == (1, 2, 3), f"{s19},{s20},{s40}")
-    check("no scaling if fewer than half closed in profit, or not net profitable", s20w == 1 and s20n == 1, f"{s20w},{s20n}")
     record(20, 0.6, 1.0)
     for f in (LM.STATE_FILE,):
         f.unlink(missing_ok=True)
@@ -2359,10 +2006,6 @@ def _learnmode_tests(base, LM):
     import datetime as _dfr
     from zoneinfo import ZoneInfo as _Zfr
     fri = lambda h, m: _dfr.datetime(2026, 11, 6, h, m, tzinfo=_Zfr("America/New_York"))    # a Friday
-    check("Friday: buys allowed until 2:30 pm, then none; everything sold from 3:50 pm",
-          (LM.friday_rule(fri(14, 0)), LM.friday_rule(fri(14, 31)), LM.friday_rule(fri(15, 51)),
-           LM.friday_rule(_dfr.datetime(2026, 11, 5, 15, 55, tzinfo=_Zfr("America/New_York"))))
-          == (None, "no_buys", "flatten", None))
     for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
         f.unlink(missing_ok=True)
     fb2 = PaperBroker(500.0, Prices({"W1": 20.0, "W2": 30.0, "NEW": 10.0}))
@@ -2381,13 +2024,7 @@ def _learnmode_tests(base, LM):
     check("Friday 3:51 pm: every position sold before the weekend", both and not fb2.positions(), str((both, fb2.positions())))
     for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
         f.unlink(missing_ok=True)
-    check("spreads across multiple stocks (default up to 15, configurable)",
-          LM.allowed_stocks(cfg) == int((cfg.get("management") or {}).get("learn_max_stocks", 15)))
-    for k in range(6):
-        with open(LM.TRADES_FILE, "a") as f_:
-            f_.write(json.dumps({"status": "closed", "ticker": "X", "pnl": 1.0, "exit": 1}) + "\n")
-    check("track record still counted (5+ profitable closed trades)", LM.allowed_stocks() >= 2)
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
         f.unlink(missing_ok=True)
 
 
@@ -2464,7 +2101,7 @@ def r152_tests(base):
 
 def r150_tests(base):
     """(r150, user 12-10) Sell-off picks must trade 24 hours on Robinhood (WSC was a pick and is not)."""
-    from . import learnmode as LM, learnshadow as LS
+    from . import learnmode as LM
     from .common import JOURNAL as _J
     print(chr(10) + "Sell-off picks only from stocks Robinhood trades 24 hours (r150):")
     ny = _ZoneInfo("America/New_York")
@@ -2475,7 +2112,7 @@ def r150_tests(base):
         when["t"] = dt.datetime(2026, 12, d, h, m, s, tzinfo=ny)
         clock["t"] = when["t"].timestamp()
 
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
     cfg = copy.deepcopy(base)
     cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown", "setups": ["selloff"]}
@@ -2525,7 +2162,7 @@ def r154_tests(base):
     """(r154, user 2026-12-22) RULES.md G0: gap-down is on hold; sell-off trades on; an open gap-down position is still sold."""
     import contextlib
     import io
-    from . import __main__ as MN, learnmode as LM, learnshadow as LS, setups as SU
+    from . import __main__ as MN, learnmode as LM, setups as SU
     from .common import JOURNAL as _J
     print(chr(10) + "Gap-down on hold (r154):")
     ny = _ZoneInfo("America/New_York")
@@ -2536,7 +2173,7 @@ def r154_tests(base):
         clock["t"] = when["t"].timestamp()
 
     def clean():
-        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
             f.unlink(missing_ok=True)
 
     cfg = copy.deepcopy(base)
@@ -2634,7 +2271,7 @@ def r155_tests(base):
     import contextlib
     import io
     import time as _time
-    from . import learnmode as LM, learnshadow as LS, robinhood as RH
+    from . import learnmode as LM, robinhood as RH
     from .common import ADVANCED_DEFAULTS, JOURNAL as _J
     print(chr(10) + "Sell-off quotes under a rate limit (r155):")
     ny = _ZoneInfo("America/New_York")
@@ -2696,7 +2333,7 @@ def r155_tests(base):
             return {"id": "order-0001", "state": "queued"}
 
     def clean():
-        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, RH.ACCOUNT_FILE):
+        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, RH.ACCOUNT_FILE):
             f.unlink(missing_ok=True)
 
     cfg = copy.deepcopy(base)
@@ -2941,13 +2578,13 @@ def x2_tests(base):
 
 def r156_tests(base):
     """(r156) RULES.md X6/X8 (P2) and B2 (P3): behaviour kept by the user on 2026-12-22, now with a test each."""
-    from . import learnmode as LM, learnshadow as LS
+    from . import learnmode as LM
     from .common import read_json, write_json
     print(chr(10) + "Gap-down sale before a weekend, peak breaker (r156):")
     ny = _ZoneInfo("America/New_York")
     when = {"t": None}
-    clean = lambda: [f.unlink(missing_ok=True) for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE,
-                                                         LS.DONE_FILE, PAPER_FILE)]
+    clean = lambda: [f.unlink(missing_ok=True) for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE,
+                                                         PAPER_FILE)]
     cfg = copy.deepcopy(base)
     cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown", "setups": ["selloff"]}
 
@@ -3010,7 +2647,7 @@ def r157_tests(base):
     import contextlib
     import io
     import time as _time
-    from . import learnmode as LM, learnshadow as LS, robinhood as RH, selloff as SO
+    from . import learnmode as LM, robinhood as RH, selloff as SO
     from .common import ADVANCED_DEFAULTS, JOURNAL as _J, read_json
     print(chr(10) + "Cash and positions after an order (r157):")
     ny = _ZoneInfo("America/New_York")
@@ -3063,7 +2700,7 @@ def r157_tests(base):
             return {"id": f"order-{self.n:04d}", "state": "queued"}
 
     def clean():
-        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, RH.ACCOUNT_FILE):
+        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, RH.ACCOUNT_FILE):
             f.unlink(missing_ok=True)
     cfg = copy.deepcopy(base)
     cfg["advanced"] = dict(ADVANCED_DEFAULTS)
@@ -3244,7 +2881,7 @@ class _Shop:
     def __init__(self, base, cash=23000.0, pos=(), avg=()):
         import contextlib
         import io
-        from . import learnmode as LM, learnshadow as LS, robinhood as RH
+        from . import learnmode as LM, robinhood as RH
         from .common import ADVANCED_DEFAULTS
         @contextlib.contextmanager
         def quiet():
@@ -3268,7 +2905,7 @@ class _Shop:
         # (rest_state), at once by Robinhood (part_state); lists_other_ref: the list shows another ref_id than the reply
         self.rest_state, self.part_state, self.lists_other_ref = None, None, False
         self.ny, self.LM, self.RH = _ZoneInfo("America/New_York"), LM, RH
-        self.files = (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, RH.ACCOUNT_FILE)
+        self.files = (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, RH.ACCOUNT_FILE)
         self.clean()
         self.now = dt.datetime(2026, 12, 15, 8, 5, tzinfo=self.ny).timestamp()             # a Tuesday
         self.cash, self.pos, self.px = float(cash), dict(pos), {**{s_: 100.0 for s_ in self.names}, "SPY": 594.0, "QQQ": 500.0}
@@ -6981,7 +6618,7 @@ def worked_example_tests(base):
     import io
     import re
     from pathlib import Path as _P
-    from . import gapdown as GD, learnmode as LM, learnshadow as LS, selloff as SO, setups as SU
+    from . import gapdown as GD, learnmode as LM, selloff as SO, setups as SU
     from .brokers import Broker, Position, Result
     from .common import current_session, read_json, write_json
     print(chr(10) + "Worked examples, one per rule of RULES.md (r158):")
@@ -7033,7 +6670,7 @@ def worked_example_tests(base):
 
     class World:
         def __init__(self, cash=23000.0, max_pos=1e9, max_total=1e9):
-            for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE):
+            for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
                 f.unlink(missing_ok=True)
             cfg = copy.deepcopy(base)
             cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
@@ -7516,7 +7153,7 @@ def worked_example_tests(base):
         check("(r160) the list file cannot be written: the five picks are bought all the same", list(w.bought()) == five, str(w.bought()))
     finally:
         SU.ON_HOLD.clear(); SU.ON_HOLD.update(held)
-        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE):
+        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
             f.unlink(missing_ok=True)
     rules = _P(__file__).resolve().parent.parent / "RULES.md"
     ids = re.findall(r"^\| ([A-Z]\d+) \|", rules.read_text(encoding="utf-8"), re.M) if rules.exists() else []
@@ -7528,7 +7165,7 @@ def worked_example_tests(base):
 def r149_tests(base):
     """(r149) 12-10: rejected/throttled quote batches, throttled buys, a false account guard, a sold stock adopted back."""
     import asyncio
-    from . import learnmode as LM, learnshadow as LS, selloff as SO, robinhood as RH
+    from . import learnmode as LM, selloff as SO, robinhood as RH
     from .brokers import Result
     from .common import JOURNAL as _J, read_json
     print(chr(10) + "Incomplete quotes, throttled buys, guard confirmation, adopt after a sell (r149):")
@@ -7553,7 +7190,7 @@ def r149_tests(base):
           "get_equity_quotes); the MCP client still has the validate_tool_result hook this relies on",
           asyncio.run(s_.validate_tool_result("get_equity_quotes", None)) is None and hasattr(_CS, "validate_tool_result"))
 
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
     cfg = copy.deepcopy(base)
     cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown", "setups": ["selloff"]}
@@ -7690,7 +7327,7 @@ def r149_tests(base):
     check("a stock sold by the trader seconds ago and still on the account list is not adopted as yours (12-10 INTC); "
           "still there 10 minutes later -> adopted",
           not early_ and t4.state["positions"].get("INTC", {}).get("ekind") == "manual", str((early_, t4.state["positions"])))
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LS.OPEN_FILE, LS.DONE_FILE, PAPER_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
 
 
@@ -7905,7 +7542,7 @@ def r169_tests(base):
         def tick(self, session, candidates):
             looped.append(session)
             raise SystemExit                           # one loop is enough
-    old = M.lock_run, M._connect, LM.LearnTrader, C.current_session, U.BROKER, dict(os.environ)
+    old = M.lock_run, M._connect, LM.LearnTrader, C.current_session, getattr(U, "BROKER", None), dict(os.environ)     # BROKER: gone with r171
     try:
         M.lock_run, M._connect, LM.LearnTrader = (lambda: None), (lambda *a, **k: account), Trader
         C.current_session = lambda *a, **k: "regular"
@@ -7914,7 +7551,9 @@ def r169_tests(base):
     except (Exception, SystemExit) as e:
         err = err or repr(e)
     finally:
-        M.lock_run, M._connect, LM.LearnTrader, C.current_session, U.BROKER = old[:5]
+        M.lock_run, M._connect, LM.LearnTrader, C.current_session = old[:4]
+        if hasattr(U, "BROKER"):
+            U.BROKER = old[4]
         os.environ.clear()
         os.environ.update(old[5])
     learn = opened == [(True, True)] and looped == ["regular"]
@@ -8761,7 +8400,7 @@ def r170_tests(base):
 
     def trader(px, held):
         """A trader with the settings as delivered (both setups), a paper account and nothing from outside."""
-        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, PAPER_FILE):
+        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
             f.unlink(missing_ok=True)
         cfg = copy.deepcopy(base)
         cfg["sessions"] = ["regular"]
@@ -8836,8 +8475,245 @@ def r170_tests(base):
     sale = [("H2", "sell", 5)]
     check("(r170) [C4] 5 H2 bought by hand, average cost $100, last buy $90 or $110: sold at $79.90, not at $87.00 (X9)",
           not errs and got == [[[], sale], [[], [], sale]], str((got, errs, followed)))
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, LM.WEIGHTS_FILE, PAPER_FILE):
+    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
         f.unlink(missing_ok=True)
+
+
+def r171_tests(base):
+    """(r171) "smaller", run 4: signals, weights, lessons and statistics are gone; selling, records and commands stay."""
+    import ast
+    import contextlib
+    import inspect
+    import io
+    import re
+    from . import learnmode as LM, __main__ as M, robinhood as RH, selloff as SO, setups as SU
+    from .brokers import PaperBroker
+    from .common import JOURNAL, ROOT
+    print(chr(10) + "Signals, weights, lessons and statistics removed (r171):")
+
+    def typed(words):
+        """main() with these words as the command line; what it refused or broke with, and what it printed."""
+        old = M._ensure_packages, sys_argv(), dict(os.environ)
+        out = io.StringIO()
+        try:
+            M._ensure_packages = lambda: None
+            sys_argv(["trader", *words])
+            with contextlib.redirect_stdout(out):
+                M.main()
+        except SystemExit as e:
+            return str(e.code or ""), out.getvalue()
+        except Exception as e:
+            return "error: " + repr(e), out.getvalue()
+        finally:
+            M._ensure_packages = old[0]
+            sys_argv(old[1])
+            os.environ.clear()
+            os.environ.update(old[2])
+        return "", out.getvalue()
+
+    gone = ("learnshadow", "backtest")
+    folder = Path(__file__).resolve().parent
+    there = [f"{n}.py" for n in gone if (folder / f"{n}.py").exists()]
+    imports = []
+    for f in sorted(folder.glob("*.py")):
+        if f.stem in gone:
+            continue
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8-sig"))):
+            if isinstance(node, ast.Import):
+                named = [a.name.split(".")[1] for a in node.names if a.name.startswith("trader.")]
+            elif isinstance(node, ast.ImportFrom) and (node.level or (node.module or "").split(".")[0] == "trader"):
+                mod = (node.module or "").split(".")
+                mod = mod[1:] if mod[0] == "trader" else mod
+                named = [mod[0]] if mod and mod[0] else [a.name for a in node.names]
+            else:
+                continue
+            imports += [f"{f.name}:{node.lineno} {x}" for x in named if x in gone]
+
+    def never(*a, **k):                        # a command that is still there must reach neither Robinhood nor anything else
+        raise RuntimeError("the command ran")
+    stubs = [(o, n, getattr(o, n)) for o, n in ((RH, "RobinhoodBroker"), (M, "cmd_show"), (M, "cmd_tools")) if hasattr(o, n)]
+    known = {}
+    try:
+        for o, n, _ in stubs:
+            setattr(o, n, never)
+        if not there and not imports:          # the old commands are only typed once their files are gone
+            for word in ("show", "bars", "tools"):
+                said, printed = typed([word])
+                if "Unknown command" not in said or printed:
+                    known[word] = (said[:120], printed[:120])
+    finally:
+        for o, n, real in stubs:
+            setattr(o, n, real)
+    check("(r171) [C1] learnshadow and backtest are not in trader/, nothing imports them, and show, bars and tools are "
+          "unknown commands", not there and not imports and not known, str((there, imports[:8], known)))
+
+    ny = _ZoneInfo("America/New_York")
+    clock = {"t": dt.datetime(2026, 11, 18, 11, 0, tzinfo=ny).timestamp()}           # a Wednesday, regular hours
+    bought_at = dt.datetime(2026, 11, 17, 15, 51, tzinfo=ny).timestamp()
+    data = LM.TRADES_FILE.parent
+
+    def clean():
+        for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE,
+                  data / "learn_weights.json", data / "lessons.json"):
+            f.unlink(missing_ok=True)
+
+    def position(**more):
+        """A filled sell-off position of 5 S1 bought at $100 the day before."""
+        return {"entry": 100.0, "at": bought_at, "kind": "sell-off", "ekind": SO.EKIND, "policy": SO.POLICY, "qty": 5,
+                "filled": True, "cost_confirmed": True, "entry_context": {"features": {}, "levels": {}},
+                "id": f"S1-{int(bought_at)}", **more}
+
+    def state(**more):
+        LM.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        LM.STATE_FILE.write_text(json.dumps({"positions": {"S1": position(**more.pop("fields", {}))}, **more}))
+
+    def start(px):
+        """A trader with the delivered settings on a paper account that holds 5 S1; nothing from outside."""
+        cfg = copy.deepcopy(base)
+        cfg["sessions"] = ["regular"]
+        cfg["management"] = {k: v for k, v in cfg.get("management", {}).items() if k not in ("setups", "entry_mode", "exit_mode")}
+        b = PaperBroker(5000.0, Prices({"S1": px, "SPY": 600.0, "QQQ": 600.0}))
+        b.acct["positions"] = {"S1": {"qty": 5, "avg_cost": 100.0}}
+        b.prev_close = lambda s_: {"S1": 100.0}.get(s_, 600.0)
+        b.spread_pct = lambda s_: 0.001
+        sent, fills, real = [], [], b.place_order
+
+        def place(s_, side, qty, limit, session="regular"):
+            sent.append((s_, side, qty))
+            r = real(s_, side, qty, limit, session)
+            fills.append(r.fill_price)
+            return r
+        b.place_order = place
+        known_ = inspect.signature(LM.LearnTrader.__init__).parameters       # the bar loaders are gone with r171
+        loaders = {k: (lambda s_: []) for k in ("intraday_loader", "daily_loader") if k in known_}
+        t = LM.LearnTrader(cfg, b, clock=lambda: clock["t"],
+                           et_now=lambda: dt.datetime.fromtimestamp(clock["t"], ny), **loaders)
+        t.gd_ranges_loader = t.so_liquid_loader = t.so_beta_loader = lambda syms: {}
+        t.overnight_reader, t.gd_pool_fetch, t.login_expiry_reader = (lambda: None), (lambda: []), (lambda: None)
+        return t, b, sent, fills
+
+    # [C2] the stop at -20% (X4), the trade record and report
+    def rows():
+        return [json.loads(x) for x in LM.TRADES_FILE.read_text().splitlines() if x.strip()] if LM.TRADES_FILE.exists() else []
+    journal = JOURNAL.read_bytes() if JOURNAL.exists() else None
+    sent, fills, got, report, err = [], [], [], ("", ""), ""
+    try:
+        clean()
+        JOURNAL.unlink(missing_ok=True)
+        state()
+        t, b, sent, fills = start(79.90)
+        t.tick("regular", [])
+        got = rows()
+        report = typed(["report"])
+    except Exception as e:
+        err = repr(e)[:200]
+    finally:
+        if journal is None:
+            JOURNAL.unlink(missing_ok=True)
+        else:
+            JOURNAL.write_bytes(journal)
+    px = fills[0] if fills and fills[0] else 0.0
+    pnl = round(5 * (px - 100.0), 2)
+    r = got[0] if len(got) == 1 else {}
+    check("(r171) [C2] 5 S1 bought at $100, price $79.90: one sell order for 5 and one closed trade with the sale price, "
+          "profit and a stop reason (X4)",
+          not err and sent == [("S1", "sell", 5)] and 0 < px <= 80.0
+          and (r.get("status"), r.get("ticker"), r.get("entry"), r.get("qty"), r.get("exit"), r.get("pnl"))
+          == ("closed", "S1", 100.0, 5, px, pnl) and str(r.get("why")).startswith("stop:"), str((err, sent, fills, got)))
+    text = report[1]
+    check("(r171) [C2] report then shows 1 completed trade, 0 wins, 1 loss and that amount as realized profit",
+          not report[0] and bool(re.search(r"Completed trades:\s+1\s+\(wins 0, losses 1,", text))
+          and bool(re.search(r"Realized P&L:\s+" + re.escape(f"${pnl:,.2f}"), text)), str((report[0], text)))
+
+    # [C3] a state file and the other files as r166 left them
+    old_weights = json.dumps({"groups": {"regular": {"near_vwap": 0.5}, "extended": {"near_vwap": -0.5}}, "updates": 3})
+    old_lessons = json.dumps([{"text": "an old lesson"}])
+    held, seen, early, late, after, err = None, [], None, None, None, ""
+    try:
+        clean()
+        data.mkdir(parents=True, exist_ok=True)
+        (data / "learn_weights.json").write_text(old_weights)
+        (data / "lessons.json").write_text(old_lessons)
+        state(fields={"assessments": [], "pstate": "hold", "daytype": "neutral", "stop": 91.0, "high": 101.0},
+              picks=[], pick=None, cooldown={}, day="2026-11-17", daytype={"now": "neutral"}, policies={}, macro={}, orb={})
+        t, b, sent, fills = start(80.10)
+        p = t.state["positions"].get("S1") or {}
+        held = (p.get("qty"), p.get("entry"))
+        t.tick("regular", [])
+        seen.append(list(sent))
+        early = (data / "learn_weights.json").read_text()
+        b.prices.px["S1"] = 79.90
+        clock["t"] += 60
+        t.tick("regular", [])
+        seen.append(list(sent))
+        late = (data / "lessons.json").read_text()
+        clock["t"] += 60
+        t.tick("regular", [])                               # one more reading after the sale (C5)
+        after = (data / "learn_weights.json").read_bytes()
+    except Exception as e:
+        err = repr(e)[:200]
+    check("(r171) [C3] the state file of r166: 5 S1 at $100 are there after the start; no order at $80.10, one sell order "
+          "for 5 at $79.90 (O9, X4)",
+          not err and held == (5, 100.0) and seen == [[], [("S1", "sell", 5)]], str((err, held, seen)))
+    check("(r171) [C3] the old files are left alone: weights up to the sale, lessons also after it",
+          not err and early == old_weights and late == old_lessons, str((err, early, late)))
+    check("(r171) [C5] after the sale the weights file is byte for byte as before",
+          not err and seen == [[], [("S1", "sell", 5)]] and after == old_weights.encode(), str((err, seen, after)))
+
+    # [C4] the commands that stay, on old and new records
+    old_trade = {"status": "closed", "ticker": "OLD", "id": "OLD-1", "kind": "pullback in momentum", "ekind": None,
+                 "entry": 10.0, "qty": 1, "exit": 10.5, "pnl": 0.5, "return_pct": 5.0, "why": "take profit",
+                 "entry_context": {"features": {"near_vwap": True}, "levels": {"vwap": 10.0}}, "assessments": [{"a": 1}],
+                 "approx_context": False, "spread_pct": 0.001, "day_pct": 1.0, "vs_spy": 0.5,
+                 "closed": "2026-11-05T15:00+00:00"}
+    new_trade = {"status": "closed", "ticker": "NEW", "id": "NEW-1", "kind": "sell-off", "ekind": SO.EKIND, "entry": 100.0,
+                 "qty": 5, "exit": 101.0, "pnl": 5.0, "return_pct": 1.0, "why": "time: held", "spread_pct": 0.001,
+                 "closed": "2026-11-17T20:55+00:00"}
+    run_info = ROOT / "run_info.json"
+    info = run_info.read_bytes() if run_info.exists() else None
+    said, err = {}, ""
+    try:
+        clean()
+        state()
+        LM.TRADES_FILE.write_text(json.dumps(old_trade) + "\n" + json.dumps(new_trade) + "\n")
+        run_info.write_text(json.dumps({"mode": "paper", "sessions": ["regular"]}))
+        JOURNAL.parent.mkdir(parents=True, exist_ok=True)
+        with open(JOURNAL, "a") as f_:
+            f_.write(json.dumps({"event": "equity", "value": 5000.0, "ts": "2026-11-18T16:00:00+00:00"}) + "\n")
+        for words in (["status"], ["why"], ["report"], []):
+            said[" ".join(words) or "(none)"] = typed(words)
+    except Exception as e:
+        err = repr(e)[:200]
+    finally:
+        if info is None:
+            run_info.unlink(missing_ok=True)
+        else:
+            run_info.write_bytes(info)
+        if journal is None:
+            JOURNAL.unlink(missing_ok=True)
+        else:
+            JOURNAL.write_bytes(journal)
+    broke = {k: e for k, (e, out) in said.items() if e or not out.strip()}
+    check("(r171) [C4] status, why, report and the call without a command print their text without an error",
+          not err and len(said) == 4 and not broke, str((err, broke)))
+    status = said.get("status", ("", ""))[1]
+    check("(r171) [C4] status names the open position with its number of shares",
+          any(re.search(r"\bS1\b.*(?<![\d.])5(?![\d.])", x) for x in status.splitlines()), status[:300])
+    clean()
+
+    # [C6] the weekend times on a day with a 13:00 close (Friday 11-27)
+    got, err = [], ""
+    try:
+        got = [_friday(LM, dt.datetime(2026, 11, 27, h, m, tzinfo=ny)) for h, m in ((12, 29), (12, 31), (12, 51))]
+    except Exception as e:
+        err = repr(e)[:200]
+    check("(r171) [C6] Friday 11-27 with a 13:00 close: nothing at 12:29, no buys at 12:31, sell at 12:51 (X8, H3)",
+          not err and got == [None, "no_buys", "flatten"], str((err, got)))
+
+    # [C7] the setting that stops all buys
+    both = [SU.enabled({"management": {"entry_mode": "playbook", **more}}) for more in ({}, {"setups": ["selloff"]})]
+    check("(r171) [C7] entry_mode playbook: no setup is enabled, without a list of setups and with setups: [selloff]",
+          both == [[], []], str(both))
 
 
 def run_all(price: float, symbol: str, real_home=None) -> int:
@@ -8913,6 +8789,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     r168_tests(base)
     r169_tests(base)
     r170_tests(base)
+    r171_tests(base)
     calendar_tests(base)
     print("\nRobinhood connection logic (fake server, no internet):")
     robinhood_tests(base)
