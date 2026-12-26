@@ -1,6 +1,9 @@
 # Two-layer trader
 
-Code decides and enforces every trade and every risk limit. No AI model runs in the trader. The whole project (research, code, tests and 150 versions) was built with Claude Code.
+An automated trader for a Robinhood agentic account (real money). **Only one setup buys now: the sell-off reversal. The second one, gap-down, is ON HOLD
+since 2026-12-22, because its last 6 months were negative.**
+
+Code decides and enforces every trade and every risk limit. No AI model runs in the trader. The whole project (research, code, tests and about 170 versions) was built with Claude Code.
 
 The story behind it, including what broke and what didn't work: [Software engineering isn't about coding anymore. It's about guardrails](https://www.linkedin.com/pulse/software-engineering-isnt-coding-anymore-its-lessons-from-musteata-ojapc/)
 
@@ -8,119 +11,110 @@ The story behind it, including what broke and what didn't work: [Software engine
 
 **To run it you need:** a Robinhood agentic trading account and Python 3.
 
-An automated trader for a Robinhood agentic account (real money). It buys only on two market setups
-that were tested on years of history and found profitable after costs. It trades regular hours only
-(9:30-16:00 ET); nothing is bought in premarket, after hours or overnight.
+It buys in regular hours only (9:30-16:00 ET), never in premarket, after hours or overnight.
 
-Current version: see `trader/__init__.py`. Changes per build: `CHANGELOG.md`. Current state,
-commands and open items: `HANDOFF.md`. Every live rule with its evidence: `RULES.md`.
+Current version: `trader/__init__.py`. Changes per version: `CHANGELOG.md`. Current state and open items: `HANDOFF.md`.
+Every live rule with its evidence: `RULES.md`. If this page and RULES.md differ, RULES.md counts.
 
 **Branches:** `main` is the released version, the one the live trader runs. `dev` is work in progress: don't run it
 with real money. Pull requests go to `dev`, see `CONTRIBUTING.md`.
 
 ## How it works
 
-- **Broker:** Robinhood through its MCP server (`https://agent.robinhood.com/mcp/trading`), read and
-  order tools on the agentic account. Limit orders only. Login is saved and lasts about 7 days;
-  `python -m trader` warns before it expires.
-- **Data:** Robinhood quotes and bars for decisions; Yahoo (yfinance) for daily history (betas,
-  volatility lists, research). The S&P 1500 member list is refreshed daily after 16:30 from Wikipedia.
+- **Broker:** Robinhood through its MCP server. Limit orders only. The login is saved and lasts about 7 days;
+  `python -m trader` shows when it expires.
+- **Data:** Robinhood for live prices, positions and orders; Yahoo (yfinance) for daily history (stock lists and betas).
+  The S&P 1500 member list is refreshed once a day after 16:30 ET from Wikipedia.
 - **Rule changes:** a live rule changes only when the new rule beats the current one on the same
-  historical days with a paired t >= 2 and both halves of the period agree. Weaker results are
-  logged as "unproven" and re-tested later. User rules can be exceptions.
+  historical days with a paired t >= 2 and both halves of the period agree, or when the user decides it. Then it is marked as unproven.
 
-## The two setups (`trader/setups.py`)
+## The setups (`trader/setups.py`)
 
-Each pick is sized at 1/23 of the account (whole shares rounded down, at least 1; cash limits the order). While
-any sell-off position is open, the pick size is capped at its value when that episode began.
+Each pick gets 1/23 of the account (without shares bought by hand), in whole shares rounded down, at least 1; cash limits the order. While
+any sell-off position is open, a pick is never bigger than the first one of that episode.
 
-### 1. Market gap-down day (`trader/gapdown.py`)
+### Sell-off reversal (`trader/selloff.py`): the only setup that buys
 
-- 8:00 ET: list of the 200 most volatile S&P 1500 stocks (20-day average range >= 4%).
-- Signal: SPY opens at least 0.5% below the previous close.
-- Picks: the 3 most volatile listed stocks that opened >= 3% down, spread <= 0.6%.
-- Entry: each pick is bought once it trades 1% under its 9:30 price, or at 9:35, whichever comes
-  first (retries to 9:38).
-- Exit: sold at 15:55 the same day; emergency stop -10%; no other stop.
-- No signal: no gap-down buys that day.
-
-### 2. Sell-off reversal (`trader/selloff.py`)
-
-- 8:00 ET: liquid list (S&P 1500, 20-day average dollar volume >= $20M, price >= $5) and each
-  stock's 60-day beta vs SPY. **Only stocks Robinhood trades 24 hours are kept** (user rule, r150);
-  a stock whose status is unknown is checked again before its buy and skipped if not eligible.
-- Signal: SPY at least 1% below the previous close at 15:50.
+- 8:00 ET: list of liquid stocks (S&P 1500, 20-day average dollar volume >= $20M, last close >= $5) with each
+  stock's 60-day beta vs SPY. Only stocks Robinhood trades 24 hours; an unknown one is asked again before its buy.
+- Signal: SPY at least 1% below the previous close at 15:50 ET. No buy order from 15:57 on.
 - Picks: among the 20 biggest losers of the day in the list, the 5 with the highest beta; spread
-  <= 0.6%. A stock already held (or skipped) is replaced by the next one in the ranking.
-- Exit: at the close 5 trading days later; if SPY is then below its level at the entry, held to
-  day 10. All sell-off positions are sold at the close of any day SPY is up >= 3% (rally exit).
-  Stop -20% under the entry.
+  <= 0.6%. A stock already held or skipped is replaced by the next one in the ranking.
+- Exit: near the close (from 15:50) 5 trading days later; if SPY is then below its level at the buy, on day 10. All sell-off
+  positions are sold near the close of a day SPY is up 3% or more. Stop: 20% under the entry, in regular hours.
 - Holds overnight and over weekends.
 
-### Rules shared by both setups
+### Gap-down day (`trader/gapdown.py`): ON HOLD since 2026-12-22, buys nothing
 
-- A gap-down pick that is also a sell-off pick at 15:50 becomes a sell-off position instead of
-  being sold at 15:55 (handover).
-- When cash is short for a new pick, sell-off positions on day 4 and in profit are sold first
-  (largest profit first); losers, younger positions and gap-down positions are never sold for this.
-- Stocks bought by hand are adopted as `manual` positions: kept until you sell them, stop -20%
-  under their average cost, not counted in the pick size. Shares added or sold by hand in the
-  Robinhood app are followed (average cost, partial sales recorded at the real price).
-- Exchange calendar: NYSE holidays are skipped; on 13:00 early closes the close-relative times move
-  3 hours earlier (sell-off check 12:50, gap-down sale 12:55).
+Its last 6 months were negative. It may come back only when a rolling 6 months are positive again. Until then the code buys nothing for it, whatever
+the settings say. Its rules, for when it is switched on again:
+
+- Signal: SPY opens at least 0.5% below the previous close.
+- Picks: the 3 most volatile stocks of the S&P 1500 (20-day average range >= 4%, 200 at most) that opened >= 3% down, spread <= 0.6%.
+- Entry: once a pick trades 1% under its 9:30 price, or at 9:35, whichever comes first (until 9:38).
+- Exit: 15:55 ET the same day, 15:50 before a weekend or holiday; emergency stop 10% under the entry. A pick that is also a sell-off pick at 15:50 becomes a
+  sell-off position instead.
+
+### Other rules
+
+- When cash is short for a new pick, sell-off positions on day 4 and in profit are sold first, largest profit first.
+- **Shares bought by hand or transferred in:** the trader takes them over within seconds (10 minutes after it sold the same stock). A stock no setup holds gets only one rule: it is sold when it falls 20% under
+  its average cost, in regular hours. It doesn't count in the size of a pick. Shares added to a stock a setup holds join that position: one average cost, and
+  the setup's exits and stop apply to all of them. `python -m trader close` sells shares bought by hand too.
+- NYSE holidays are skipped. When the exchange closes at 13:00, the times near the close are 3 hours earlier (the sell-off check at 12:50).
 
 ## Risk controls
 
-- **Crash breakers** (setup buys only): account down 7% from the day's start -> no setup buys that
-  day; down 15% from its peak -> none until `python -m trader resume`. A breach must still show on
-  a reading 60 seconds later.
-- Cash is the main limit on setup buys (position and total ceilings are set to buying power, so a
-  higher-ranked pick is never skipped for its size). A single share above the max position is
-  skipped for the next pick.
-- Orders: limit only, whole shares; unfilled orders are cancelled and resent or dropped; never
-  sells shares it doesn't hold; a position must be missing on 3 fresh reads before it counts as gone.
-- Robinhood rate limits are honoured (buys wait out a throttle instead of moving down the list);
-  a dead MCP session is reconnected.
-- `python -m trader close` sells everything now (type CLOSE to confirm); the setups carry on.
+- **Crash breakers** (they stop buys, not exits; the account counts without shares bought by hand): down 7% from the day's start: no buys for the rest of that
+  day. Down 15% from its peak: none until `python -m trader resume`. Both must still show 60 seconds later.
+- **Ceilings:** one position at most 25% of the account, all positions together at most 50%. These are the defaults; `config.yaml` can change them.
+- **Orders:** limit orders, whole shares. A buy that isn't filled is cancelled, a sale is cancelled and sent again. The trader never sells more than
+  is there. An order without an answer is looked up in Robinhood's order list before that stock is bought or sold again.
+- **Lost records:** if the trader's record of its positions and the copy are both unreadable, it treats all shares like shares bought by hand: they keep the 20%
+  stop, but have no other exits. It says so, and buys nothing that day.
+- Robinhood's rate limits are respected, and a dead connection is opened again.
 
-## Everyday use
+## Commands
 
-    python -m trader              one-screen status: version, positions, per-setup results, login expiry
-    python -m trader start        start the live trader in the background (refuses if one is running)
-    python -m trader restart      stop and start again (after a new build)
-    python -m trader stop         stop
+    python -m trader              one screen: version, running or not, positions, results, login expiry
+    python -m trader start        log in and trade LIVE in the background
+    python -m trader restart      stop and start again (after a new version)
+    python -m trader stop         stop the trader; positions stay, without stops until it runs again
+    python -m trader pause        no more buys until `resume`; exits and stops go on
+    python -m trader resume       end a pause; without a pause: allow buys again after the 15% breaker
+    python -m trader close        cancel open buys and sell EVERYTHING in the account now (type CLOSE); the setups carry on
+    python -m trader money        open questions about deposits and withdrawals; answer with
+                                  `money deposit`, `money withdrawal` or `money neither`;
+                                  `money record deposit|withdrawal AMOUNT YYYY-MM-DD` adds an old one to `report` only
     python -m trader watch        live feed of what it's doing (Ctrl+C stops watching only)
-    python -m trader why          today: picks, buys by kind, exits by reason, failed orders
-    python -m trader close        sell all positions now (asks you to type CLOSE)
-    python -m trader resume       allow setup buys again after the -15% breaker
-
-Reference commands:
-
-    python -m trader report       results, win rate, fill cost per setup
+    python -m trader why          today: picks, buys, exits by reason, failed orders
+    python -m trader status       details of the running trader
+    python -m trader log          the last events
+    python -m trader report       results of all closed trades: number, win rate, profit
     python -m trader test --price 25   self-tests (no live services, no money)
+    python -m trader run          run in this window, LIVE (`start` uses it); `run --paper` trades with fake money
 
-## First-time setup (Windows PowerShell)
+`status`, `log` and `report` with `--paper` show the paper records.
 
-    cd two_layer_trader
+## First-time setup (Windows PowerShell, in the project's folder)
+
     python -m venv .venv
     .venv\Scripts\Activate.ps1
     pip install -r requirements.txt
     copy config.example.yaml config.yaml
-    python -m trader start        self-test, Robinhood login, then LIVE trading with real money
+    python -m trader start        self-tests, Robinhood login, then LIVE trading with real money
 
-The trader re-runs itself with `.venv` if it isn't activated.
+Later the trader finds `.venv` by itself if it isn't activated.
 
-`config.yaml` (not committed) holds your settings; missing settings get defaults from
-`trader/common.py`. Records, logs and research data live in `data/` and `logs/` (not committed).
+`config.yaml` (not committed) holds your settings; missing ones get defaults from
+`trader/common.py`. Records and logs are in `data/` and `logs/` (not committed).
 
 ## Research
 
-The research scripts and cached price data live in `data/research/` on the author's computer and
-are **not public** (not in this repository). What is published: the status and the main
-test results of each live rule in RULES.md, and what is still to be tested in HANDOFF.md under "Open items".
-The full log of tested and rejected ideas is private. Backtests use today's index members, so they are
-flattered by survivorship; live fills are compared with the backtest per setup.
+The research scripts and price data are **not public**. Public are the status and the main test results of each live rule in RULES.md, and what is
+still to be tested in HANDOFF.md under "Open items". In the tests on past years the sell-off setup was positive after costs. These tests use today's index
+members, so they look better than they should, and live results can be worse.
 
-## Rollback
+## Going back to an earlier version
 
-`git checkout rNN -- trader/` restores an earlier build's code; then `python -m trader restart`.
+In your own copy: `git checkout rNN -- trader/` brings back the code of version rNN; then `python -m trader restart`.
