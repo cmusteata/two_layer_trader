@@ -26,8 +26,7 @@ The build branch, the rule IDs, and the report folder `trader_work/reports/<buil
    CHANGELOG.md (version, date, what and why). Rewrite what is now outdated in HANDOFF.md; don't only append.
 6. Write the commit message to `message.txt` in the report folder: `rNN: <summary>`, and as last line
    `Co-Authored-By: Claude <model name> <noreply@anthropic.com>`. No account amounts in it, or in any file of the repo.
-7. `git add -A`, check with `git status` that only files of this build are staged, then run
-   `../../two_layer_trader/.venv/Scripts/python.exe tools/gate.py`. A FAIL is yours to fix in the code. Every change needs
+7. `git add -A`, check with `git status` that only files of this build are staged. The lead runs the gate. After a FAIL the user decides. Every change needs
    `git add -A` and a new gate run; so does a change of `cases.json` or `message.txt`.
    Don't commit: release.py does that, and refuses a build branch with commits of its own.
 
