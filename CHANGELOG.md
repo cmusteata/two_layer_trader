@@ -1,6 +1,15 @@
 # Changelog
 
-Older entries (r165 and before) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+Older entries (r165 and before, r168) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+
+## r173 (2026-12-26): one rule for orders, one for shares
+The user's decision (rules O6 and X10, his words). O7, O8 and B4 are gone. r172 was never released.
+- **No answer to an order (O6):** the trader buys nothing, no stock at all, until Robinhood's list says open, filled, ended, or doesn't show the order 20 seconds after the error. Before: the other picks after 90 seconds. S6 loses its 30 seconds for a sale without an answer.
+- **Never a second order in a stock:** a stop waits until a buy still open in that stock is cancelled or filled. It can come later than before.
+- Gone: the trader's own order number (`ref_id`), telling the user's orders from the trader's, following orders that turn up late, the repair of a split from before r144.
+- **Robinhood's shares and average cost count (X10):** a new cost is taken over also when the number of shares is the same. Splits of any size are recognized. Reasons: own order, split with its ratio, or "changed by Robinhood".
+- `gate.py`: the two replays without any answer to the second buy expect 1 position, not 4.
+- After a sale without an answer the position ends only after 3 account readings in a row without the shares (X12). Before: after one.
 
 ## r171 (2026-12-26): signals, weights, lessons and statistics removed
 The user wants smaller code. No rule and no trade of a setup changes.
@@ -23,11 +32,6 @@ The user wants smaller code. The setups are the only mode now; no rule changes, 
 The user wants smaller code. No rule and no trade changes; `start` opens the same live trader in all four sessions.
 - Gone: 13 files (`executor.py`, `evolve.py`, `analyst.py`, `usage.py` and the rest of that engine), most of `backtest.py`, their settings, ten commands (`symbol`, `scan`, `setup`, `analyze`, `lessons`, `review`, `backtest`, `tune`, `evolve`, `quote`) and the options of that engine.
 - `report` and the status show no Claude costs; `bars` reads SPY. Keys in config.yaml that nothing uses do no harm.
-
-## r168 (2026-12-26): research helpers and the start record removed
-The user wants smaller code. No rule and no trade changes; r167 was never released.
-- Gone: `levels.py`, `m1collect.py`, `shadowhold.py`, `rallies.py`, `whoasked.py`, the commands `stats`, `shadowhold`, `rallies`, and the two collections at 17:00.
-- The event `started` no longer has branch and commit; the event `asked` is gone. The rally exit (X3) stays. Files in data/ stay.
 
 ## Build tools (2026-12-25, after r166, no version change: no trading code changed): loop
 From the user's order for builds that need fewer steps by hand.
@@ -63,6 +67,3 @@ HANDOFF.md and CHANGELOG.md are short now (user): at most 10,000 bytes each, lik
 
 ## Build tools (2026-12-23, after r164, no version change: no trading code changed)
 `tools/records.py`, new (user): the old text of HANDOFF.md, CHANGELOG.md and PLAN.md will move, word for word, into small files ("records") outside the repository. The tool finds, shows, adds and checks them; `check` finds lost lines, changed records, broken links, missing index lines, account numbers and keys, and text files over 10,000 bytes. Files that are not split yet may not grow; PLAN.md only gives a note until all its old lines are cut. `tools/gate.py` runs this check and the 16 replays on the new code, and fails if one is bad. `tools/release.py dev` runs the check for every build, also text-only; for a rollback it only prints the faults. `tools/keep.py backup` copies the records too, and none of them if the records folder has a fault, so that a good copy is never overwritten by a damaged one.
-
-## Build tools (2026-12-23, after r163, no version change: no trading code changed)
-`auditor.md` (user): limit 250k tokens instead of 80k, which was too little for r164. Fixed order of work: order code, exits and state file, new tests, texts. "Not finished" stays a FAIL, now with a list of what was not read.

@@ -60,7 +60,8 @@ the settings say. Its rules, for when it is switched on again:
 - When cash is short for a new pick, sell-off positions on day 4 and in profit are sold first, largest profit first.
 - **Shares bought by hand or transferred in:** the trader takes them over within seconds (10 minutes after it sold the same stock). A stock no setup holds gets only one rule: it is sold when it falls 20% under
   its average cost, in regular hours. It doesn't count in the size of a pick. Shares added to a stock a setup holds join that position: one average cost, and
-  the setup's exits and stop apply to all of them. `python -m trader close` sells shares bought by hand too.
+  the setup's exits and stop apply to all of them. When Robinhood changes the number of shares or the average cost, for example by a split, the
+  trader takes it over and recalculates the stop. `python -m trader close` sells shares bought by hand too.
 - NYSE holidays are skipped. When the exchange closes at 13:00, the times near the close are 3 hours earlier (the sell-off check at 12:50).
 
 ## Risk controls
@@ -69,7 +70,8 @@ the settings say. Its rules, for when it is switched on again:
   day. Down 15% from its peak: none until `python -m trader resume`. Both must still show 60 seconds later.
 - **Ceilings:** one position at most 25% of the account, all positions together at most 50%. These are the defaults; `config.yaml` can change them.
 - **Orders:** limit orders, whole shares. A buy that isn't filled is cancelled, a sale is cancelled and sent again. The trader never sells more than
-  is there. An order without an answer is looked up in Robinhood's order list before that stock is bought or sold again.
+  is there. An order without an answer is looked up in Robinhood's order list; until it is clear what became of it, the trader buys nothing. There is never a
+  second order in a stock while the first is open: a stop waits until an open buy of that stock has ended.
 - **Lost records:** if the trader's record of its positions and the copy are both unreadable, it treats all shares like shares bought by hand: they keep the 20%
   stop, but have no other exits. It says so, and buys nothing that day.
 - Robinhood's rate limits are respected, and a dead connection is opened again.
