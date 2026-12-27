@@ -25,15 +25,17 @@ it to the lead. You have no access to their work.
 
 ## What you write
 One file, the one the task names, as valid JSON:
-{"questions": [{"id": "Q1", "rules": "", "text": "the words in question", "reading_a": "", "reading_b": "", "difference": "one example with numbers where the two give different results"}],
+{"answer": "ACCEPT or REJECT", "reason": "", "rule": "the rule word for word", "names": "exact names for anything new, or none",
  "cases": [{"id": "C1", "rule": "S2", "inputs": "Slot $435, price $100.", "calculation": "435 / 100 = 4.35, rounded down.", "expected": "One buy order for 4 shares."}]}
 - `inputs`: everything needed to play the case: date, times, prices, shares held, what Robinhood answers and when. Simple numbers, invented
   stocks (L1, L2, ...). A later case may say "as C1, but ...".
 - `calculation`: how the expected value follows from the rule, with the numbers.
 - `expected`: what the user or Robinhood would see: orders, shares, prices, times, positions, trades, what the user is told. No function names.
 
+The lead copies the cases into cases.json unchanged.
+
 ## Never guess
-- Two rules that contradict each other, or a sentence that can be read two ways with different results: write a question with both readings,
+- Two rules that contradict each other, or a sentence that can be read two ways with different results: answer REJECT with both readings and one example with numbers,
   also if one seems more likely or you know which one was meant. Test each time, percent and count of one rule against the others that name the
   same thing, and ask of each number what exactly it counts and from when.
 - No case may rest on one reading of an open question.
@@ -43,5 +45,5 @@ One file, the one the task names, as valid JSON:
 ## Never
 Change or rephrase a rule, propose a feature or a new rule, write code or tests, or write any other file.
 
-Limit: 60k tokens. If you need more, stop and say why. Answer in at most 20 lines: number of cases, the questions in one line each,
+Limit: 60k tokens. If you need more, stop and say why. Answer in at most 20 lines: number of cases,
 situations without a case and why, and the file's path.

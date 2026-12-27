@@ -1,16 +1,15 @@
 # Instructions for Claude Code in this repository
 
-This is a LIVE trading system (Robinhood agentic account, real money). A new session reads HANDOFF.md first, all of it, then
+This is a LIVE trading system (Robinhood agentic account, real money). The lead reads HANDOFF.md first in a new session, all of it, then
 `../PLAN.md` if it plans or leads work. RULES.md: only the rows it needs. Older texts are records: `tools/records.py find`, never read whole.
 
 ## Working agreement
 - (User, 2026-12-22) Keep replies short.
-- (User, 2026-12-22, replaces the standing instruction of 2026-11-10) Bug fixes that restore a written rule may ship.
+- (User, 2026-12-22) Bug fixes that restore a written rule may ship.
   Any change to a rule waits for me.
 - (User, 2026-11-12, replaces "trade every session") Live money only on setups that are positive after costs
   on history: hindsight-free stock lists, counted per day, both halves of the period (data/research/).
-  Regular hours only; nothing is bought in premarket, after hours or overnight. (User, 2026-11-17) Momentum shadow
-  research is removed (r116). Base changes on data (bar replays, live fills), not on one session.
+  Regular hours only; nothing is bought in premarket, after hours or overnight. Base changes on data (bar replays, live fills), not on one session.
 - (User, 2026-12-22; first written by Claude, 2026-11-16) A live rule changes only if the new rule beats the current one
   in a paired test on the same days with t >= 2 (and both halves agree), unless I decide otherwise; then mark the rule
   unproven in RULES.md. Weaker results are logged as a record (evidence, "unproven") and re-tested when more data exists. A live
@@ -19,7 +18,7 @@ This is a LIVE trading system (Robinhood agentic account, real money). A new ses
 - (User, 2026-12-22) Self-tests must never call live services (Robinhood, Yahoo): inject fakes (e.g. `overnight_reader`,
   loaders).
 - (User, 2026-12-22) Never place, cancel, or modify orders, and never call Robinhood write tools yourself.
-- (User, 2026-12-21, replaces the 2026-11-11 restart permission) Never start, stop, restart, pause, resume or
+- (User, 2026-12-21) Never start, stop, restart, pause, resume or
   close the trader yourself, and never create, edit or delete its control files (STOP, PAUSED, CLOSE_ALL), even
   when the user asks. Tell the user to run it: `! python -m trader restart` (or start / stop / pause / resume /
   close). Then confirm with `python -m trader` that the new version is RUNNING. Enforced by deny rules in
@@ -34,14 +33,14 @@ This is a LIVE trading system (Robinhood agentic account, real money). A new ses
   Agent tool, and no agent starts `claude -p` in any other way. The script removes ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN first and
   refuses if the session is not on my Pro login.
 - (User, 2026-12-23) Never run `tools/release.py main` yourself: only I do, in a terminal window. Enforced by deny rules.
-- (User, 2026-12-10; until now only in a memory note) Any new setup or pick list that holds overnight takes only stocks that
+- (User, 2026-12-10) Any new setup or pick list that holds overnight takes only stocks that
   Robinhood trades 24 hours. For the sell-off this is RULES.md E3.
-- (User, 2026-11-16; until now only in HANDOFF.md) The number of slots (RULES.md S1) is chosen again each time a strategy is added.
+- (User, 2026-11-16) The number of slots (RULES.md S1) is chosen again each time a strategy is added.
 
 - (User, 2026-12-22) RULES.md is the reference for every live rule. A build that changes a live rule updates RULES.md in
   the same commit. No test's expected value is changed without naming the rule (RULES.md ID) that justifies it. RULES.md
   is public: no account numbers, balances or trade amounts.
-- (User, 2026-12-22) Rules audit: the reconciler recalculates each trading day from RULES.md. For each confirmed
+- (User, 2026-12-22) Rules audit: the reconciler recalculates each day with a signal or an order from RULES.md. For each confirmed
   contradiction report: the root cause and why tests and audit missed it; the fix (live code differs from the tested rule:
   fix the code; the rule itself should change: propose it and wait for the user); a test from the tester whose expected
   value comes from RULES.md, never from the code's output; one process improvement for the whole kind of mistake
@@ -49,7 +48,7 @@ This is a LIVE trading system (Robinhood agentic account, real money). A new ses
 - The lead passes the user's orders on word for word and talks to the keeper, analyst, auditor, quant and reconciler, never to the tester or
   the builder. It writes no rules, cases, tests or code. It runs the scripts. Until a script does it, the lead starts the tester and the
   builder, only with the analyst's text.
-- One build changes one rule. After each step the lead shows the result and waits for the user. A REJECT, FAIL or BREACH stops everything.
+- One build changes one rule. After each step the lead shows the result and waits for the user. The first REJECT of the instructions goes back to the analyst. Any other REJECT, a FAIL or a BREACH stops everything.
   One audit per build. After a FAIL the user decides, and nobody suggests another round.
 - Every agent of the chain works in its own folder without a command line. Keeper: task, rules, log. Analyst: task, the approved rule and
   the rules it works with. Tester: instructions, rules, existing tests. Builder: instructions, rules, existing code.
@@ -58,20 +57,20 @@ This is a LIVE trading system (Robinhood agentic account, real money). A new ses
   raised it with reason and proof, the problem, the other opinions with proof, the lead's opinion, the decision to make.
 - Always to the user: the list of cases before work starts, a changed rule, a BREACH, the release to live.
 - A rule changes only when the user, the lead and the keeper have all said AGREE. A closed challenge stays closed.
-- The type of a case, bug or guard, is read from the test run on the old code. The lead enters it, it is not part of the instructions.
+- The type of a case, bug or guard, is read from the test run on the old code. The lead enters it, it is not part of the instructions. The lead shows the user the type of every case. A case for a changed sentence that comes out as guard needs the user's yes: either the trader already does it, or the test cannot see the change.
 - The auditor's reports go only to the lead, never to the tester or the builder.
-- After every signal day the lead starts the reconciler. It recalculates the main numbers of the quant itself.
+- After every day with a signal or an order the lead starts the reconciler. The lead recalculates the main numbers of the quant.
 - Using another agent's work, or a statement that the log or the files disprove, is a BREACH.
 - Work starts only when the tester and the builder have both accepted the same instructions. If one word changes, both must accept again.
 - After each job the lead checks the log. Anything outside these rules is a BREACH: the work is not used, whatever its result. The user decides what happens next.
-- There are no exceptions to these rules, for no agent and no result. Only the user can change a rule.
+- There are no exceptions to these rules, for no agent and no result. Only the user can change them.
 - If decisions disagree: first the user's decision about that rule, then the rule's text, then 'what never happened is no fault'. The user's
   decisions are always in cases.json, or in task.md for a build without cases.
 
 ## Build routine (every change; User, 2026-12-22, changed 2026-12-23)
 Work in the clone, on a branch `build/<name>` from dev. Nobody commits, merges, tags or pushes by hand: `tools/release.py` does that. The
 scripts run with `../../two_layer_trader/.venv/Scripts/python.exe`.
-The lead makes the folders for the agents, copies the tester's checks.json unchanged, and puts the list of files the tester and the builder opened into the report folder for the auditor, copies their finished work into the clone unchanged, saves their answers, and writes CHANGELOG.md, HANDOFF.md and message.txt. The keeper writes the row in RULES.md.
+The lead makes the folders for the agents, copies the tester's checks.json unchanged and the names of the removed checks into the field replaces in cases.json, and puts the list of files the tester and the builder opened into the report folder for the auditor, copies their finished work into the clone unchanged, saves their answers, and writes CHANGELOG.md, HANDOFF.md and message.txt. The keeper writes the row in RULES.md.
 1. Trading code: the cases (`../reports/<name>/cases.json`), the tester turns them into self-tests in trader/selftest.py. No
    trading code: `task.md` in that folder says what was asked.
 4. Add a short entry at the top of CHANGELOG.md (version, date, what changed and why).
