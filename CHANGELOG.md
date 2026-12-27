@@ -2,6 +2,9 @@
 
 Older entries (r165 and before, r168) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## Agents (2026-12-27): log-analyst removed
+`reconciler` does its work (user). `records.py` loses the limit for its file.
+
 ## r173 (2026-12-26): one rule for orders, one for shares
 The user's decision (rules O6 and X10, his words). O7, O8 and B4 are gone. r172 was never released.
 - **No answer to an order (O6):** the trader buys nothing, no stock at all, until Robinhood's list says open, filled, ended, or doesn't show the order 20 seconds after the error. Before: the other picks after 90 seconds. S6 loses its 30 seconds for a sale without an answer.
