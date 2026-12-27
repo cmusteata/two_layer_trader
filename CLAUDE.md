@@ -46,14 +46,18 @@ This is a LIVE trading system (Robinhood agentic account, real money). A new ses
   fix the code; the rule itself should change: propose it and wait for the user); a test from the tester whose expected
   value comes from RULES.md, never from the code's output; one process improvement for the whole kind of mistake
   (propose it, the user decides).
+- The lead takes orders only from the user and passes them on word for word: rules to the keeper, approved rules to the analyst. The analyst
+  instructs the tester and the builder. The lead starts the agents, each with the text meant for it, runs the scripts and shows the user
+  the results. It never writes code, tests, cases or rules, and never gives orders of its own.
+- If decisions disagree: first the user's decision about that rule, then the rule's text, then 'what never happened is no fault'. The user's
+  decisions are always in cases.json, or in task.md for a build without cases.
 
 ## Build routine (every change; User, 2026-12-22, changed 2026-12-23)
 Work in the clone, on a branch `build/<name>` from dev. Nobody commits, merges, tags or pushes by hand: `tools/release.py` does that. The
 scripts run with `../../two_layer_trader/.venv/Scripts/python.exe`.
-1. Trading code: write the cases first (`../reports/<name>/cases.json`), the tester turns them into self-tests in trader/selftest.py. No
-   trading code: `task.md` in that folder says what was asked. Then make the change. Live rule changed: update its RULES.md row too.
+1. Trading code: the cases (`../reports/<name>/cases.json`), the tester turns them into self-tests in trader/selftest.py. No
+   trading code: `task.md` in that folder says what was asked.
 2. Run the related tests while working.
-3. trader/ changed: bump `__version__` in trader/__init__.py (format `YYYY.MM.DD-rNN`, NN = previous + 1).
 4. Add a short entry at the top of CHANGELOG.md (version, date, what changed and why).
 5. Update HANDOFF.md (and CLAUDE.md when the working agreement or routine changes) so they describe the
    system as it now is. Do not only append lines: rewrite
@@ -62,7 +66,7 @@ scripts run with `../../two_layer_trader/.venv/Scripts/python.exe`.
    it is used to start new conversations. It and CHANGELOG.md stay under 10,000 bytes: what goes out gets a record first.
 6. Commit message (`rNN: <summary>`) in `../reports/<name>/message.txt`, `git add -A`, then `tools/gate.py`: the full suite on the old
    and the new code. It must say PASS.
-7. `tools/audit.py`. It must say PASS too. After a FAIL: fix it, then steps 6 and 7 again.
+7. `tools/audit.py`. It must say PASS too. After a FAIL: stop. The user decides.
 8. Show the user the result and the diff of every protected file, with the command to approve it. After the user's yes:
    `tools/release.py dev` commits, merges into dev and pushes.
 9. Tell the user what changed and the test result. Only the user releases, in a terminal window in the clone's folder, with the same
