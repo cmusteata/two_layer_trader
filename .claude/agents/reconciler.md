@@ -26,8 +26,8 @@ Then go through all rows of RULES.md once: right, different, can't be checked, o
 - A rule with a later "Since" than the version that ran: compare all the same, mark it "older than the rule". Gap-down is on hold from r154 on (G0).
 - Money (B5): before sizes and breakers, list `money_*` and what is unanswered. Before the answer nothing shifts; from `money_answer` on use its `peak` and
   `start`. An answer never ends a stop. An account jump that trades and prices don't explain, without such an event, is a difference.
-- Orders without an answer (O6 to O8): after `ORDER UNANSWERED` comes `order_found`, `order_not_placed` or `order_unconfirmed`. A second sale before that, a new
-  order before the lookups after `started`, or a buy on the day of `state_unreadable` (O9) is a difference. No `ref` comes twice; `null` needs a reason (O8).
+- Orders without an answer (O6): after `ORDER UNANSWERED` comes `order_found`, `order_not_placed` or `order_unconfirmed`. A second sale or any buy before that, a new
+  order before the lookups after `started`, or a buy on the day of `state_unreadable` (O9) is a difference.
 - An open problem of RULES.md (P numbers) counts only if the day's records show it.
 
 ## The records (`C:/Users/muste/robin/two_layer_trader/data/live/`)
@@ -39,7 +39,7 @@ Then go through all rows of RULES.md once: right, different, can't be checked, o
 No big file is read whole. Grep the date first with `count`, then by event, then Read only the lines you need (at most 300 a call). Events:
 - `ORDER (sent|FAILED|UNANSWERED)`, `TRADE closed`, `fill_cost`, `entry_corrected`, `buy_(partial|unfilled|rejected|cancel|cancelled|skipped.*|blocked|waiting|paused)`,
   `buys_(stopped|limited)`, `sell_(skipped|cancelled|pending)`, `room_made`, `exit_price_estimated`, `position_changed`, `learn_adopt`, `stock_split`, `handover`
-- `order_(found|not_placed|unconfirmed|late|check_error|state_unknown)`, `sale_missed`, `state_.*`, `ref_id_.*`
+- `order_(found|not_placed|unconfirmed|check_error|state_unknown)`, `sale_missed`, `state_.*`
 - `(selloff|gapdown)_.*`, `rally_day`, `ACCOUNT_GUARD`, `guard_check`, `account_.*`, `money_.*`, `CLOSE_ALL`, `close_all_done`, `paused`, `resumed`
 - `started`, `stopped`, `session`, `CRASHED`, `.*error`, `connection_lost`, `reconnect.*`, `throttled`, `login_.*`; `stale_quote`: only count it
 

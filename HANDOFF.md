@@ -5,12 +5,12 @@ Then CLAUDE.md (how we work), RULES.md only for the rule IDs you need (47 KB), a
 IDs such as `ev-061` are records, private, in `../records`: `python tools/records.py show ev-061`. More under "How to find the rest".
 
 ## Current state (2026-12-26)
-- **r171 is live since 2026-12-26** (r168 to r171: smaller code, no rule changes). r172 was given up after its audits; saved in `../reports/rules1/state/`.
+- **r171 is live since 2026-12-26** (r168 to r171: smaller code, no rule changes). r172 was given up (`../reports/rules1/state/`). r173 (O6, X10: one order rule, one share rule) is built, not live.
 - Agents: `analyst` (cases), `keeper` (causes of failures), `reconciler` (a day against the rules, not log-analyst), `quant` (studies).
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
 - No positions, no open orders. Last sell-off signal: 12-10. Closed trades: sell-off 29 (16 won), gap-down 16 (8 won), all modes 339.
 - The Robinhood login expires on Tue 12-29 at 15:14 ET: the user logs in before.
-- No order has gone out since r164. After the first one, look for the event `ref_id_kept` or `ref_id_not_kept`.
+- No order has gone out since r164: check the first one in the journal and in the app.
 - `python -m trader` (live folder): version, positions, login expiry, results. No account amounts here.
 
 ## How we work
@@ -43,28 +43,22 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - Regular hours only (H1). Evidence: `old-014`, `ev-002`.
 - A new setup: evidence first, then module, registry (`setups.SETUPS`, `MAX_OPEN`) and self-tests; the number of slots is chosen again (`fact-021`).
 - Exchange calendar (`common.py`) ends with 2027 (`fact-006`).
-- **Seven rules count but are not in RULES.md yet** (`fact-054`, `chg-059`, `fact-055`): buys are limited to the ask, at most 0.6% above the price used; stops count from
+- **Six rules count but are not in RULES.md yet** (`fact-054`, `chg-059`, `fact-055`): buys are limited to the ask, at most 0.6% above the price used; stops count from
   Robinhood's average cost; a position is gone only after 3 readings without it, also when no sale is due (X12 names only that case); an S&P 1500 list under 1,400 names is refused; betas
-  missing for more than half of the 20 biggest losers are read once at 15:50; a stock sold for room is not bought back for 30 minutes; a stock split adjusts the position, no trade.
+  missing for more than half of the 20 biggest losers are read once at 15:50; a stock sold for room is not bought back for 30 minutes.
 
-## For the next builder: orders, `ref_id`, state file (O5 to O9; full text: `chg-r164-2`)
-- Every order: `_new_order` (own `ref_id`, never sent twice), `_save`, `_send`. A buy's position is saved before the order goes out and taken back if it was refused.
-- The reply to an order proves nothing, only the order list does. `state["ref_kept"]`, set only by `_ref_seen`: missing = not known, True = kept, False = not kept, which
-  wins for good. "Already used" is never a clear refusal (`_ref_used`).
-- Order states: only `robinhood.OPEN_ORDER` and `ENDED_ORDER`. A state in neither counts as open.
-- Position fields: `unsure`, `seek`, `selling`, `cancel`, `gone`, `sell_refused`, `sale_try`, `sale_due`, `part_sold`, `no_ref`. State: `orders`, `gave_up`, `late_sales`,
-  `no_buys_day`, `tell`. What each means: `chg-r164-2`.
-- Cancel of a buy, one way for pause, close, O3, O4 (r165, r166): `_start_cancel`, then `_cancel_buys` every loop (`_cancel_buy`, `_buy_ended`). `buy_cancel`: under way, also
-  after `resume`; its `why`: the reason; its `late`: not filled in time (O4). `buy_over`: the buy has ended. `more`: it filled more than the account shows so far.
-- Position over, buy not: `_follow_rest` moves the order to `gave_up`; `_late_arrived`, `_take_late`: late shares are the pick's again.
-- O2: `_watch_buys` looks up an answered buy without shares (`watched`: last look). E6: `_buy_too_late` before each order, `selloff._buying_over` ends the day. State `so`:
-  `spy_day` (SPY at the last buy round), `waiting` (for `selloff_missed`).
-- `missing`, `missing_at`: new readings without the shares (`_gone`, X12); read positions there only by `_read_positions`.
+## For the next builder: orders, shares, state file (O5, O6, O9, X10; before r173: `chg-handoff-1226`, `chg-r164-2`)
+- Every order: `_new_order`, `_save`, `_send`. A buy's position is saved before the order goes out and taken back if it was refused.
+- No answer: `unsure` (in the position, or in `selling`). `_orders_open` then stops every buy. `_find` asks `robinhood.find_order`: by number, else by stock, side,
+  shares, limit and 60 seconds. Not in the list 20 seconds after the error: nonexistent, like a refusal; its shares are there: a pick.
+- A late order after that is no longer followed (user, r173): its shares become shares of no setup (X9), an open one ends with its day.
+- `_sell` sends nothing while a buy of that stock is open or unanswered: the buy is cancelled first (`_start_cancel`, `_cancel_buys`, `_buy_ended`).
+- Order states: only `robinhood.OPEN_ORDER` and `ENDED_ORDER`. A state in neither: not ended, and no buys.
+- `_sync_manual`: Robinhood's number and cost (X10); 10 minutes after an own fill the order counts (`ADOPT_AFTER_SELL_S`). A split: same total cost, other number.
+- `missing`, `missing_at`: new readings without the shares (`_gone`, X12); read positions there by `_read_positions`, for a sale without an answer also by `_shares_now`.
+- O2: `_watch_buys` looks up an answered buy without shares. E6: `_buy_too_late` before each order, `selloff._buying_over` ends the day. State `so`: `spy_day`, `waiting`.
 - State file: only `_load_state`, `_save`, `_write_whole`. `learn_state.copy.json` is the copy, `*.unreadable-*.json` were set aside.
 - After an order nothing is bought and no peak is set until cash and positions both show it (S6, `fact-032`).
-- `ref_id` refused without naming it: no buys that day, and no message says why. "Duplicate order" counts as a clear refusal (`chg-049`).
-- Next (user, `chg-065`): the order book in 7 steps, not one build. r165 was step 1; step 2, the random stories, is built but
-  parked in `trader_work/stories`; then the user decides on the rebuild. P23: no decision yet.
 
 ## Open items (the numbers stay, RULES.md names item 1; rule changes wait for the user)
 1. Watch both setups live against the replays; after about 30 setup trades compare the fill cost and decide the spread cap. Re-run `data/research/review/*.py` monthly.
@@ -77,7 +71,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 7. Gap-down comes back only when its rolling 6 months are positive (12-22: negative), P31 is fixed and the user decides. Re-run monthly. `ev-060`
 8. After each SPY +3% day: note its driver (by hand, in the user's own list); look at X3 again after 10 NEW rallies with a noted driver. Due: 2026-12-17 (+3.3%). `ev-065`
 9. For the user to decide: option D (slots), pattern-day-trader status. `ev-066`
-10. Problems P23, P24, P27 to P31, P33, P34: RULES.md, "Open problems"; P35, P36: `chg-059`. Until P34 is fixed: no trading by hand in a stock with an open or unanswered order.
+10. Problems P23, P24, P31, P33: RULES.md, "Open problems"; P35, P36: `chg-059`.
 ## Robinhood traps
 - Rate limit: about 15 requests at once, then 0.6 a second (estimate); the quotes at 15:50 hit it (`fact-031`). Answers over 1 MB are rejected (`fact-001`).
 - After a fill, positions and cash lag some seconds (`fact-017`). Only `cash` is the cash, not `buying_power` (`fact-030`).

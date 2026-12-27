@@ -177,11 +177,11 @@ def suite_here():
 
 
 def replays(d):
-    """December 10 and a normal day, also with one timed-out order: 5 positions, or 4 when nobody can say what happened (O6)."""
+    """December 10 and a normal day, also with one timed-out order: 5 positions, or only the first pick when nobody can say what happened to the second (O6)."""
     r = subprocess.run([sys.executable, str(WORK / "d2/grid_timeout.py"), str(d)], capture_output=True, text=True, encoding="utf-8",
                        errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=900)
     lines = r.stdout.splitlines()
-    bad = [l[:200] for l in lines if f"| positions {4 if ' unknown' in l[:18] else 5} [" not in l]
+    bad = [l[:200] for l in lines if f"| positions {1 if ' unknown' in l[:18] else 5} [" not in l]
     return bad if len(lines) == 16 else bad + [f"{len(lines)} of 16 replays ran {r.stderr[-300:]}"]
 
 

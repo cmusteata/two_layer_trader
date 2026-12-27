@@ -457,7 +457,8 @@ def cmd_why():
                    "no follow-through" if "follow-through" in why_ else "Friday close" if "Friday" in why_ else
                    "trailing stop" if "trailing" in why_ else "break-even stop" if "break-even" in why_ else
                    "loose stop" if "loose stop" in why_ else
-                   "bad entry location" if "bad entry" in why_ else "closed outside" if "outside" in why_ else "other")
+                   "bad entry location" if "bad entry" in why_ else 
+                   "closed outside" if "outside" in why_ or "by Robinhood" in why_ else "other")
             exits[key] += 1
             p_ = float(r.get("pnl") or 0)
             pnl += p_
@@ -594,7 +595,7 @@ def cmd_dashboard():
         if _p.get("unsure"):                      # (r162, RULES.md O6)
             print(f"  !! ORDER NOT CONFIRMED: buy {_s} x{_p.get('qty')}, no answer from Robinhood; still looking. "
                   "Check it in the Robinhood app.")
-        if (_p.get("selling") or {}).get("unsure"):       # (r164, RULES.md O7)
+        if (_p.get("selling") or {}).get("unsure"):       # (r164, RULES.md O6)
             print(f"  !! ORDER NOT CONFIRMED: sale of {_s}, {_p['selling'].get('qty')} shares, no answer from Robinhood; "
                   "still looking. Check it in the Robinhood app.")
     try:

@@ -92,7 +92,7 @@ def _unexplained(t, cash: float, held: dict, base: dict, small: float, exact: bo
                 sold = {x.get("ticker"): x for x in trades() if x.get("exit") and str(x.get("closed") or "") >= base["at"]}
             x, price = sold.get(s), None
             if x:
-                price, mine = float(x["exit"]), "by hand" not in str(x.get("why") or "")
+                price, mine = float(x["exit"]), not any(w in str(x.get("why") or "") for w in ("by hand", "by Robinhood"))
             else:
                 mine = bool(pos.get("selling"))
                 if exact and hasattr(t.broker, "last_sell_fill"):
