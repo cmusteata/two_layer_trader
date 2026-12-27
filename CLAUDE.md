@@ -46,12 +46,23 @@ This is a LIVE trading system (Robinhood agentic account, real money). A new ses
   fix the code; the rule itself should change: propose it and wait for the user); a test from the tester whose expected
   value comes from RULES.md, never from the code's output; one process improvement for the whole kind of mistake
   (propose it, the user decides).
-- The lead takes orders only from the user and passes them on word for word: rules to the keeper, approved rules to the analyst. The analyst
-  instructs the tester and the builder. The lead starts the agents, each with the text meant for it, runs the scripts and shows the user
-  the results. It never writes code, tests, cases or rules, and never gives orders of its own.
+- The lead passes the user's orders on word for word and talks to the keeper, analyst, auditor, quant and reconciler, never to the tester or
+  the builder. It writes no rules, cases, tests or code. It runs the scripts. Until a script does it, the lead starts the tester and the
+  builder, only with the analyst's text.
+- One build changes one rule. After each step the lead shows the result and waits for the user. A REJECT, FAIL or BREACH stops everything.
+  One audit per build. After a FAIL the user decides, and nobody suggests another round.
+- Every agent of the chain works in its own folder without a command line. Keeper: task, rules, log. Analyst: task, the approved rule and
+  the rules it works with. Tester: instructions, rules, existing tests. Builder: instructions, rules, existing code.
+- An agent raises a problem: the lead takes its reason and proof, asks at least two others the matter is about, each on its own, without
+  saying who raised it, and gives its own opinion. All agree: the lead decides and reports one line. Otherwise the user gets one page: who
+  raised it with reason and proof, the problem, the other opinions with proof, the lead's opinion, the decision to make.
+- Always to the user: the list of cases before work starts, a changed rule, a BREACH, the release to live.
+- A rule changes only when the user, the lead and the keeper have all said AGREE. A closed challenge stays closed.
+- The type of a case, bug or guard, is read from the test run on the old code. The lead enters it, it is not part of the instructions.
+- The auditor's reports go only to the lead, never to the tester or the builder.
+- After every signal day the lead starts the reconciler. It recalculates the main numbers of the quant itself.
+- Using another agent's work, or a statement that the log or the files disprove, is a BREACH.
 - Work starts only when the tester and the builder have both accepted the same instructions. If one word changes, both must accept again.
-- The tester and the builder work only in their own folder. The tester never sees code, the builder never sees tests, and neither is told about the other.
-- They have no command line. The lead runs the scripts.
 - After each job the lead checks the log. Anything outside these rules is a BREACH: the work is not used, whatever its result. The user decides what happens next.
 - There are no exceptions to these rules, for no agent and no result. Only the user can change a rule.
 - If decisions disagree: first the user's decision about that rule, then the rule's text, then 'what never happened is no fault'. The user's
@@ -60,7 +71,7 @@ This is a LIVE trading system (Robinhood agentic account, real money). A new ses
 ## Build routine (every change; User, 2026-12-22, changed 2026-12-23)
 Work in the clone, on a branch `build/<name>` from dev. Nobody commits, merges, tags or pushes by hand: `tools/release.py` does that. The
 scripts run with `../../two_layer_trader/.venv/Scripts/python.exe`.
-The lead makes the folders for the tester and the builder, copies their finished work into the clone unchanged, saves their answers, and writes CHANGELOG.md, HANDOFF.md and message.txt. The keeper writes the row in RULES.md.
+The lead makes the folders for the agents, copies the tester's checks.json unchanged, and puts the list of files the tester and the builder opened into the report folder for the auditor, copies their finished work into the clone unchanged, saves their answers, and writes CHANGELOG.md, HANDOFF.md and message.txt. The keeper writes the row in RULES.md.
 1. Trading code: the cases (`../reports/<name>/cases.json`), the tester turns them into self-tests in trader/selftest.py. No
    trading code: `task.md` in that folder says what was asked.
 4. Add a short entry at the top of CHANGELOG.md (version, date, what changed and why).
