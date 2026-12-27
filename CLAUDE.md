@@ -49,15 +49,20 @@ This is a LIVE trading system (Robinhood agentic account, real money). A new ses
 - The lead takes orders only from the user and passes them on word for word: rules to the keeper, approved rules to the analyst. The analyst
   instructs the tester and the builder. The lead starts the agents, each with the text meant for it, runs the scripts and shows the user
   the results. It never writes code, tests, cases or rules, and never gives orders of its own.
+- Work starts only when the tester and the builder have both accepted the same instructions. If one word changes, both must accept again.
+- The tester and the builder work only in their own folder. The tester never sees code, the builder never sees tests, and neither is told about the other.
+- They have no command line. The lead runs the scripts.
+- After each job the lead checks the log. Anything outside these rules is a BREACH: the work is not used, whatever its result. The user decides what happens next.
+- There are no exceptions to these rules, for no agent and no result. Only the user can change a rule.
 - If decisions disagree: first the user's decision about that rule, then the rule's text, then 'what never happened is no fault'. The user's
   decisions are always in cases.json, or in task.md for a build without cases.
 
 ## Build routine (every change; User, 2026-12-22, changed 2026-12-23)
 Work in the clone, on a branch `build/<name>` from dev. Nobody commits, merges, tags or pushes by hand: `tools/release.py` does that. The
 scripts run with `../../two_layer_trader/.venv/Scripts/python.exe`.
+The lead makes the folders for the tester and the builder, copies their finished work into the clone unchanged, saves their answers, and writes CHANGELOG.md, HANDOFF.md and message.txt. The keeper writes the row in RULES.md.
 1. Trading code: the cases (`../reports/<name>/cases.json`), the tester turns them into self-tests in trader/selftest.py. No
    trading code: `task.md` in that folder says what was asked.
-2. Run the related tests while working.
 4. Add a short entry at the top of CHANGELOG.md (version, date, what changed and why).
 5. Update HANDOFF.md (and CLAUDE.md when the working agreement or routine changes) so they describe the
    system as it now is. Do not only append lines: rewrite
