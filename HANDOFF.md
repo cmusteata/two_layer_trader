@@ -6,7 +6,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 
 ## Current state (2026-12-26)
 - **r171 is live since 2026-12-26** (r168 to r171: smaller code, no rule changes). r172 was given up (`../reports/rules1/state/`). r173 (O6, X10: one order rule, one share rule) is built, not live.
-- Agents: `analyst` (cases), `keeper` (causes of failures), `reconciler` (a day against the rules, not log-analyst), `quant` (studies).
+- Agents: `analyst` (cases), `keeper` (causes of failures), `reconciler` (a day against the rules), `quant` (studies).
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
 - No positions, no open orders. Last sell-off signal: 12-10. Closed trades: sell-off 29 (16 won), gap-down 16 (8 won), all modes 339.
 - The Robinhood login expires on Tue 12-29 at 15:14 ET: the user logs in before.
