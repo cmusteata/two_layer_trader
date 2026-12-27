@@ -54,11 +54,11 @@ This is a LIVE trading system (Robinhood agentic account, real money). The lead 
   the rules it works with. Tester: instructions, rules, existing tests. Builder: instructions, rules, existing code.
 - An agent raises a problem: the lead first writes down its own opinion, then asks the first two of keeper, reconciler, quant, analyst who
   neither raised it nor wrote the work. Both get only the problem and its proof, word for word. They answer ACCEPT (it stays) or REJECT,
-  with proof. No proof, no vote: ask the next one. If the lead raises it, three agents vote.
+  with proof. No proof, no vote: ask the next one. If the lead raises it, or at the second REJECT of the instructions, three agents vote.
   Two ACCEPT: the lead closes it and gives the user one line. Two REJECT or too few votes: the user gets one page with who raised it, the
   proof and the decision to make. Both show every vote, also those that did not count and why. A FAIL or BREACH stands and always goes to
   the user, the vote is only on the cause. A vote never replaces a missing AGREE or acceptance: that goes to the user.
-- Always to the user: the list of cases before work starts, a changed rule, a BREACH, the release to live.
+- Always to the user: the list of cases before work starts, a changed rule, the release to live.
 - A rule changes only when the user, the lead and the keeper have all said AGREE. A closed challenge stays closed without new proof.
 - The type of a case, bug or guard, is read from the test run on the old code. The lead enters it and shows it to the user. A case for a changed sentence that comes out as guard needs the user's yes.
 - The auditor's reports go only to the lead, never to the tester or the builder.
