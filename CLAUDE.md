@@ -15,8 +15,6 @@ Everything in this file is the user's decision.
   in a paired test on the same days with t >= 2 (and both halves agree), unless I decide otherwise; then mark the rule
   unproven in RULES.md. Weaker results are logged as a record (evidence, "unproven") and re-tested when more data exists. A live
   day can suggest a test, never decide it.
-- Self-tests must never call live services (Robinhood, Yahoo): inject fakes (e.g. `overnight_reader`,
-  loaders).
 - Never place, cancel, or modify orders, and never call Robinhood write tools yourself.
 - Never start, stop, restart, pause, resume or
   close the trader yourself, and never create, edit or delete its control files (STOP, PAUSED, CLOSE_ALL), even
@@ -33,9 +31,6 @@ Everything in this file is the user's decision.
   Agent tool, and no agent starts `claude -p` in any other way. The script removes ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN first and
   refuses if the session is not on my Pro login.
 - Never run `tools/release.py main` yourself: only I do, in a terminal window. Enforced by deny rules.
-- Any new setup or pick list that holds overnight takes only stocks that
-  Robinhood trades 24 hours. For the sell-off this is RULES.md E3.
-- The number of slots (RULES.md S1) is chosen again each time a strategy is added.
 
 - RULES.md is the reference for every live rule. A build that changes a live rule updates RULES.md in
   the same commit. No test's expected value is changed without naming the rule (RULES.md ID) that justifies it. RULES.md
