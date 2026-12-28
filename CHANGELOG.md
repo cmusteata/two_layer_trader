@@ -2,6 +2,9 @@
 
 Older entries (r165 and before, r168) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## Build tools (2026-12-28): audit-max
+`audit.py` accepts a claude.ai login with the plan Pro or Max, nothing else (user: upgraded to Max). Before: only Pro, so it would refuse every audit. CLAUDE.md says the same. No rule changes.
+
 ## Texts (2026-12-28): omit-claude-md and handoff-short
 Text only (user): no rule changes.
 - omit-claude-md (1020a90): six agent files no longer load CLAUDE.md.
@@ -72,6 +75,3 @@ P25 with P26, O2 and E6 (user). What happens to a buy after it was sent, and whe
 - E6: no sell-off buy order from 15:57:00 on (12:57:00 on a 13:00 close); the time is looked at right before each order. Before, it could be 15:58. User's decision, unproven.
 - You may notice: new events `buy_rejected` and `buy_blocked` "(r166, E6)"; `buy_cancel` and `buy_cancelled` also without `pause` or `close`; a few more order list requests while a buy is open; late shares have no stop for up to about 30 seconds after the sale of the first part.
 - RULES.md: P25 and P26 closed, P27 to P31 "in a later build".
-
-## Build tools (2026-12-23, after r164, no version change: no trading code changed): handoff-split
-HANDOFF.md and CHANGELOG.md are short now (user): at most 10,000 bytes each, like every other text file; `tools/records.py` no longer has them on its list of exceptions. HANDOFF.md holds what a new session needs first; its old text, word for word, is in the records. The open items keep their numbers. The eight rules that count but are missing in RULES.md are named in HANDOFF.md until they are added there. CLAUDE.md: what a new session reads first, and that the number of slots is chosen again each time a strategy is added (user). README.md and `builder.md` no longer point to parts of HANDOFF.md that moved. RULES.md is unchanged.
