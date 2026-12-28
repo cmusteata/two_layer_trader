@@ -31,7 +31,7 @@ Then go through all rows of global/RULES.md once: right, different, can't be che
   `start`. An answer never ends a stop. An account jump that trades and prices don't explain, without such an event, is a difference.
 - Orders without an answer (O6): after `ORDER UNANSWERED` comes `order_found`, `order_not_placed` or `order_unconfirmed`. A second sale or any buy before that, a new
   order before the lookups after `started`, or a buy on the day of `state_unreadable` (O9) is a difference.
-- An open problem (P numbers) is in lead/RULES.md, the lead names it in your task. It counts only if the day's records show it.
+- An open problem (P numbers) is in PROBLEMS.md, the lead names it in your task. It counts only if the day's records show it.
 
 ## The records (copies in your folder; open nothing outside it)
 - `journal.jsonl` (over 10 MB): one event per line, `ts` in UTC: 9:30 to 16:00 New York is `T14:30` to `T21:00` in winter, `T13:30` to `T20:00` in summer.
