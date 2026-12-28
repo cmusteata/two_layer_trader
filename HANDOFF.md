@@ -49,7 +49,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
   Robinhood's average cost; a position is gone only after 3 readings without it, also when no sale is due (X12 names only that case); an S&P 1500 list under 1,400 names is refused; betas
   missing for more than half of the 20 biggest losers are read once at 15:50; a stock sold for room is not bought back for 30 minutes.
 
-## Open items (the numbers stay, lead/RULES.md names item 1; rule changes wait for the user)
+## Open items (the numbers stay, PROBLEMS.md names item 1; rule changes wait for the user)
 1. Watch both setups live against the replays; after about 30 setup trades compare the fill cost and decide the spread cap. Re-run `data/research/review/*.py` monthly.
    **Stop a setup whose rolling 6-month result turns negative.** `ev-061`
 2. Re-test the rules tuned on the same 3 years at 20 new signal days each (G3, G5, X4, X5, scale-in); revert what is negative there. `ev-058`, `fact-010`
@@ -60,7 +60,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 7. Gap-down comes back only when its rolling 6 months are positive (12-22: negative), P31 is fixed and the user decides. Re-run monthly. `ev-060`
 8. After each SPY +3% day: note its driver (by hand, in the user's own list); look at X3 again after 10 NEW rallies with a noted driver. Due: 2026-12-17 (+3.3%). `ev-065`
 9. For the user to decide: option D (slots), pattern-day-trader status. `ev-066`
-10. Problems P23, P24, P31, P33: lead/RULES.md; P35, P36: `chg-059`.
+10. Problems P23, P24, P31, P33: PROBLEMS.md; P35, P36: `chg-059`.
 ## How to find the rest
 - `python tools/records.py find "rate limit"`: quotes = the phrase, else each word alone; 20 hits at most; `find stop "group: evidence"` searches one group. No hit: other
   words. Groups: `chg-` builds and decisions, `ev-` research, `fact-` how things work, `old-` rules no longer used.

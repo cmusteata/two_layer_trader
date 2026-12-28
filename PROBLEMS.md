@@ -1,7 +1,5 @@
 What a rule is, only the global RULES.md says.
 
-- The number of slots (RULES.md S1) is chosen again each time a strategy is added.
-
 ## Open problems (listed, not fixed)
 
 Closed: P1 (X2: the code asked again on days 6-9; -0.16%/signal, `rv/ext_recheck.out`) and P10 (`shadowhold` without X3), both

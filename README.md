@@ -113,7 +113,7 @@ Later the trader finds `.venv` by itself if it isn't activated.
 
 ## Research
 
-The research scripts and price data are **not public**. Public are the status of each live rule in RULES.md, the main test results in lead/RULES.md and quant/RULES.md, and what is
+The research scripts and price data are **not public**. Public are the status of each live rule in RULES.md, the main test results in PROBLEMS.md and quant/RULES.md, and what is
 still to be tested in HANDOFF.md under "Open items". In the tests on past years the sell-off setup was positive after costs. These tests use today's index
 members, so they look better than they should, and live results can be worse.
 

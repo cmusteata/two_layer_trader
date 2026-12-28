@@ -5,7 +5,7 @@ checked against it. A build that changes a live rule changes its row in the same
 
 - **Status:** `tested` = passed on history (paired t >= 2 or the setup's own test, both halves agree); `user` = the user's
   decision, no passing test; `unproven` = tested, below the bar, live anyway; `safety` = protects against bad data or
-  broken orders, not a return claim; `MISMATCH` / `untested` = see "Open problems" (P numbers) in lead/RULES.md.
+  broken orders, not a return claim; `MISMATCH` / `untested` = see "Open problems" (P numbers) in PROBLEMS.md.
 - All times below are New York time. On a 13:00 close, times tied to the
   close are 3 hours earlier (15:50 -> 12:50). "Trading account" = the account without manual positions.
 - No account numbers, balances or trade amounts in this file: the repository is public.

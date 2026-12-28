@@ -12,7 +12,8 @@
 The restart comes last, and only if trader/ changed in the live folder. It also starts a trader that was stopped. A failure after the yes: it
 stops, no restart, and says what is done, what isn't, and how to go on.
 Without gate and audit go only, with `dev`: text (.md files, not RULES.md), and trader/ (with its RULES.md) exactly as in a released version.
-The second is a rollback: a build branch with `git restore --source=rNN --staged --worktree trader RULES.md`, then dev, then main.
+The second is a rollback: a build branch with `git restore --source=rNN --staged --worktree trader RULES.md` (from r174 on also the
+agents' files, `*/RULES.md`, from the same version; for r173 and older they stay as they are, those versions don't have them), then dev, then main.
 """
 import datetime as dt, difflib, hashlib, json, os, re, subprocess, sys, tempfile
 from pathlib import Path

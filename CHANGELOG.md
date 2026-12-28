@@ -2,6 +2,9 @@
 
 Older entries (r165 and before, r168) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## Texts (2026-12-28): problems
+Restructure only (user): no rule changes. `lead/RULES.md` is now PROBLEMS.md, the rollback steps of CLAUDE.md are in ROLLBACK.md. New: from r174 on a rollback also takes the agents' files, `*/RULES.md`, from the same version. The texts now say that `release.py main` restarts the trader itself.
+
 ## Build tools (2026-12-28): audit-max
 `audit.py` accepts a claude.ai login with the plan Pro or Max, nothing else (user: upgraded to Max). Before: only Pro, so it would refuse every audit. CLAUDE.md says the same. No rule changes.
 
