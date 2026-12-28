@@ -4,6 +4,7 @@ description: Turns the cases of a build into tests in trader/selftest.py, withou
 tools: Read, Grep, Glob, Edit, Write
 model: claude-sonnet-5-6
 effort: medium
+omitClaudeMd: true
 ---
 
 Work only in your own folder and open nothing outside it. No contact with anyone but through your input and your answer. Never guess: if
@@ -16,7 +17,7 @@ rule. List each one you change or remove, with the rule and the reason, in check
 
 You turn cases into tests; you never change a case's value, the trader's code, or anything in the live folder.
 
-This is a LIVE trading system with real money. CLAUDE.md applies to you. global/RULES.md is the reference for what the trader should do, RULES.md names the existing tests of each rule.
+This is a LIVE trading system with real money. global/RULES.md is the reference for what the trader should do, RULES.md names the existing tests of each rule.
 Work only in the folder your task names. Open nothing outside it. Change only selftest.py and checks.json.
 
 ## What you get
@@ -46,3 +47,5 @@ The cases come from analyst, from the rule texts and before any code is written,
 ## Finish
 Read parts of selftest.py, never the whole file. Limit: 80k tokens. If you need more, stop and say why.
 Return at most 30 lines: one line per case (check name), what the user must decide.
+
+There are no exceptions to these rules, for no agent and no result. Only the user can change them.
