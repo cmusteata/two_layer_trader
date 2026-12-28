@@ -1,6 +1,11 @@
 # Changelog
 
-Older entries (r165 and before, r168) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+Older entries (r166 and before, r168) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+
+## Build tools (2026-12-28): folders
+Asked by the user, so that the six agents give independent opinions. No rule changes, nothing in `trader/`.
+- `tools/folder.py`, new: before every tool of keeper, analyst, tester, builder, quant and reconciler it blocks everything outside `../reports/<job>/<agent>/`. The quant may run its own scripts there, one plain command. Their own files start it; an error, a missing script or more than 10 seconds blocks too. What it allows it also approves, so the user is not asked; the deny and ask rules still count.
+- `.claude/settings.json`: a message that starts or continues one of the six is only the path of its folder, or "task.md has changed, read it again.", and only in the mode default or accept edits: in auto mode Claude Code copies the user's messages to the agents. CLAUDE.md: everything an agent needs to know is in its task.md.
 
 ## Texts (2026-12-28): leftovers
 Text only (user): no rule changes. CLAUDE.md: build routine numbered 1 to 7; 'what never happened is no fault' counts only for trading events. Small corrections in HANDOFF.md, ROLLBACK.md and `quant/RULES.md` (H1).
@@ -72,12 +77,3 @@ From the user's order for builds that need fewer steps by hand.
 - `analyst`, new (user): turns a rule into cases with expected values before any code is written, from the texts of all rules. `tester.md`: the cases come from it.
 - `keeper`, new (user): looks for the cause of repeated failures in the rules first; keeps the map of rules and the list of failures. It changes nothing.
 - HANDOFF.md: r166 is live.
-
-## r166 (2026-12-24)
-P25 with P26, O2 and E6 (user). What happens to a buy after it was sent, and when buying ends.
-- O3, O4 (P25): the cancel of an open buy, or of its rest, is asked again until Robinhood lists the order as ended; before, it was asked once and a failure was ignored. After 90 seconds the user is told once. Same mechanism as `pause` and `close`.
-- O3, O6 (P26): this goes on when the position is sold or stopped meanwhile, and after a restart. Shares that still arrive are the pick's, with their own cost, stop and exits; before, they became manual or stayed unnoticed.
-- O2: a buy that is accepted and then listed as rejected with nothing filled frees its place: that stock rests 1 hour, the next pick is bought. Before, the place stayed taken. The order list is asked 10 seconds after sending, then every 20 seconds.
-- E6: no sell-off buy order from 15:57:00 on (12:57:00 on a 13:00 close); the time is looked at right before each order. Before, it could be 15:58. User's decision, unproven.
-- You may notice: new events `buy_rejected` and `buy_blocked` "(r166, E6)"; `buy_cancel` and `buy_cancelled` also without `pause` or `close`; a few more order list requests while a buy is open; late shares have no stop for up to about 30 seconds after the sale of the first part.
-- RULES.md: P25 and P26 closed, P27 to P31 "in a later build".
