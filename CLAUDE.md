@@ -50,8 +50,10 @@ Everything in this file is the user's decision.
   builder, only with the analyst's text.
 - One build changes one rule. After each step the lead shows the result and waits for the user. The first REJECT of the instructions goes back to the analyst. Any other REJECT, a FAIL or a BREACH stops everything.
   One audit per build. After a FAIL the user decides, and nobody suggests another round.
-- Every agent of the chain works in its own folder without a command line. Keeper: task, rules, log. Analyst: task, the approved rule and
-  the rules it works with. Tester: instructions, rules, existing tests. Builder: instructions, rules, existing code.
+- Every agent works in its own folder, made by the lead, all copies: `task.md`; `global/RULES.md`, the global one, read first; `RULES.md`,
+  its own, from `<its name>/RULES.md`. The chain has no command line. Besides, keeper: log. Analyst: the approved rule and the rules it
+  works with. Tester: instructions, existing tests. Builder: instructions, existing code. Quant: the price files and old studies of its
+  question. Reconciler: the live records, copied after the close. The originals are never moved. The auditor reads the repo until its script changes.
 - An agent raises a problem: the lead first writes down its own opinion, then asks the first two of keeper, reconciler, quant, analyst who
   neither raised it nor wrote the work. Both get only the problem and its proof, word for word. They answer ACCEPT (it stays) or REJECT,
   with proof. No proof, no vote: ask the next one. If the lead raises it, or at the second REJECT of the instructions, three agents vote.

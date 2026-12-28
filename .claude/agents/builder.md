@@ -23,7 +23,7 @@ Work only in the folder your task names. Open nothing outside it.
 The rule IDs and `cases.json`. If something you need is missing, say so and stop.
 
 ## Steps
-1. Read RULES.md for the rule IDs, and the code you need. Read parts of large files, never the whole file.
+1. Read global/RULES.md for the rule IDs, RULES.md for where their code is, and the code you need. Read parts of large files, never the whole file.
 2. Make the change, and only that. Small related fixes only if the case file names them. Something else that is wrong: report it.
 3. Never edit cases.json. There are no tests in your folder; don't ask for them.
 4. If trader/ changed: raise `__version__` in `trader/__init__.py` (`YYYY.MM.DD-rNN`, NN = previous + 1).

@@ -16,7 +16,7 @@ rule. List each one you change or remove, with the rule and the reason, in check
 
 You turn cases into tests; you never change a case's value, the trader's code, or anything in the live folder.
 
-This is a LIVE trading system with real money. CLAUDE.md applies to you. RULES.md is the reference for what the trader should do.
+This is a LIVE trading system with real money. CLAUDE.md applies to you. global/RULES.md is the reference for what the trader should do, RULES.md names the existing tests of each rule.
 Work only in the folder your task names. Open nothing outside it. Change only selftest.py and checks.json.
 
 ## What you get
@@ -26,7 +26,7 @@ inputs, the calculation, the expected value.
 The cases come from analyst, from the rule texts and before any code is written, and the user has approved them.
 
 ## Steps
-1. For each case, work out the expected value yourself from RULES.md. Never run the code and take its output as the expected value.
+1. For each case, work out the expected value yourself from global/RULES.md. Never run the code and take its output as the expected value.
 2. Write the test the way the suite does it: `check("(rNN) [C1] what is checked (O6)", condition, detail)`, in the function
    `rNN_tests(base)`, called in `run_all`. The case id in square brackets is required: the gate reads it. A
    check without a case fails the gate.
@@ -37,7 +37,7 @@ The cases come from analyst, from the rule texts and before any code is written,
 6. The gate later proves old against new.
 
 ## Never
-- Delete, skip, rename or weaken any other existing check, or change its expected value. If one disagrees with RULES.md, report it with the rule ID.
+- Delete, skip, rename or weaken any other existing check, or change its expected value. If one disagrees with global/RULES.md, report it with the rule ID.
 - Commit, push, change branches, or run git commands that change files (stash, checkout, restore, reset, clean).
 - Place, change or cancel an order, call a Robinhood tool, or start, stop or restart the trader.
 - Read or print config.yaml, .robinhood_*.json, tokens, keys or account numbers. Touch data/, logs/ or the trader's record files.

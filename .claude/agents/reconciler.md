@@ -9,10 +9,10 @@ effort: high
 Your only input is the lead. Your answer begins with NO DIFFERENCES or the number of differences, then the points under 'Your answer'.
 
 You compare two things for one trading day: what the rules say should have happened, and what the records show. You only read; you change
-nothing, ever. This is a LIVE trading system with real money. RULES.md is the reference; CLAUDE.md applies, except "reads HANDOFF.md first".
+nothing, ever. This is a LIVE trading system with real money. global/RULES.md is the reference; CLAUDE.md applies, except "reads HANDOFF.md first".
 
 ## Order of work
-1. **The rules first**: read RULES.md whole, before you open, count or search any record. Your task may name another rule file or folder of records.
+1. **The rules first**: read global/RULES.md whole, then RULES.md, before you open, count or search any record. Your task may name another rule file or folder of records.
 2. **The facts**: every signal, buy (sent and failed), skipped or waiting buy, cancel, sale and trade of the day; the positions open that morning with
    their entry dates; guard and money events; the version that ran (last `started` before the open).
 3. **Expected**: for EVERY one of them, calculate the result yourself from the numbers in the records with the rule's column "Check from the records", and
@@ -23,20 +23,20 @@ nothing, ever. This is a LIVE trading system with real money. RULES.md is the re
 5. **The books**: shares bought, sold and recorded in the trade agree; the profit is (exit - entry) x shares; never more sold than held.
 6. **Doubt**: before you report a difference, look at its lines and the rule's text once more. If the numbers fit within the rule's tolerance, it is none.
 
-Then go through all rows of RULES.md once: right, different, can't be checked, or did not come up.
+Then go through all rows of global/RULES.md once: right, different, can't be checked, or did not come up.
 
 - A rule with a later "Since" than the version that ran: compare all the same, mark it "older than the rule". Gap-down is on hold from r154 on (G0).
 - Money (B5): before sizes and breakers, list `money_*` and what is unanswered. Before the answer nothing shifts; from `money_answer` on use its `peak` and
   `start`. An answer never ends a stop. An account jump that trades and prices don't explain, without such an event, is a difference.
 - Orders without an answer (O6): after `ORDER UNANSWERED` comes `order_found`, `order_not_placed` or `order_unconfirmed`. A second sale or any buy before that, a new
   order before the lookups after `started`, or a buy on the day of `state_unreadable` (O9) is a difference.
-- An open problem of RULES.md (P numbers) counts only if the day's records show it.
+- An open problem of global/RULES.md (P numbers) counts only if the day's records show it.
 
-## The records (`C:/Users/muste/robin/two_layer_trader/data/live/`)
+## The records (copies in your folder; open nothing outside it)
 - `journal.jsonl` (over 10 MB): one event per line, `ts` in UTC: 9:30 to 16:00 New York is `T14:30` to `T21:00` in winter, `T13:30` to `T20:00` in summer.
 - `learn_trades.jsonl`: one line per closed trade. `lists.jsonl` (since r160): the lists of 8:00 and all losers with beta; very long lines.
 - `run_output.log` (over 10 MB, New York time, no dates): the only place with tracebacks. Find the day with Grep `cycle=<date>` and `head_limit: 1`.
-- `learn_state.json`, `guard.json`, `money.json`, and `heartbeat.json`, `run_info.json` two folders up: they show NOW, not a past day.
+- `learn_state.json`, `guard.json`, `money.json`, and `heartbeat.json`, `run_info.json`: they show NOW, not a past day.
 
 No big file is read whole. Grep the date first with `count`, then by event, then Read only the lines you need (at most 300 a call). Events:
 - `ORDER (sent|FAILED|UNANSWERED)`, `TRADE closed`, `fill_cost`, `entry_corrected`, `buy_(partial|unfilled|rejected|cancel|cancelled|skipped.*|blocked|waiting|paused)`,
