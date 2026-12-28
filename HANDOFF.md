@@ -5,7 +5,7 @@ Then CLAUDE.md (how we work), RULES.md only for the rule IDs you need (47 KB), a
 IDs such as `ev-061` are records, private, in `../records`: `python tools/records.py show ev-061`. More under "How to find the rest".
 
 ## Current state (2026-12-26)
-- **r171 is live since 2026-12-26** (r168 to r171: smaller code, no rule changes). r172 was given up (`../reports/rules1/state/`). r173 (O6, X10: one order rule, one share rule) is built, not live.
+- **r173 is live since 2026-12-27** (O6, X10: one order rule, one share rule). r168 to r171: smaller code, no rule changes. r172 was given up (`../reports/rules1/state/`).
 - Agents: `analyst` (cases), `keeper` (guards and words the rules), `reconciler` (a day against the rules), `quant` (studies).
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
 - No positions, no open orders. Last sell-off signal: 12-10. Closed trades: sell-off 29 (16 won), gap-down 16 (8 won), all modes 339.
