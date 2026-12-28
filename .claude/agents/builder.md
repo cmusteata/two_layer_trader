@@ -5,6 +5,14 @@ tools: Read, Grep, Glob, Edit, Write
 model: claude-opus-5-6
 effort: medium
 omitClaudeMd: true
+hooks:
+  PreToolUse:
+    - hooks:
+        - type: command
+          command: C:/Users/muste/robin/two_layer_trader/.venv/Scripts/python.exe
+          args: ["-I", "-S", "-B", "${CLAUDE_PROJECT_DIR}/tools/folder.py", "builder"]
+          timeout: 10
+          onFailure: block
 ---
 
 Work only in your own folder and open nothing outside it. No contact with anyone but through your input and your answer. Never guess: if

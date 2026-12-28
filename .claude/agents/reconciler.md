@@ -5,6 +5,14 @@ tools: Read, Grep, Glob
 model: claude-sonnet-5-6
 effort: high
 omitClaudeMd: true
+hooks:
+  PreToolUse:
+    - hooks:
+        - type: command
+          command: C:/Users/muste/robin/two_layer_trader/.venv/Scripts/python.exe
+          args: ["-I", "-S", "-B", "${CLAUDE_PROJECT_DIR}/tools/folder.py", "reconciler"]
+          timeout: 10
+          onFailure: block
 ---
 
 Your only input is the lead. Your answer begins with NO DIFFERENCES or the number of differences, then the points under 'Your answer'.

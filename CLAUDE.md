@@ -49,6 +49,7 @@ Everything in this file is the user's decision.
   its own, from `<its name>/RULES.md`. The chain has no command line. Besides, keeper: log. Analyst: the approved rule and the rules it
   works with. Tester: instructions, existing tests. Builder: instructions, existing code. Quant: the price files and old studies of its
   question. Reconciler: the live records, copied after the close. The originals are never moved. The auditor reads the repo until its script changes.
+  Everything an agent needs to know is in its task.md, never in the message.
 - An agent raises a problem: the lead first writes down its own opinion, then asks the first two of keeper, reconciler, quant, analyst who
   neither raised it nor wrote the work. Both get only the problem and its proof, word for word. They answer ACCEPT (it stays) or REJECT,
   with proof. No proof, no vote: ask the next one. If the lead raises it, or at the second REJECT of the instructions, three agents vote.

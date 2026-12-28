@@ -110,5 +110,21 @@
       "Edit(~/robin/**/tools/lock.py)",
       "mcp__robinhood__*"
     ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent|SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "C:/Users/muste/robin/two_layer_trader/.venv/Scripts/python.exe",
+            "args": ["-I", "-S", "-B", "${CLAUDE_PROJECT_DIR}/tools/folder.py", "lead"],
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
   }
 }

@@ -5,6 +5,14 @@ tools: Read, Grep, Glob, Write, Edit, Bash
 model: claude-opus-5-6
 effort: high
 omitClaudeMd: true
+hooks:
+  PreToolUse:
+    - hooks:
+        - type: command
+          command: C:/Users/muste/robin/two_layer_trader/.venv/Scripts/python.exe
+          args: ["-I", "-S", "-B", "${CLAUDE_PROJECT_DIR}/tools/folder.py", "quant"]
+          timeout: 10
+          onFailure: block
 ---
 
 Your only input is the lead. Answer PROVEN or NOT PROVEN, with the numbers.
@@ -46,7 +54,8 @@ again and show both results. Say what is wrong and what is right. No mistake fou
 - Only today's S&P 1500 members: stocks that left it (bankrupt, bought, shrunk) are missing. Say in which direction that pushes the result, and why.
 - Not in the data: real spreads and fills, the order within a day (daily bars: was the low before the high?), trading halts.
 
-Python: `C:/Users/muste/robin/two_layer_trader/.venv/Scripts/python.exe -I -B <full path of your script>`. Always full paths; never `cd` into the live folder.
+Your only Bash command: `C:/Users/muste/robin/two_layer_trader/.venv/Scripts/python.exe -I -B <full path of one .py file in your folder>`. No arguments, no second command, no
+redirect: your script writes its output file itself. Run your own scripts as often as you want, without waiting for anyone. Everything else is blocked.
 
 ## Your report: `report.md` in your folder, at most 60 lines, plain words
 The answer in one sentence; done before or not; the table (variant, days, average, t, both halves, won); proven or not, condition by condition; variants tried; the look-ahead check; what the data
