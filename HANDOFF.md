@@ -71,7 +71,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 7. Gap-down comes back only when its rolling 6 months are positive (12-22: negative), P31 is fixed and the user decides. Re-run monthly. `ev-060`
 8. After each SPY +3% day: note its driver (by hand, in the user's own list); look at X3 again after 10 NEW rallies with a noted driver. Due: 2026-12-17 (+3.3%). `ev-065`
 9. For the user to decide: option D (slots), pattern-day-trader status. `ev-066`
-10. Problems P23, P24, P31, P33: RULES.md, "Open problems"; P35, P36: `chg-059`.
+10. Problems P23, P24, P31, P33: lead/RULES.md; P35, P36: `chg-059`.
 ## Robinhood traps
 - Rate limit: about 15 requests at once, then 0.6 a second (estimate); the quotes at 15:50 hit it (`fact-031`). Answers over 1 MB are rejected (`fact-001`).
 - After a fill, positions and cash lag some seconds (`fact-017`). Only `cash` is the cash, not `buying_power` (`fact-030`).
