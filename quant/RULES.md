@@ -83,6 +83,6 @@ What a rule is, only the global RULES.md says.
 | B3 | none needed |
 | B5 | none needed |
 | B6 | none |
-| H1 | live and replay losses outside regular hours (HANDOFF.md) |
+| H1 | live and replay losses outside regular hours (`old-014`, `ev-002`) |
 | H2 | none |
 | H3 | none needed |
