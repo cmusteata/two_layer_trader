@@ -14,7 +14,7 @@ The story behind it, including what broke and what didn't work: [Software engine
 It buys in regular hours only (9:30-16:00 ET), never in premarket, after hours or overnight.
 
 Current version: `trader/__init__.py`. Changes per version: `CHANGELOG.md`. Current state and open items: `HANDOFF.md`.
-Every live rule with its evidence: `RULES.md`. If this page and RULES.md differ, RULES.md counts.
+Every live rule with its status: `RULES.md`, its research: `quant/RULES.md`. If this page and RULES.md differ, RULES.md counts.
 
 **Branches:** `main` is the released version, the one the live trader runs. `dev` is work in progress: don't run it
 with real money. Pull requests go to `dev`, see `CONTRIBUTING.md`.
@@ -113,7 +113,7 @@ Later the trader finds `.venv` by itself if it isn't activated.
 
 ## Research
 
-The research scripts and price data are **not public**. Public are the status and the main test results of each live rule in RULES.md, and what is
+The research scripts and price data are **not public**. Public are the status of each live rule in RULES.md, the main test results in lead/RULES.md and quant/RULES.md, and what is
 still to be tested in HANDOFF.md under "Open items". In the tests on past years the sell-off setup was positive after costs. These tests use today's index
 members, so they look better than they should, and live results can be worse.
 

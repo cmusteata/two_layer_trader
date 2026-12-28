@@ -1,7 +1,7 @@
 # Two-Layer Trader: Handoff
 
 A new session reads this file first, all of it. LIVE trading system, real money. Limit: 10,000 bytes; a text that leaves this file gets a record first.
-Then CLAUDE.md (how we work), RULES.md only for the rule IDs you need (47 KB), and `../PLAN.md` (private: what is next, the user's decisions).
+Then CLAUDE.md (how we work), RULES.md only for the rule IDs you need (16 KB), and `../PLAN.md` (private: what is next, the user's decisions).
 IDs such as `ev-061` are records, private, in `../records`: `python tools/records.py show ev-061`. More under "How to find the rest".
 
 ## Current state (2026-12-26)
@@ -24,6 +24,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - `release.py dev`: a build without drafts, after both PASSes. `release.py main`, only the user, on dev or on a build branch: shows the changed
   sentences, one yes, approves them, releases, restarts if `trader/` changed.
 - `keep.py`: cost file, backup. `records.py`: records. What the scripts can't catch: `fact-034`, `fact-035`.
+- Since, Research, Code, Test and Check of each rule are only in the agents' own RULES.md now, the originals: `../reports/agent-folders/make.py` must not run again.
 
 ## Commands (`python -m trader ...`)
 - Only the user: `start` (always live), `restart`, `stop`, and the next three:
@@ -60,7 +61,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - State file: only `_load_state`, `_save`, `_write_whole`. `learn_state.copy.json` is the copy, `*.unreadable-*.json` were set aside.
 - After an order nothing is bought and no peak is set until cash and positions both show it (S6, `fact-032`).
 
-## Open items (the numbers stay, RULES.md names item 1; rule changes wait for the user)
+## Open items (the numbers stay, lead/RULES.md names item 1; rule changes wait for the user)
 1. Watch both setups live against the replays; after about 30 setup trades compare the fill cost and decide the spread cap. Re-run `data/research/review/*.py` monthly.
    **Stop a setup whose rolling 6-month result turns negative.** `ev-061`
 2. Re-test the rules tuned on the same 3 years at 20 new signal days each (G3, G5, X4, X5, scale-in); revert what is negative there. `ev-058`, `fact-010`

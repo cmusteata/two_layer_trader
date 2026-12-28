@@ -2,6 +2,9 @@
 
 Older entries (r165 and before, r168) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## Agents (2026-12-28): RULES.md short
+Text only (user): no rule and no status changes. RULES.md keeps ID, Rule and Status. Since and Check are in `reconciler/RULES.md`, Research in `quant/`, Code in `builder/`, Test in `tester/`, "Open problems" in `lead/`: these are the originals now. The auditor's list of rules without a passing test is short.
+
 ## Agents (2026-12-27): log-analyst removed
 `reconciler` does its work (user). `records.py` loses the limit for its file.
 
@@ -67,6 +70,3 @@ P25 with P26, O2 and E6 (user). What happens to a buy after it was sent, and whe
 
 ## Build tools (2026-12-23, after r164, no version change: no trading code changed): handoff-split
 HANDOFF.md and CHANGELOG.md are short now (user): at most 10,000 bytes each, like every other text file; `tools/records.py` no longer has them on its list of exceptions. HANDOFF.md holds what a new session needs first; its old text, word for word, is in the records. The open items keep their numbers. The eight rules that count but are missing in RULES.md are named in HANDOFF.md until they are added there. CLAUDE.md: what a new session reads first, and that the number of slots is chosen again each time a strategy is added (user). README.md and `builder.md` no longer point to parts of HANDOFF.md that moved. RULES.md is unchanged.
-
-## Build tools (2026-12-23, after r164, no version change: no trading code changed)
-`tools/records.py`, new (user): the old text of HANDOFF.md, CHANGELOG.md and PLAN.md will move, word for word, into small files ("records") outside the repository. The tool finds, shows, adds and checks them; `check` finds lost lines, changed records, broken links, missing index lines, account numbers and keys, and text files over 10,000 bytes. Files that are not split yet may not grow; PLAN.md only gives a note until all its old lines are cut. `tools/gate.py` runs this check and the 16 replays on the new code, and fails if one is bad. `tools/release.py dev` runs the check for every build, also text-only; for a rollback it only prints the faults. `tools/keep.py backup` copies the records too, and none of them if the records folder has a fault, so that a good copy is never overwritten by a damaged one.

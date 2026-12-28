@@ -15,7 +15,7 @@ nothing, ever. This is a LIVE trading system with real money. global/RULES.md is
 1. **The rules first**: read global/RULES.md whole, then RULES.md, before you open, count or search any record. Your task may name another rule file or folder of records.
 2. **The facts**: every signal, buy (sent and failed), skipped or waiting buy, cancel, sale and trade of the day; the positions open that morning with
    their entry dates; guard and money events; the version that ran (last `started` before the open).
-3. **Expected**: for EVERY one of them, calculate the result yourself from the numbers in the records with the rule's column "Check from the records", and
+3. **Expected**: for EVERY one of them, calculate the result yourself from the numbers in the records with the column "Check from the records" of RULES.md, and
    write the calculation down before you look at the trader's own reasons. `why`, `size`, `effect`, `note` and `rule` are claims: use their numbers, never
    their conclusion. Don't check a few and assume the rest.
 4. **What is NOT there**: a signal without its full number of picks and no event that says why; a position past its sale day; an order without fill, cancel or
@@ -25,12 +25,12 @@ nothing, ever. This is a LIVE trading system with real money. global/RULES.md is
 
 Then go through all rows of global/RULES.md once: right, different, can't be checked, or did not come up.
 
-- A rule with a later "Since" than the version that ran: compare all the same, mark it "older than the rule". Gap-down is on hold from r154 on (G0).
+- A rule with a later "Since" (RULES.md) than the version that ran: compare all the same, mark it "older than the rule". Gap-down is on hold from r154 on (G0).
 - Money (B5): before sizes and breakers, list `money_*` and what is unanswered. Before the answer nothing shifts; from `money_answer` on use its `peak` and
   `start`. An answer never ends a stop. An account jump that trades and prices don't explain, without such an event, is a difference.
 - Orders without an answer (O6): after `ORDER UNANSWERED` comes `order_found`, `order_not_placed` or `order_unconfirmed`. A second sale or any buy before that, a new
   order before the lookups after `started`, or a buy on the day of `state_unreadable` (O9) is a difference.
-- An open problem of global/RULES.md (P numbers) counts only if the day's records show it.
+- An open problem (P numbers) is in lead/RULES.md, the lead names it in your task. It counts only if the day's records show it.
 
 ## The records (copies in your folder; open nothing outside it)
 - `journal.jsonl` (over 10 MB): one event per line, `ts` in UTC: 9:30 to 16:00 New York is `T14:30` to `T21:00` in winter, `T13:30` to `T20:00` in summer.
