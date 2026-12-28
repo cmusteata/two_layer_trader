@@ -2,6 +2,11 @@
 
 Older entries (r165 and before, r168) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## Texts (2026-12-28): omit-claude-md and handoff-short
+Text only (user): no rule changes.
+- omit-claude-md (1020a90): six agent files no longer load CLAUDE.md.
+- handoff-short: "For the next builder" and "Robinhood traps" moved from HANDOFF.md to `builder/RULES.md`, two points of CLAUDE.md to `quant/` (E3) and `lead/` (S1). The point about self-tests left CLAUDE.md, `tester.md` has it. A text-only build has no drafts.
+
 ## Agents (2026-12-28): RULES.md short
 Text only (user): no rule and no status changes. RULES.md keeps ID, Rule and Status. Since and Check are in `reconciler/RULES.md`, Research in `quant/`, Code in `builder/`, Test in `tester/`, "Open problems" in `lead/`: these are the originals now. The auditor's list of rules without a passing test is short.
 

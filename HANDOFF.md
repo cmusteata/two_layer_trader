@@ -19,6 +19,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - Work only in the clone `trader_work/repo`, never in the live folder `two_layer_trader` (the Python `.venv` is there).
 - **Drafts:** CLAUDE.md, RULES.md and `.claude/agents/*.md` change only as whole files in `../reports/<build>/draft/`, under their repo path. The scripts use them
   in place of the repo's files.
+  A text-only build has no drafts: the files are changed in the clone, staged, and the user approves the protected ones in the lock.
 - `gate.py`: suite on old and new code, 16 replays, records check; a removed or changed old check needs a reason in `checks.json`. `gate.py suite`: only the suite, in any copy.
 - `audit.py`: after a gate PASS the audit (PASS, FAIL, or NOT FINISHED, which blocks nothing); after a gate FAIL a short check (`check.md`).
 - `release.py dev`: a build without drafts, after both PASSes. `release.py main`, only the user, on dev or on a build branch: shows the changed
@@ -48,19 +49,6 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
   Robinhood's average cost; a position is gone only after 3 readings without it, also when no sale is due (X12 names only that case); an S&P 1500 list under 1,400 names is refused; betas
   missing for more than half of the 20 biggest losers are read once at 15:50; a stock sold for room is not bought back for 30 minutes.
 
-## For the next builder: orders, shares, state file (O5, O6, O9, X10; before r173: `chg-handoff-1226`, `chg-r164-2`)
-- Every order: `_new_order`, `_save`, `_send`. A buy's position is saved before the order goes out and taken back if it was refused.
-- No answer: `unsure` (in the position, or in `selling`). `_orders_open` then stops every buy. `_find` asks `robinhood.find_order`: by number, else by stock, side,
-  shares, limit and 60 seconds. Not in the list 20 seconds after the error: nonexistent, like a refusal; its shares are there: a pick.
-- A late order after that is no longer followed (user, r173): its shares become shares of no setup (X9), an open one ends with its day.
-- `_sell` sends nothing while a buy of that stock is open or unanswered: the buy is cancelled first (`_start_cancel`, `_cancel_buys`, `_buy_ended`).
-- Order states: only `robinhood.OPEN_ORDER` and `ENDED_ORDER`. A state in neither: not ended, and no buys.
-- `_sync_manual`: Robinhood's number and cost (X10); 10 minutes after an own fill the order counts (`ADOPT_AFTER_SELL_S`). A split: same total cost, other number.
-- `missing`, `missing_at`: new readings without the shares (`_gone`, X12); read positions there by `_read_positions`, for a sale without an answer also by `_shares_now`.
-- O2: `_watch_buys` looks up an answered buy without shares. E6: `_buy_too_late` before each order, `selloff._buying_over` ends the day. State `so`: `spy_day`, `waiting`.
-- State file: only `_load_state`, `_save`, `_write_whole`. `learn_state.copy.json` is the copy, `*.unreadable-*.json` were set aside.
-- After an order nothing is bought and no peak is set until cash and positions both show it (S6, `fact-032`).
-
 ## Open items (the numbers stay, lead/RULES.md names item 1; rule changes wait for the user)
 1. Watch both setups live against the replays; after about 30 setup trades compare the fill cost and decide the spread cap. Re-run `data/research/review/*.py` monthly.
    **Stop a setup whose rolling 6-month result turns negative.** `ev-061`
@@ -73,12 +61,6 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 8. After each SPY +3% day: note its driver (by hand, in the user's own list); look at X3 again after 10 NEW rallies with a noted driver. Due: 2026-12-17 (+3.3%). `ev-065`
 9. For the user to decide: option D (slots), pattern-day-trader status. `ev-066`
 10. Problems P23, P24, P31, P33: lead/RULES.md; P35, P36: `chg-059`.
-## Robinhood traps
-- Rate limit: about 15 requests at once, then 0.6 a second (estimate); the quotes at 15:50 hit it (`fact-031`). Answers over 1 MB are rejected (`fact-001`).
-- After a fill, positions and cash lag some seconds (`fact-017`). Only `cash` is the cash, not `buying_power` (`fact-030`).
-- Daily bars come late: for the latest day use 5-minute bars (`fact-014`). Quantities are `1`, not `1.0` (`fact-044`).
-- The session can die silently: every call times out (`fact-003`). Replies can break their own schema (`fact-031`).
-
 ## How to find the rest
 - `python tools/records.py find "rate limit"`: quotes = the phrase, else each word alone; 20 hits at most; `find stop "group: evidence"` searches one group. No hit: other
   words. Groups: `chg-` builds and decisions, `ev-` research, `fact-` how things work, `old-` rules no longer used.

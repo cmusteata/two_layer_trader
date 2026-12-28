@@ -2,6 +2,8 @@ What a rule is, only the global RULES.md says.
 
 - Research scripts are in `data/research/` (`rv/` = `data/research/review/`; results in the `.out` file next to each; not
   in git).
+- Any new setup or pick list that holds overnight takes only stocks that
+  Robinhood trades 24 hours. For the sell-off this is RULES.md E3.
 
 ## Size and position limits
 
