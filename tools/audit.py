@@ -1,4 +1,4 @@
-"""audit.py: starts the audit of a build as a separate session on the user's Pro login. The only way an audit, or any `claude -p`, is started.
+"""audit.py: starts the audit of a build as a separate session on the user's Pro or Max login. The only way an audit, or any `claude -p`, is started.
 
   python tools/audit.py        on the build branch, everything staged, after the gate
 
@@ -8,7 +8,7 @@ id; never a PASS. The exit code is 0 only for a PASS that counts.
 It takes nothing else: the auditor gets the build's name, the report folder and the fixed text for its situation; with drafts (gate.py) also
 that they replace the repo's files. The auditor's own instructions are always those of dev. The session can read the
 clone and the report folder, and write one file, its own. No shell, no MCP servers, no memory notes. ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are removed first;
-if the session is not on the Pro login, it is refused or ended, and its PASS doesn't count.
+if the session is not on the Pro or Max login, it is refused or ended, and its PASS doesn't count.
 """
 import json, os, re, shutil, subprocess, sys, threading
 from pathlib import Path
@@ -47,11 +47,11 @@ def check_login(env):
                        stdin=subprocess.DEVNULL, timeout=60)
     try:
         s = json.loads(r.stdout)
-        ok = s["authMethod"] == "claude.ai" and s["subscriptionType"] == "pro" and not s.get("apiKeySource")
+        ok = s["authMethod"] == "claude.ai" and s["subscriptionType"] in ("pro", "max") and not s.get("apiKeySource")
     except (ValueError, KeyError, TypeError, AttributeError):
         ok = False
     if not ok:                                     # the answer holds the e-mail address: never printed
-        stop("not the Pro login. Look with: claude auth status")
+        stop("not the Pro or Max login. Look with: claude auth status")
 
 
 def rule(p):
@@ -83,7 +83,7 @@ def session(env, out, mine, task):
             if x.get("type") == "system" and x.get("subtype") == "init":
                 started = True
                 if x.get("apiKeySource") != "none":
-                    why = "the session is not on the Pro login"
+                    why = "the session is not on the Pro or Max login"
                 elif set(x.get("tools") or ["?"]) - set(TOOLS) or x.get("mcp_servers"):
                     why = "the session has other tools than " + ", ".join(TOOLS)
             elif not started and x.get("type") in ("assistant", "result"):
@@ -123,7 +123,7 @@ def main():
         n += 1
     files = lambda: {p: p.read_bytes() for p in out.rglob("*") if p.is_file()}
     before = files()
-    print(f"{'audit' if full else 'short check'} of {out.name} {this} started, on the Pro login. This takes some minutes.", flush=True)
+    print(f"{'audit' if full else 'short check'} of {out.name} {this} started, on the Pro or Max login. This takes some minutes.", flush=True)
     last, why = session(env, out, mine, task.format(file=mine.name, id=this))
     after = files()
     first = after.get(mine, b"").decode("utf-8-sig", "replace").split("\n")[0].strip()

@@ -29,7 +29,7 @@ Everything in this file is the user's decision.
   CLAUDE.md or RULES.md with my approval.
 - Every audit of a build runs as a separate session that can't see the chat. Only `tools/audit.py` starts it, never the
   Agent tool, and no agent starts `claude -p` in any other way. The script removes ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN first and
-  refuses if the session is not on my Pro login.
+  refuses if the session is not on my Pro or Max login.
 - Never run `tools/release.py main` yourself: only I do, in a terminal window. Enforced by deny rules.
 
 - RULES.md is the reference for every live rule. A build that changes a live rule updates RULES.md in
