@@ -4,7 +4,7 @@ A new session reads this file first, all of it. LIVE trading system, real money.
 Then CLAUDE.md (how we work), RULES.md only for the rule IDs you need (16 KB), and `../PLAN.md` (private: what is next, the user's decisions).
 IDs such as `ev-061` are records, private, in `../records`: `python tools/records.py show ev-061`. More under "How to find the rest".
 
-## Current state (2026-12-26)
+## Current state (2026-12-28)
 - **r173 is live since 2026-12-27** (O6, X10: one order rule, one share rule). r168 to r171: smaller code, no rule changes. r172 was given up (`../reports/rules1/state/`).
 - Agents: `analyst` (cases), `keeper` (guards and words the rules), `reconciler` (a day against the rules), `quant` (studies).
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
@@ -14,7 +14,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - `python -m trader` (live folder): version, positions, login expiry, results. No account amounts here.
 
 ## How we work
-- CLAUDE.md counts (its build routine is older than the scripts; new text to come): no rule change without the user; only the user starts, stops, restarts, pauses,
+- CLAUDE.md counts: no rule change without the user; only the user starts, stops, restarts, pauses,
   resumes or closes the trader; no orders; a blocked command: stop and tell the user.
 - Work only in the clone `trader_work/repo`, never in the live folder `two_layer_trader` (the Python `.venv` is there).
 - **Drafts:** CLAUDE.md, RULES.md and `.claude/agents/*.md` change only as whole files in `../reports/<build>/draft/`, under their repo path. The scripts use them

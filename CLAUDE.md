@@ -64,7 +64,7 @@ Everything in this file is the user's decision.
 - Work starts only when the tester and the builder have both accepted the same instructions. If one word changes, both must accept again.
 - After each job the lead checks the log. Anything outside these rules is a BREACH: the work is not used, whatever its result.
 - There are no exceptions to these rules, for no agent and no result. Only the user can change them.
-- If decisions disagree: first the user's decision about that rule, then the rule's text, then 'what never happened is no fault'. The user's
+- If decisions disagree: first the user's decision about that rule, then the rule's text, then 'what never happened is no fault' (only for trading events, never for building or auditing). The user's
   decisions are always in cases.json, or in task.md for a build without cases.
 
 ## Build routine (every change)
@@ -73,17 +73,17 @@ scripts run with `../../two_layer_trader/.venv/Scripts/python.exe`.
 The lead makes the folders for the agents, copies the tester's checks.json unchanged and the names of the removed checks into the field replaces in cases.json, and puts the list of files the tester and the builder opened into the report folder for the auditor, copies their finished work into the clone unchanged, saves their answers, and writes CHANGELOG.md, HANDOFF.md and message.txt. The keeper writes the row in RULES.md.
 1. Trading code: the cases (`../reports/<name>/cases.json`), the tester turns them into self-tests in trader/selftest.py. No
    trading code: `task.md` in that folder says what was asked.
-4. Add a short entry at the top of CHANGELOG.md (version, date, what changed and why).
-5. Update HANDOFF.md (and CLAUDE.md when the working agreement or routine changes) so they describe the
+2. Add a short entry at the top of CHANGELOG.md (version, date, what changed and why).
+3. Update HANDOFF.md (and CLAUDE.md when the working agreement or routine changes) so they describe the
    system as it now is. Rewrite
    "Current state" (latest numbers from `python -m trader` / `why`), "Open items" (remove closed
    ones, the others keep their numbers) and any rule text your change makes outdated. It and CHANGELOG.md stay under 10,000 bytes: what goes out gets a record first.
-6. Commit message (`rNN: <summary>`) in `../reports/<name>/message.txt`, `git add -A`, then `tools/gate.py`: the full suite on the old
+4. Commit message (`rNN: <summary>`) in `../reports/<name>/message.txt`, `git add -A`, then `tools/gate.py`: the full suite on the old
    and the new code. It must say PASS.
-7. `tools/audit.py`. It must say PASS too.
-8. Show the user the result and the diff of every protected file, with the command to approve it. After the user's yes:
+5. `tools/audit.py`. It must say PASS too.
+6. Show the user the result and the diff of every protected file, with the command to approve it. After the user's yes:
    `tools/release.py dev` commits, merges into dev and pushes.
-9. Only the user releases, in a terminal window in the clone's folder, with the same
+7. Only the user releases, in a terminal window in the clone's folder, with the same
    script and `main`: tag, GitHub and the live folder. Then the script restarts the trader itself as its last step, if trader/ changed; confirm with
    `python -m trader` that the new version is RUNNING.
 
