@@ -7,17 +7,38 @@
 CLAUDE.md, RULES.md and .claude/agents/*.md change as whole files in ../reports/<build>/draft/, under their repo path. What is tested, audited
 and released is the staged tree with these drafts laid over it; the repo's own files change only after the user's yes (release.py).
 
-First the check of the records and the file sizes (records.py). Then three runs of the whole suite, in temporary copies with the example
-settings: old code with its own tests, old code with the new tests, new code with the new tests. Then the 16 replays on the new code.
+First, before anything long runs, the report folder must be complete, else it ends here with FAIL:
+- every file that task.md names is in the report folder (as a copy with the same content if it lies elsewhere), in the repo, or in not_needed.json there:
+  [{"names": [...], "reason": "why the auditor doesn't need it"}, ...], each name exactly as the gate's line shows it
+- an entry of CHANGELOG.md that is gone or changed stands word for word in a record; the gate copies that record into the folder
+- opened-files.md: the list of the files the tester and the builder opened, or the sentence "No tester and no builder worked on this build."
+
+Then the check of the records and the file sizes (records.py), and four runs of the whole suite, in temporary copies with the example settings: old
+code with its own tests, old code with the new tests, new code with the new tests, new code with the old tests. Then the 16 replays on the new code.
 Every new check carries its case in its name, such as [C1], from ../reports/<build>/cases.json:
-[{"id": "C1", "rule": "O6", "type": "bug" or "guard", "inputs": ..., "calculation": ..., "expected": ...}, ...]
-bug: fails on the old code, passes on the new. guard: passes on both. "replaces": [names] in a case lists old checks that an approved
-rule change removes. A build without cases has a task.md there instead. Writes gate.json and diff.patch next to it.
+[{"id": "C1", "rule": "O6", "inputs": ..., "calculation": ..., "expected": ...}, ...]
+The type is measured, never read from there: a check that fails on the old code is a bug, one that passes a guard; one that is never reached there
+is a problem. gate.json has the type of each check and of each case (bug if one of its checks is one).
+"replaces": [names] in a case lists the old checks that an approved rule change removes or changes. An old check may only go, or get another content, if it
+is named there (or, with the same name, in checks.json) and fails on the new code; or isn't reached there, because its test crashes before it; one that is
+named but passes there is a problem, it stays. One that isn't named, and fails or isn't reached there, is a problem if it is gone or fails in the new
+tests; if it passes in its new form, checks.json must have a reason for its test function, or, if that function didn't change, for a changed helper it
+uses, directly or through other helpers. gate.json lists it with that reason.
+NOT SEEN HERE: a helper that is changed so that an old test no longer checks anything. The test then passes in its new form, and any reason for the
+helper is enough. The gate reads no reasons: the auditor must read each changed helper with its reason.
+A build without cases has a task.md there instead. Writes gate.json and diff.patch next to it.
 These need a reason in checks.json there: an old check that no longer runs or whose call in selftest.py changed; every old function or
-class there that is gone or differs, also only by a new check; changed lines outside them; a new one that holds an old check or uses an old name:
+class there that is gone or differs, also only by a new check (but not run_all, if only calls of new tests were added to it); changed lines outside
+them; a new one that holds an old check or uses an old name:
 [{"names": [...], "reason": "..."}, ...], each name exactly as the gate's line shows it.
+
+If trader/ changes, more than selftest.py, both versions then play the same made-up stories (compare.py, dev against what is staged): 300, then 5,000.
+- No rule in RULES.md changes and no case is a bug: any difference is a problem, and after the first 300 it ends if there is one.
+- Otherwise every group of differences must be in differences.json there, with the rule or case that explains it, the number of its stories and the user's yes:
+  [{"group": "order more", "count": 38, "by": "S5" or "C1", "yes": "the user's words, with the date"}, ...]. A missing group is a problem.
+With two versions not played yet the whole gate takes about 2 hours. What a version did is kept and used again. It ends without a result when compare.py may not run (15:30 to 16:05).
 """
-import ast, hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile
+import ast, fnmatch, hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -27,6 +48,7 @@ import records
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT.parent
+FIRST, ALL = 300, 5000                            # stories
 
 RUNNER = """
 import json, os, re, sys, tempfile
@@ -34,11 +56,16 @@ from pathlib import Path
 os.environ.update(TRADER_HOME=tempfile.mkdtemp(prefix="trader_test_"), TRADER_MODE="paper", TRADER_QUIET="1")
 sys.path.insert(0, os.getcwd())
 import trader.selftest as T
-seen, why, crashed, real, count = {}, {}, {}, T.check, {}
+seen, why, crashed, real, count, where = {}, {}, {}, T.check, {}, {}
 def check(name, ok, detail=""):
     count[name] = count.get(name, 0) + 1
     key = name if count[name] == 1 else f"{name} (no. {count[name]})"
-    seen[key] = bool(ok)
+    seen[key], f, names = bool(ok), sys._getframe(1), []
+    while f:                                       # the functions of selftest.py it is called from, the nearest first
+        if f.f_code.co_filename.endswith("selftest.py"):
+            names.append(f.f_code.co_qualname.split(".")[0])
+        f = f.f_back
+    where[key] = list(dict.fromkeys(names))
     if not ok:
         why[key] = str(detail)[:300]
     return real(name, ok, detail)
@@ -53,7 +80,7 @@ def guarded(n, f):
 for n in [n for n in vars(T) if n.endswith("_tests")]:
     setattr(T, n, guarded(n, getattr(T, n)))
 code = T.run_all(25.0, "SPY", real_home=Path.cwd())
-json.dump({"code": code, "checks": seen, "why": why, "crashed": crashed}, open("suite.json", "w", encoding="utf-8"))
+json.dump({"code": code, "checks": seen, "why": why, "crashed": crashed, "where": where}, open("suite.json", "w", encoding="utf-8"))
 """
 
 
@@ -132,10 +159,12 @@ def base_commit():
 
 
 def diff_id(base, tree):
-    """Names exactly this diff, with exactly these cases (or task), this commit message and these reasons for changed checks."""
-    h, reasons = hashlib.sha256(f"{base} {tree}".encode()), folder() / "checks.json"
-    for f in (folder() / "cases.json", folder() / "message.txt", folder() / "task.md", *([reasons] if reasons.exists() else [])):
-        h.update(hashlib.sha256(f.read_bytes() if f.exists() else b"").digest())
+    """Names exactly this diff, with exactly these cases (or task), this commit message, these reasons for changed checks, these differences the
+    user said yes to and these files the auditor doesn't get."""
+    h, out = hashlib.sha256(f"{base} {tree}".encode()), folder()
+    for n in ("cases.json", "message.txt", "task.md", "checks.json", "differences.json", "not_needed.json"):
+        f = out / n
+        h.update(f"{n} {hashlib.sha256(f.read_bytes()).hexdigest() if f.exists() else ''}\n".encode())
     return h.hexdigest()[:12]
 
 
@@ -146,11 +175,13 @@ def export(ref, to):
     return Path(to)
 
 
-def suite(d):
+def suite(d, may_break=False):
     (d / "suite.json").unlink(missing_ok=True)
     r = subprocess.run([sys.executable, "-c", RUNNER], cwd=d, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=900)
     if r.returncode or not (d / "suite.json").exists():
+        if may_break:
+            return {"code": 1, "checks": {}, "why": {}, "crashed": {}, "where": {}, "broke": (r.stderr or r.stdout).strip()[-300:]}
         sys.exit("refused: the suite broke off: " + (r.stderr or r.stdout)[-600:])
     return json.loads((d / "suite.json").read_text(encoding="utf-8"))
 
@@ -186,25 +217,70 @@ def replays(d):
 
 
 def compare(cases, before, old, new):
-    """before: old code, old tests. old: old code, new tests. new: new code, new tests."""
+    """before: old code, old tests. old: old code, new tests. new: new code, new tests. (problems, the new checks, the type of each case)"""
     bad = failures(new) + [f"old suite, {x}" for x in failures(before)]
     gone = {n for c in cases for n in c.get("replaces", [])}
     bad += [f"check removed or renamed: {n}" for n in before["checks"] if n not in new["checks"] and n not in gone]
     bad += [f"cases.json: replaces names no old check: {n}" for n in sorted(gone) if n not in before["checks"]]
     by, rows = {c["id"]: c for c in cases}, []
-    if len(by) != len(cases) or any(c["type"] not in ("bug", "guard") for c in cases):
-        bad.append("cases.json: every case needs its own id, and type bug or guard")
+    if len(by) != len(cases):
+        bad.append("cases.json: every case needs its own id")
     for n, ok in new["checks"].items():
         if n in before["checks"]:
             continue
         c = by.get((re.findall(r"\[(\w+)\]", n) or [""])[0])
         was = old["checks"].get(n)                 # None: never reached on the old code, so nothing is proved
-        rows.append({"check": n, "case": c and c["id"], "type": c and c["type"], "old": was, "why_old": old["why"].get(n), "new": ok})
+        rows.append({"check": n, "case": c and c["id"], "type": {True: "guard", False: "bug", None: None}[was], "old": was, "why_old": old["why"].get(n), "new": ok})
         if not c:
             bad.append(f"new check without a case: {n}")
-        elif was is not (c["type"] == "guard"):
-            bad.append(f"{c['type']} check {'is never reached' if was is None else 'passes' if was else 'fails'} on the old code: {n}")
+        if was is None:
+            bad.append(f"new check is never reached on the old code: {n}")
     bad += [f"case without a check: {i}" for i in by if i not in {r["case"] for r in rows}]
+    types = {i: "bug" if "bug" in found else "guard" if found == {"guard"} else None
+             for i in by for found in [{r["type"] for r in rows if r["case"] == i}]}
+    return bad, rows, types
+
+
+def reason_for(test, reasons, old, new):
+    """The reason in checks.json why the old form of this test function (of selftest.py) no longer works, or "". If the function itself changed, its own;
+    if not, those of the changed helpers it uses, directly or through other helpers: [name: reason]."""
+    why = {n.split()[-1]: r["reason"] for r in reasons if str(r.get("reason") or "").strip() for n in r["names"] if re.match(r"(def|class) \w+$", n)}
+    a, b = ({f.name: f for f in ast.parse(src).body if isinstance(f, (ast.FunctionDef, ast.ClassDef))} for src in (old, new))
+    changed = {n for n in a if n not in b or ast.dump(a[n]) != ast.dump(b[n])}
+    if test in changed or test not in a:
+        return f"{test}: {why[test]}" if test in why else ""
+    seen, todo = [test], [test]
+    while todo:
+        used = {x.id for x in ast.walk(a[todo.pop(0)]) if isinstance(x, ast.Name)} & a.keys() - {*seen, "run_all"}
+        seen, todo = seen + sorted(used), todo + sorted(used)
+    return "; ".join(f"{test} is unchanged, its helper {n}: {why[n]}" for n in seen if n in changed and n in why)
+
+
+def old_checks(cases, reasons, before, new, kept, old_src, new_src):
+    """kept: new code, old tests. An old check may only go if it is named and fails there, or isn't reached there because its test crashes before it.
+    One that isn't named may fail there or not be reached if it passes in its new form and checks.json has a reason (reason_for).
+    (problems, the checks that are named, go or don't pass, with that reason)"""
+    named = {n for c in cases for n in c.get("replaces", [])} | {n for r in reasons for n in r["names"]}
+    bad, rows, given_for = [], [], {}
+    for n in before["checks"]:
+        now, goes = kept["checks"].get(n), n not in new["checks"]
+        if now and not goes and n not in named:
+            continue
+        word, given = {True: "passes", False: "fails", None: "is not reached"}[now], None
+        if now:
+            bad.append(f"old check {'is named' if n in named else 'is gone'}, but passes on the new code: {n}")
+        elif n not in named and not new["checks"].get(n):
+            bad.append(f"old check {word} on the new code, is not named, and {'is gone' if goes else 'fails'} in the new tests: {n}")
+        elif n not in named:
+            at = [f for f in before["where"].get(n, []) if f != "run_all"] or ["run_all"]
+            test = ([f for f in at if f.endswith("_tests")] or at)[-1]                  # not a decorator around it
+            if test not in given_for:
+                given_for[test] = reason_for(test, reasons, old_src, new_src)
+            given = given_for[test]
+            if not given:
+                bad.append(f"old check {word} on the new code and passes in its new form, but checks.json has no reason for {test} or a changed helper of it: {n}")
+        rows.append({"check": n, "named": n in named, "still_runs": not goes, "old_test_on_new_code": word.replace("is ", ""), "new_form_passes": new["checks"].get(n),
+                     "reason": given, "why": kept["why"].get(n)})
     return bad, rows
 
 
@@ -227,9 +303,22 @@ def read_tests(src):
     return code, calls, places
 
 
+def only_calls_added(old, new, added):
+    """run_all is the old one, plus calls of the functions in `added`, each a line of its own with nothing but names in it."""
+    run = lambda src: next((f for f in ast.parse(src).body if isinstance(f, ast.FunctionDef) and f.name == "run_all"), None)
+    a, b = run(old), run(new)
+    if not a or not b:
+        return False
+    b.body = [s for s in b.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Call) and isinstance(s.value.func, ast.Name)
+              and s.value.func.id in added and not s.value.keywords and all(isinstance(x, ast.Name) for x in s.value.args))]
+    return ast.dump(a) == ast.dump(b)
+
+
 def changed_checks(old, new, ran_old, ran_new):
     """{name: what happened to it}. old, new: the two selftest.py; ran_old, ran_new: the names of the checks that ran."""
     (code, calls, places), (code2, calls2, places2) = read_tests(old), read_tests(new)
+    if only_calls_added(old, new, {f[4:] for f in code2 if f.startswith("def ") and f.endswith("_tests") and f not in code}):
+        code2["def run_all"] = code["def run_all"]
     left, words = {n for n, _ in places - places2}, set(re.findall(r"\w+", old.decode("utf-8")))
     return {**{f: "code differs or removed" for f in code if code[f] != code2.get(f)},
             **{f: "new, but the old file uses this name" for f in code2 if f not in code and f.split()[1] in words},
@@ -244,6 +333,117 @@ def unexplained(changed, reasons):
            [f"checks.json: not removed or changed: {n}" for n in sorted({n for r in reasons for n in r["names"]} - set(changed))]
 
 
+def named_files(text):
+    """The files a text names: everything that ends like a file. A path broken after a / goes on in the next line. Web addresses don't count."""
+    text = re.sub(r"/[ \t]*\r?\n[ \t>]*", "/", text)
+    found = re.findall(r"(?<![\w./\\~*<>:-])([\w./\\~*<>:-]*[\w*>]\.(?:py|md|jsonl?|txt|patch|diff|csv|ya?ml|toml|pkl|html|sh|ps1|cfg|ini|log|out|xlsx|png|pdf))(?![\w/\\])", text)
+    return sorted({n for n in found if "://" not in n})
+
+
+def missing_files(text, tree, out, reasons):
+    """The files named in the text that are not in the repo (tree), not in the report folder and not listed with a reason."""
+    ours = {p.relative_to(out).as_posix(): p for p in out.rglob("*") if p.is_file()}
+    known = git("ls-tree", "-r", "--name-only", tree).splitlines() + [f"../reports/{out.name}/{n}" for n in (*ours, "gate.json", "diff.patch")]
+    listed = {n for r in reasons if str(r.get("reason") or "").strip() for n in r["names"]}
+    names, gone = named_files(text), []
+    for name in names:
+        n = re.sub(r"<[^<>/]*>", "*", name.replace("\\", "/")).removeprefix("./")
+        if name in listed or any(fnmatch.fnmatchcase(k, x) for k in known for x in (n, "*/" + n)):
+            continue
+        f = Path(os.path.expanduser(n)) if n.startswith("~") else ROOT / n
+        secret = re.fullmatch(r"config\.yaml|\.robinhood_.*|\.env", f.name)               # never opened
+        if "/" in n and "*" not in n and not secret and f.is_file() and any(p.stat().st_size == f.stat().st_size and p.read_bytes() == f.read_bytes() for p in ours.values()):
+            continue
+        gone.append(name)
+    return [f"named in task.md, but not in the report folder, the repo or not_needed.json: {n}" for n in gone] + \
+           [f"not_needed.json: not named in task.md: {n}" for n in sorted({n for r in reasons for n in r["names"]} - set(names))]
+
+
+def moved_entries(old, new, out):
+    """Entries of the old CHANGELOG.md that are not in the new one word for word. Their records are copied into the report folder."""
+    entries = lambda t: [e.strip() for e in re.split(r"(?m)^(?=## )", t.replace("\r\n", "\n"))[1:]]
+    bad, now = [], entries(new)
+    for e in entries(old):
+        if e in now:
+            continue
+        for f in sorted(records.RECORDS.glob("*/*.md")):
+            if f.parent.name in records.GROUPS and f"\n{e}\n" in f"\n{records.text(f.read_bytes()).partition(chr(10) + '---' + chr(10))[2]}\n":
+                (out / f.name).write_bytes(f.read_bytes())
+                break
+        else:
+            bad.append(f"left CHANGELOG.md, but is in no record word for word: {e.splitlines()[0]}")
+    return bad
+
+
+def folder_faults(base, tree, out):
+    """What the auditor needs and doesn't find."""
+    read = lambda n: (out / n).read_text(encoding="utf-8-sig", errors="replace") if (out / n).is_file() else ""
+    log = lambda ref: git("show", f"{ref}:CHANGELOG.md", ok=False)
+    bad = [] if read("task.md").strip() or read("cases.json").strip() else ["the report folder has neither task.md nor cases.json"]
+    bad += missing_files(read("task.md"), tree, out, json.loads(read("not_needed.json") or "[]")) + moved_entries(log(base), log(tree), out)
+    opened = read("opened-files.md")
+    if not named_files(opened) and "no tester and no builder worked" not in " ".join(opened.lower().split()):
+        bad.append('opened-files.md: neither the list of files the tester and the builder opened, nor "No tester and no builder worked on this build."')
+    return bad
+
+
+def rule_texts(ref):
+    """{ID: the text of the rule} of RULES.md, without the status."""
+    rows = [line.split("|") for line in git("show", f"{ref}:RULES.md", ok=False).splitlines() if re.match(r"\|\s*[A-Z]+[0-9]+\s*\|", line)]
+    return {r[1].strip(): "|".join(r[2:-2] or r[2:]).strip() for r in rows}
+
+
+def trader_changes(base, tree):
+    return [f for f in git("diff", "--name-only", "--no-renames", base, tree, "--", "trader/").splitlines() if f != "trader/selftest.py"]
+
+
+def play(base, tree, n, out):
+    """compare.py, dev against what is staged. Its summary."""
+    content = [git("rev-parse", f"{x}:trader") for x in (base, tree)]
+    name = f"{out.name}/stories_{content[0][:7]}_{content[1][:7]}"
+    r = subprocess.run([sys.executable, str(ROOT / "tools/compare.py"), "run", "--old", "dev", "--new", "index", "--stories", f"1-{n}", "--name", name], cwd=ROOT)
+    found = list((WORK / "reports" / name).glob(f"gen*_1-{n}/dev-index/summary.json"))
+    if r.returncode not in (0, 3) or len(found) != 1:
+        sys.exit(f"refused: compare.py did not get to its end with {n} stories, see above. No gate result; what was played is kept")
+    s = json.loads(found[0].read_text(encoding="utf-8"))
+    if s["trader"] != content or s["stories"] != n:
+        sys.exit("refused: compare.py played something else than this build")
+    return s, found[0].with_suffix(".txt")
+
+
+def stories(base, tree, types, out):
+    """(problems, what goes into gate.json). types: of the cases, measured."""
+    a, b = rule_texts(base), rule_texts(tree)
+    rules, bugs = sorted(i for i in a.keys() | b.keys() if a.get(i) != b.get(i)), sorted(i for i, t in types.items() if t == "bug")
+    strict, bad, runs, s = not rules and not bugs, [], [], {}
+    for n in (FIRST, ALL):
+        s, where = play(base, tree, n, out)
+        runs.append({"stories": n, "different": s["different"], "groups": {g["group"]: g["count"] for g in s["groups"]}, "seconds": s["seconds"], "summary": str(where)})
+        if any(s["played_again_differently"].values()):
+            bad.append(f"stories 1-{n}: not reliable, played again some gave another log: {s['played_again_differently']}")
+        if strict and s["different"]:
+            break
+    if strict:
+        bad += [f"stories 1-{runs[-1]['stories']}: no rule changes and no case is a bug, but {g['count']} stories differ: {g['group']}: {g['stories'][:10]}" for g in s["groups"]]
+    else:
+        f = out / "differences.json"
+        given = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+        for g in s["groups"]:
+            d = [x for x in given if x.get("group") == g["group"]]
+            why = "is not in differences.json" if not d else "is there twice" if len(d) > 1 else \
+                f"is there with another number of stories ({d[0].get('count')})" if d[0].get("count") != g["count"] else \
+                f"is explained by {d[0].get('by')!r}, no rule in RULES.md and no case" if d[0].get("by") not in a.keys() | b.keys() | types.keys() else \
+                "is there without the user's yes" if not str(d[0].get("yes") or "").strip() else ""
+            bad += [f"stories 1-{ALL}: group {why}: {g['group']} ({g['count']} stories)"] if why else []
+    return bad, {"rules_changed": rules, "bugs": bugs, "any_difference_is_a_problem": strict, "runs": runs}
+
+
+def result(out, this, bad, **more):
+    res = {"id": this, "verdict": "FAIL" if bad else "PASS", "problems": bad, **more}
+    (out / "gate.json").write_text(json.dumps(res, indent=1, ensure_ascii=False), encoding="utf-8")
+    return res
+
+
 def main():
     if not branch().startswith("build/"):
         sys.exit("refused: run it on a build branch")
@@ -255,23 +455,33 @@ def main():
     reasons = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
     (out / "gate.json").unlink(missing_ok=True)
     (out / "diff.patch").write_bytes(git("diff", "--binary", base, tree, raw=True))
+    bad = folder_faults(base, tree, out)
+    if bad:
+        result(out, this, bad, not_run="the report folder is not complete, so no suite, no replays, no stories")
+        print(f"GATE FAIL {this}  the report folder is not complete, nothing else ran", f"{out / 'gate.json'}", *bad[:20], sep="\n")
+        return 1
     folder_bad, size_bad, _ = records.check(drafts=drafts())
     with tempfile.TemporaryDirectory(prefix="gate_", ignore_cleanup_errors=True) as t:
-        a, b, c = (export(ref, Path(t) / n) for ref, n in ((base, "before"), (base, "old"), (tree, "new")))
-        (b / "trader/selftest.py").write_bytes((c / "trader/selftest.py").read_bytes())
-        with ThreadPoolExecutor(3) as ex:
-            runs = list(ex.map(suite, (a, b, c)))
+        a, b, c, d = (export(ref, Path(t) / n) for ref, n in ((base, "before"), (base, "old"), (tree, "new"), (tree, "kept")))
+        tests = [(x / "trader/selftest.py").read_bytes() for x in (a, c)]
+        (b / "trader/selftest.py").write_bytes(tests[1])
+        (d / "trader/selftest.py").write_bytes(tests[0])
+        with ThreadPoolExecutor(4) as ex:
+            runs = list(ex.map(suite, (a, b, c, d), (False, False, False, True)))
         odd = replays(c)
-        tests = [(d / "trader/selftest.py").read_bytes() for d in (a, c)]
-    bad, rows = compare(cases, *runs)
-    bad += unexplained(changed_checks(*tests, runs[0]["checks"], runs[2]["checks"]), reasons)
+    bad, rows, types = compare(cases, *runs[:3])
+    more, went = old_checks(cases, reasons, runs[0], runs[2], runs[3], *tests)
+    bad += more + unexplained(changed_checks(*tests, runs[0]["checks"], runs[2]["checks"]), reasons)
     bad = [f"records: {x}" for x in folder_bad + size_bad] + [f"replay: {x}" for x in odd] + bad
-    res = {"id": this, "verdict": "FAIL" if bad else "PASS", "problems": bad, "new_checks": rows,
-           "checks": {"before": len(runs[0]["checks"]), "new": len(runs[2]["checks"])}, "replays": odd or "16 of 16 good",
-           "crashed_on_old_code": runs[1]["crashed"]}
-    (out / "gate.json").write_text(json.dumps(res, indent=1, ensure_ascii=False), encoding="utf-8")
-    print(f"GATE {res['verdict']} {this}  {res['checks']}  new checks: {len(rows)}",
-          f"replays: {'BAD' if odd else '16 of 16 good'}  {out / 'gate.json'}", *bad[:20], sep="\n")
+    played = "not played: trader/ stays the same, or only selftest.py changes"
+    if trader_changes(base, tree):
+        more, played = stories(base, tree, types, out)
+        bad += more
+    res = result(out, this, bad, cases=types, new_checks=rows, old_checks=went, checks={"before": len(runs[0]["checks"]), "new": len(runs[2]["checks"])},
+                 replays=odd or "16 of 16 good", stories=played, crashed_on_old_code=runs[1]["crashed"], old_tests_crashed_on_new_code=runs[3].get("broke") or runs[3]["crashed"])
+    print(f"GATE {res['verdict']} {this}  {res['checks']}  new checks: {len(rows)}", "cases, measured on the old code: " + (", ".join(f"{i} {t}" for i, t in types.items()) or "none"),
+          f"replays: {'BAD' if odd else '16 of 16 good'}  {out / 'gate.json'}",
+          "stories: " + (played if isinstance(played, str) else ", ".join(f"{r['stories']}: {r['different']} different" for r in played["runs"])), *bad[:20], sep="\n")
     return 1 if bad else 0
 
 

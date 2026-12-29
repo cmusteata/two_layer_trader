@@ -1,5 +1,5 @@
 """Random stories: made-up trading days with trouble, which the real trader code plays against a pretend Robinhood (stories_world.py).
-Nothing real is reached. Used by compare.py. The judge and the commands of 2026-12-24 are not here. Not part of the gate.
+Nothing real is reached. Used by compare.py, which gate.py runs. The judge and the commands of 2026-12-24 are not here.
 A story is made only from its number and GEN. GEN 2: about every third story has values close to a limit of the rules (close_to_limits).
 """
 import datetime as dt
@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import multiprocessing
+import multiprocessing.connection
 import os
 import random
 import shutil
@@ -299,25 +300,71 @@ def _short_hash(log):
     return hashlib.sha256(json.dumps(log, sort_keys=True).encode()).hexdigest()
 
 
-class Pool:
-    """The unpacked code and the worker processes; everything temporary is removed at the end."""
+def _serve(pipe, begin, play, folder, base):
+    begin(folder, base)
+    while (n := pipe.recv()) is not None:
+        pipe.send(play(n))
 
-    def __init__(self, code, procs, begin=_begin):
-        self.base = Path(tempfile.mkdtemp(prefix="stories_run_"))
+
+class Pool:
+    """The unpacked code and the worker processes; everything temporary is removed at the end. Each worker has its own pipe, so when one dies it is
+    known at once in which story, and a new one takes its place."""
+
+    def __init__(self, code, procs, begin, play, longest):
+        self.base, self.free, self.busy, self.longest = Path(tempfile.mkdtemp(prefix="stories_run_")), [], {}, longest
         try:
             folder = unpack(code, self.base)
             os.environ.update(PYTHONHASHSEED="0", PYTHONDONTWRITEBYTECODE="1")
-            self.pool = multiprocessing.get_context("spawn").Pool(max(1, min(MOST_PROCS, procs)), begin, (str(folder), str(self.base)))
+            self.how, self.procs = (begin, play, str(folder), str(self.base)), max(1, min(MOST_PROCS, procs))
         except BaseException:
             shutil.rmtree(self.base, ignore_errors=True)
             raise
+
+    def _worker(self):
+        context = multiprocessing.get_context("spawn")
+        ours, its = context.Pipe()
+        p = context.Process(target=_serve, args=(its, *self.how), daemon=True)
+        p.start()
+        its.close()                                    # else its end would not close when it dies
+        return p, ours
+
+    def run(self, nums):
+        """(number, result, None) or (number, None, why its worker died), in any order; None when nothing happened for 5 seconds."""
+        todo = list(reversed(nums))
+        while todo or self.busy:
+            while todo and len(self.busy) < self.procs:
+                p, pipe = self.free.pop() if self.free else self._worker()
+                n = todo.pop()
+                self.busy[pipe] = p, n, now_real()
+                try:
+                    pipe.send(n)
+                except OSError:                        # it died meanwhile: seen below
+                    pass
+            ready = multiprocessing.connection.wait(list(self.busy), timeout=5)
+            for pipe in ready:
+                p, n, _ = self.busy.pop(pipe)
+                try:
+                    r = pipe.recv()
+                except (EOFError, OSError):
+                    p.join(10)
+                    pipe.close()
+                    yield n, None, f"the worker process died (exit code {p.exitcode})"
+                    continue
+                self.free.append((p, pipe))
+                yield n, r, None
+            for p, _, since in self.busy.values():
+                if now_real() - since > self.longest:  # it does not even react to being broken off
+                    p.kill()
+            if not ready:
+                yield None
 
     def __enter__(self):
         return self
 
     def __exit__(self, *a):
-        self.pool.terminate()
-        self.pool.join()
+        for p in [p for p, _ in self.free] + [p for p, _, _ in self.busy.values()]:
+            p.kill()
+            p.join(10)
         shutil.rmtree(self.base, ignore_errors=True)
 
 
