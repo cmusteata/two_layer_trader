@@ -25,6 +25,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - `release.py dev`: a build without drafts, after both PASSes. `release.py main`, only the user, on dev or on a build branch: shows the changed
   sentences, one yes, approves them, releases, restarts if `trader/` changed.
 - `folder.py` runs by itself: it keeps the six agents in `../reports/<job>/<agent>/`; the message to one is only that path, or "task.md has changed, read it again.", and only in the mode default or accept edits (Shift+Tab), never auto. What it allows needs no yes from the user.
+- `compare.py run --old r171 --new r173 --stories 1-300`: both versions play the same made-up stories, the differences in groups, no verdict; not in the gate, not from 15:30 to 16:05 (13:00 close: 12:30 to 13:05). Results: `../reports/compare`.
 - `keep.py`: cost file, backup. `records.py`: records. What the scripts can't catch: `fact-034`, `fact-035`.
 - Since, Research, Code, Test and Check of each rule are only in the agents' own RULES.md now, the originals: `../reports/agent-folders/make.py` must not run again.
 

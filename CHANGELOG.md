@@ -1,6 +1,11 @@
 # Changelog
 
-Older entries (r166 and before, r168) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+Older entries (r166 and before, r168, and analyst and keeper: `chg-072`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+
+## Build tools (2026-12-29): compare
+Asked by the user, written by the lead on the user's order, no tester and no builder. No rule changes, nothing in `trader/`, not in the gate.
+- `tools/compare.py`, new: two versions of the trader play the same made-up stories; what differs is grouped, without a verdict.
+- `tools/stories.py`, `tools/stories_world.py`: story maker and pretend Robinhood of 2026-12-24, without the judge. About every third story has values close to a limit of the rules.
 
 ## Texts (2026-12-28): agents-dry-run
 Text only (user), from the dry run dry-S4: no rule changes. The tester, no longer the analyst, names the existing tests that contradict a case or the rule; they go or change only after the user's yes. A worked example changes only if its numbers are no longer right. SKIPPED also raises the version. The analyst's file is instructions.json. Reconciler and quant can vote. CLAUDE.md: what is in an agent's folder.
@@ -75,8 +80,3 @@ From the user's order for builds that need fewer steps by hand.
 ## Agents (2026-12-25, after r166, no version change: no trading code changed): reconciler
 - `reconciler`, new (user): compares what the rules say should have happened on a trading day with what the records show, one line per difference. It changes nothing. It replaces `log-analyst`, whose file stays until the next audited build because `tools/records.py` names it.
 - CLAUDE.md: the rules audit names the reconciler instead of the log-analyst.
-
-## Agents (2026-12-25, after r166, no version change: no trading code changed): analyst, keeper
-- `analyst`, new (user): turns a rule into cases with expected values before any code is written, from the texts of all rules. `tester.md`: the cases come from it.
-- `keeper`, new (user): looks for the cause of repeated failures in the rules first; keeps the map of rules and the list of failures. It changes nothing.
-- HANDOFF.md: r166 is live.
