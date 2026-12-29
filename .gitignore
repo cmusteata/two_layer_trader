@@ -39,3 +39,6 @@ trader/robinhood_mcp.py
 
 .claude/settings.local.json
 CLOSE_ALL
+
+# the prices of the gate's replays: they stay on this PC
+tools/replays/dec10.pkl

@@ -4,8 +4,8 @@
   python tools/gate.py suite  in any copy: only the suite, on the files of the script's folder as they are on disk (never ignored ones), in a
                               temporary copy with the example settings. No gate result, no reports
 
-CLAUDE.md, RULES.md and .claude/agents/*.md change as whole files in ../reports/<build>/draft/, under their repo path. What is tested, audited
-and released is the staged tree with these drafts laid over it; the repo's own files change only after the user's yes (release.py).
+CLAUDE.md, RULES.md and .claude/agents/*.md can also change as whole files in ../reports/<build>/draft/, under their repo path. What is tested, audited
+and released is the staged tree with these drafts laid over it; the repo's own files then change only after the user's yes (release.py).
 
 First, before anything long runs, the report folder must be complete, else it ends here with FAIL:
 - every file that task.md names is in the report folder (as a copy with the same content if it lies elsewhere), in the repo, or in not_needed.json there:
@@ -14,7 +14,8 @@ First, before anything long runs, the report folder must be complete, else it en
 - opened-files.md: the list of the files the tester and the builder opened, or the sentence "No tester and no builder worked on this build."
 
 Then the check of the records and the file sizes (records.py), and four runs of the whole suite, in temporary copies with the example settings: old
-code with its own tests, old code with the new tests, new code with the new tests, new code with the old tests. Then the 16 replays on the new code.
+code with its own tests, old code with the new tests, new code with the new tests, new code with the old tests. Then the 16 replays on the new code,
+from tools/replays/ (its prices, dec10.pkl, are not in git: only on this PC, with a copy in two_layer_trader_backup in OneDrive).
 Every new check carries its case in its name, such as [C1], from ../reports/<build>/cases.json:
 [{"id": "C1", "rule": "O6", "inputs": ..., "calculation": ..., "expected": ...}, ...]
 The type is measured, never read from there: a check that fails on the old code is a bug, one that passes a guard; one that is never reached there
@@ -49,6 +50,8 @@ import records
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT.parent
 FIRST, ALL = 300, 5000                            # stories
+REPLAYS = ROOT / "tools/replays"
+REPLAY_FILES = ("grid_timeout.py", "replay_timeout.py", "replay.py", "dec10.pkl")
 
 RUNNER = """
 import json, os, re, sys, tempfile
@@ -209,7 +212,11 @@ def suite_here():
 
 def replays(d):
     """December 10 and a normal day, also with one timed-out order: 5 positions, or only the first pick when nobody can say what happened to the second (O6)."""
-    r = subprocess.run([sys.executable, str(WORK / "d2/grid_timeout.py"), str(d)], capture_output=True, text=True, encoding="utf-8",
+    gone = [n for n in REPLAY_FILES if not (REPLAYS / n).is_file()]
+    if gone:
+        return [f"not run, missing in tools/replays: {', '.join(gone)}" + (
+            ". dec10.pkl, the prices of the replays, is not in git: copy it back from two_layer_trader_backup in OneDrive" if "dec10.pkl" in gone else "")]
+    r = subprocess.run([sys.executable, str(REPLAYS / "grid_timeout.py"), str(d)], capture_output=True, text=True, encoding="utf-8",
                        errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=900)
     lines = r.stdout.splitlines()
     bad = [l[:200] for l in lines if f"| positions {1 if ' unknown' in l[:18] else 5} [" not in l]

@@ -308,7 +308,8 @@ def _serve(pipe, begin, play, folder, base):
 
 class Pool:
     """The unpacked code and the worker processes; everything temporary is removed at the end. Each worker has its own pipe, so when one dies it is
-    known at once in which story, and a new one takes its place."""
+    known at once in which story, and a new one takes its place. The process itself is watched too: if it dies while starting, before it has
+    fetched its end of the pipe, that end stays open here and the pipe alone would never say so."""
 
     def __init__(self, code, procs, begin, play, longest):
         self.base, self.free, self.busy, self.longest = Path(tempfile.mkdtemp(prefix="stories_run_")), [], {}, longest
@@ -340,10 +341,12 @@ class Pool:
                     pipe.send(n)
                 except OSError:                        # it died meanwhile: seen below
                     pass
-            ready = multiprocessing.connection.wait(list(self.busy), timeout=5)
-            for pipe in ready:
+            ready = multiprocessing.connection.wait([*self.busy, *(p.sentinel for p, _, _ in self.busy.values())], timeout=5)
+            for pipe in [x for x, (p, _, _) in self.busy.items() if x in ready or p.sentinel in ready]:
                 p, n, _ = self.busy.pop(pipe)
                 try:
+                    if not pipe.poll():                # dead without an answer
+                        raise EOFError
                     r = pipe.recv()
                 except (EOFError, OSError):
                     p.join(10)

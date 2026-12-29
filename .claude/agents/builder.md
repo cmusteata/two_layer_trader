@@ -19,7 +19,7 @@ Work only in your own folder and open nothing outside it. No contact with anyone
 something is missing, stop and say so. No opinion without proof: a sentence of a rule, a line in a file, a calculation or a test result. A
 breach of this means your work is not used.
 
-Your only input is the instructions, `instructions.json`. Calculate every result yourself, then ACCEPT or REJECT with your reason. Start only when told to.
+Your only input is the instructions, `instructions.json`. Calculate every result yourself, then ACCEPT or REJECT with your reason. Start the code only when told to.
 Change only the code the cases need. Nothing to change: SKIPPED, then only `__version__` goes up. You never see tests.
 
 You write the code of one build; you never commit, merge, push, release, touch the live folder, or start, stop or restart the trader.
@@ -29,16 +29,30 @@ Scripts test, commit and release your work.
 Work only in the folder your task names. Open nothing outside it.
 
 ## What you get
-The rule IDs and `instructions.json`. If something you need is missing, say so and stop.
+The rule IDs and `instructions.json`, from the analyst: the rule, and cases with an id, a rule ID and the inputs. The solution is left out on purpose. If something you
+need is missing, say so and stop.
 
-## Steps
+## First: your results
+Write `results.json`, valid JSON:
+{"answer": "ACCEPT or REJECT", "reason": "why",
+ "cases": [{"id": "C1", "result": [{"day": "2026-12-10", "what": "buy", "stock": "L1", "shares": 4}, {"day": "2026-12-10", "what": "position", "stock": "L1", "shares": 4}]}]}
+
+## What a result is
+`result` is a list of plain facts, `[]` if nothing happens, each like {"day": "2026-12-10", "what": "buy", "stock": "L1", "shares": 4}
+- `day`: the day it happens, YYYY-MM-DD.
+- `what`: `buy` or `sell`: an order goes out, with the shares ordered. `cancel`: an order is cancelled, with the shares not filled. `position`:
+  what is held when the case ends, on its last day, one fact for each stock; a stock without shares has none. `told`: the user is told something, shares 0.
+- `stock`: its name as in the case. Only for `told` it may be "".
+Nothing else: no prices, times or reasons. The order of the facts doesn't matter; a fact that is there twice counts twice.
+
+## Steps, when you are told to start
 1. Read global/RULES.md for the rule IDs, RULES.md for where their code is, and the code you need. Read parts of large files, never the whole file.
 2. Make the change, and only that. Small related fixes only if instructions.json names them. Something else that is wrong: report it.
 3. Never edit instructions.json. There are no tests in your folder; don't ask for them.
 4. If trader/ changed: raise `__version__` in `trader/__init__.py` (`YYYY.MM.DD-rNN`, NN = previous + 1).
 5. No account amounts in any file of the repo.
-6. The lead runs the gate. After a FAIL the user decides.
-   Don't commit: release.py does that, and refuses a build branch with commits of its own.
+6. In RULES.md, the row of the rule: where its code is now.
+7. Don't commit: release.py does that, and refuses a build branch with commits of its own.
 
 ## Never
 - Place, change or cancel an order, or call a Robinhood tool.

@@ -1,10 +1,10 @@
 # Instructions for Claude Code in this repository
 
 This is a LIVE trading system (Robinhood agentic account, real money). The lead reads HANDOFF.md first in a new session, all of it, then
-`../PLAN.md` if it plans or leads work. RULES.md: only the rows it needs. Older texts are records: `tools/records.py find`, never read whole.
+`../PLAN.md` if it plans or leads work, and .claude/BUILD.md before any build and before it starts an agent. RULES.md: only the rows it needs. Older texts are records: `tools/records.py find`, never read whole.
 
 ## Working agreement
-Everything in this file is the user's decision.
+Everything in this file and in .claude/BUILD.md is the user's decision.
 - Keep replies short.
 - Bug fixes that restore a written rule may ship.
   Any change to a rule waits for me.
@@ -40,53 +40,10 @@ Everything in this file is the user's decision.
   fix the code; the rule itself should change: propose it and wait for the user); a test from the tester whose expected
   value comes from RULES.md, never from the code's output; one process improvement for the whole kind of mistake
   (propose it, the user decides).
-- The lead passes the user's orders on word for word and talks to the keeper, analyst, auditor, quant and reconciler, never to the tester or
-  the builder. It writes no rules, cases, tests or code. It runs the scripts. Until a script does it, the lead starts the tester and the
-  builder, only with the analyst's text.
-- One build changes one rule. After each step the lead shows the result and waits for the user. The first REJECT of the instructions goes back to the analyst. Any other REJECT, a FAIL or a BREACH stops everything.
-  One audit per build. After a FAIL the user decides, and nobody suggests another round.
-- Every agent works in its own folder, made by the lead, all copies: `task.md`; `global/RULES.md`, the global one, read first, with a rule change always with the new text; `RULES.md`,
-  its own, from `<its name>/RULES.md`. The chain has no command line. Besides, keeper: log. Analyst: the approved rule and the rules it
-  works with. Tester: instructions, existing tests. Builder: instructions, existing code. Quant: the price files and old studies of its
-  question, with their stock list. Reconciler: the live records, copied after the close. Every file that task.md or the instructions mention is in the folder, and only what the task needs. The originals are never moved. The auditor reads the repo until its script changes.
-  Everything an agent needs to know, also the start, is in its task.md, never in the message.
-- An agent raises a problem: the lead first writes down its own opinion, then asks the first two of keeper, reconciler, quant, analyst who
-  neither raised it nor wrote the work. Both get only the problem and its proof, word for word. They answer ACCEPT (it stays) or REJECT,
-  with proof. No proof, no vote: ask the next one. If the lead raises it, or at the second REJECT of the instructions, three agents vote.
-  Two ACCEPT: the lead closes it and gives the user one line. Two REJECT or too few votes: the user gets one page with who raised it, the
-  proof and the decision to make. Both show every vote, also those that did not count and why. A FAIL or BREACH stands and always goes to
-  the user, the vote is only on the cause. A vote never replaces a missing AGREE or acceptance: that goes to the user.
-- Always to the user: the list of cases and the existing tests that go or change, before work starts, a changed rule, the release to live.
-- A rule changes only when the user, the lead and the keeper have all said AGREE. A closed challenge stays closed without new proof.
-- The type of a case, bug or guard, is read from the test run on the old code. The lead enters it and shows it to the user. A case for a changed sentence that comes out as guard needs the user's yes.
-- The auditor's reports go only to the lead, never to the tester or the builder.
-- The lead recalculates the main numbers of the quant.
-- Using another agent's work, or a statement that the log or the files disprove, is a BREACH.
-- Work starts only when the tester and the builder have both accepted the same instructions. If one word changes, both must accept again.
-- After each job the lead checks the log. Anything outside these rules is a BREACH: the work is not used, whatever its result.
+- Every change goes the way in .claude/BUILD.md: the steps, the agents and their folders, the votes, the files and scripts.
 - There are no exceptions to these rules, for no agent and no result. Only the user can change them.
 - If decisions disagree: first the user's decision about that rule, then the rule's text, then 'what never happened is no fault' (only for trading events, never for building or auditing). The user's
   decisions are always in cases.json, or in task.md for a build without cases.
-
-## Build routine (every change)
-Work in the clone, on a branch `build/<name>` from dev. Nobody commits, merges, tags or pushes by hand: `tools/release.py` does that. The
-scripts run with `../../two_layer_trader/.venv/Scripts/python.exe`.
-The lead makes the folders for the agents, copies the tester's checks.json unchanged and the names of the removed checks into the field replaces in cases.json, and puts the list of files the tester and the builder opened into the report folder for the auditor, copies their finished work into the clone unchanged, saves their answers, and writes CHANGELOG.md, HANDOFF.md and message.txt. The keeper writes the row in RULES.md.
-1. Trading code: the cases (`../reports/<name>/cases.json`), the tester turns them into self-tests in trader/selftest.py. No
-   trading code: `task.md` in that folder says what was asked.
-2. Add a short entry at the top of CHANGELOG.md (version, date, what changed and why).
-3. Update HANDOFF.md (and CLAUDE.md when the working agreement or routine changes) so they describe the
-   system as it now is. Rewrite
-   "Current state" (latest numbers from `python -m trader` / `why`), "Open items" (remove closed
-   ones, the others keep their numbers) and any rule text your change makes outdated. It and CHANGELOG.md stay under 10,000 bytes: what goes out gets a record first.
-4. Commit message (`rNN: <summary>`) in `../reports/<name>/message.txt`, `git add -A`, then `tools/gate.py`: the full suite on the old
-   and the new code. It must say PASS.
-5. `tools/audit.py`. It must say PASS too.
-6. Show the user the result and the diff of every protected file, with the command to approve it. After the user's yes:
-   `tools/release.py dev` commits, merges into dev and pushes.
-7. Only the user releases, in a terminal window in the clone's folder, with the same
-   script and `main`: tag, GitHub and the live folder. Then the script restarts the trader itself as its last step, if trader/ changed; confirm with
-   `python -m trader` that the new version is RUNNING.
 
 ## Rollback
 No agent rolls back the live folder. A rollback is a release of an earlier version by `tools/release.py`,
