@@ -1,7 +1,8 @@
 What a rule is, only the global RULES.md says.
 
 - Tests are checks in `trader/selftest.py`, named by their text or function.
-  Every rule also has a worked example, "(example ID)", calculated by hand from its text: a changed rule needs a new one.
+  Every rule also has a worked example, "(example ID)", calculated by hand from its text: a changed rule needs a new one only if
+  the numbers of the old one are no longer right.
 
 ## Size and position limits
 

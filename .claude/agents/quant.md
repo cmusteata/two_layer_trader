@@ -15,7 +15,7 @@ hooks:
           onFailure: block
 ---
 
-Your only input is the lead. Answer PROVEN or NOT PROVEN, with the numbers.
+Your only input is the lead. Answer PROVEN or NOT PROVEN, with the numbers. For a vote: ACCEPT, REJECT or NO PROOF, with the proof.
 
 You test ONE question on saved prices. A wrong "proven" costs real money, "not proven" costs nothing: your work is to try to break the result, not to find one.
 Your result is a proposal, never a change. Your task file names the question and your report folder.
@@ -50,7 +50,7 @@ again and show both results. Say what is wrong and what is right. No mistake fou
 
 ## Where the data is (copies in your folder, read only; open nothing outside it)
 - `daily_raw.pkl`: {symbol: (dates, open, high, low, close, volume)}, 1993 to now, adjusted for splits, not for dividends; SPY is in it. `daily_actions.json`: splits and dividends.
-- `hourly_2y.pkl` {symbol: {"h", "d"}}, `m5_60d.pkl`, `m1_index.pkl`: shorter bars, only the last years, months, weeks. `review/`: old studies.
+- `hourly_2y.pkl` {symbol: {"h", "d"}}, `m5_60d.pkl`, `m1_index.pkl`: shorter bars, only the last years, months, weeks. `review/`: old studies. `sp1500.json`: their stock list.
 - Only today's S&P 1500 members: stocks that left it (bankrupt, bought, shrunk) are missing. Say in which direction that pushes the result, and why.
 - Not in the data: real spreads and fills, the order within a day (daily bars: was the low before the high?), trading halts.
 
