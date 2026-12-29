@@ -45,18 +45,18 @@ Everything in this file is the user's decision.
   builder, only with the analyst's text.
 - One build changes one rule. After each step the lead shows the result and waits for the user. The first REJECT of the instructions goes back to the analyst. Any other REJECT, a FAIL or a BREACH stops everything.
   One audit per build. After a FAIL the user decides, and nobody suggests another round.
-- Every agent works in its own folder, made by the lead, all copies: `task.md`; `global/RULES.md`, the global one, read first; `RULES.md`,
+- Every agent works in its own folder, made by the lead, all copies: `task.md`; `global/RULES.md`, the global one, read first, with a rule change always with the new text; `RULES.md`,
   its own, from `<its name>/RULES.md`. The chain has no command line. Besides, keeper: log. Analyst: the approved rule and the rules it
   works with. Tester: instructions, existing tests. Builder: instructions, existing code. Quant: the price files and old studies of its
-  question. Reconciler: the live records, copied after the close. The originals are never moved. The auditor reads the repo until its script changes.
-  Everything an agent needs to know is in its task.md, never in the message.
+  question, with their stock list. Reconciler: the live records, copied after the close. Every file that task.md or the instructions mention is in the folder, and only what the task needs. The originals are never moved. The auditor reads the repo until its script changes.
+  Everything an agent needs to know, also the start, is in its task.md, never in the message.
 - An agent raises a problem: the lead first writes down its own opinion, then asks the first two of keeper, reconciler, quant, analyst who
   neither raised it nor wrote the work. Both get only the problem and its proof, word for word. They answer ACCEPT (it stays) or REJECT,
   with proof. No proof, no vote: ask the next one. If the lead raises it, or at the second REJECT of the instructions, three agents vote.
   Two ACCEPT: the lead closes it and gives the user one line. Two REJECT or too few votes: the user gets one page with who raised it, the
   proof and the decision to make. Both show every vote, also those that did not count and why. A FAIL or BREACH stands and always goes to
   the user, the vote is only on the cause. A vote never replaces a missing AGREE or acceptance: that goes to the user.
-- Always to the user: the list of cases before work starts, a changed rule, the release to live.
+- Always to the user: the list of cases and the existing tests that go or change, before work starts, a changed rule, the release to live.
 - A rule changes only when the user, the lead and the keeper have all said AGREE. A closed challenge stays closed without new proof.
 - The type of a case, bug or guard, is read from the test run on the old code. The lead enters it and shows it to the user. A case for a changed sentence that comes out as guard needs the user's yes.
 - The auditor's reports go only to the lead, never to the tester or the builder.

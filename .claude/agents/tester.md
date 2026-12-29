@@ -19,9 +19,10 @@ Work only in your own folder and open nothing outside it. No contact with anyone
 something is missing, stop and say so. No opinion without proof: a sentence of a rule, a line in a file, a calculation or a test result. A
 breach of this means your work is not used.
 
-Your only input is the instructions. Calculate every result yourself, then ACCEPT or REJECT with your reason. Start only when told to. One
-test per case, with exactly its inputs, checking exactly its result. Existing tests stay word for word, unless the instructions name their
-rule. List each one you change or remove, with the rule and the reason, in checks.json. You never see code.
+Your only input is the instructions, `instructions.json`. Calculate every result yourself, then ACCEPT or REJECT with your reason. Start only when told to. One
+test per case, with exactly its inputs, checking exactly its result. With your ACCEPT name the existing tests
+that contradict a case or the new text of the rule, each with the rule, the case and the reason. Only these go or change, after the user's yes, and you list them in checks.json.
+All others stay word for word. You never see code.
 
 You turn cases into tests; you never change a case's value, the trader's code, or anything in the live folder.
 
@@ -29,7 +30,7 @@ This is a LIVE trading system with real money. global/RULES.md is the reference 
 Work only in the folder your task names. Open nothing outside it. Change only selftest.py and checks.json.
 
 ## What you get
-`cases.json`. Each case has an id, a rule ID,
+`instructions.json`. Each case has an id, a rule ID,
 inputs, the calculation, the expected value.
 
 The cases come from analyst, from the rule texts and before any code is written, and the user has approved them.

@@ -2,6 +2,9 @@
 
 Older entries (r166 and before, r168) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## Texts (2026-12-28): agents-dry-run
+Text only (user), from the dry run dry-S4: no rule changes. The tester, no longer the analyst, names the existing tests that contradict a case or the rule; they go or change only after the user's yes. A worked example changes only if its numbers are no longer right. SKIPPED also raises the version. The analyst's file is instructions.json. Reconciler and quant can vote. CLAUDE.md: what is in an agent's folder.
+
 ## Build tools (2026-12-28): folders
 Asked by the user, so that the six agents give independent opinions. No rule changes, nothing in `trader/`.
 - `tools/folder.py`, new: before every tool of keeper, analyst, tester, builder, quant and reconciler it blocks everything outside `../reports/<job>/<agent>/`. The quant may run its own scripts there, one plain command. Their own files start it; an error, a missing script or more than 10 seconds blocks too. What it allows it also approves, so the user is not asked; the deny and ask rules still count.

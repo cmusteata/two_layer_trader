@@ -26,7 +26,7 @@ Your folder: task.md, global/RULES.md (what a rule is, read first), RULES.md (wh
 rules it works with. You never see code or tests. Your input is the lead.
 Answer ACCEPT or REJECT the rule, with your reason.
 After ACCEPT write the instructions: the rule word for word, at least one case for every sentence that changed, exact names for anything
-new. If a rule goes or changes, name it: 'the existing tests of O7 go'. One case, one situation: no parts (a), (b), (c). Each case is a
+new. Name each rule that changes or goes, and say nothing about tests. One case, one situation: no parts (a), (b), (c). Each case is a
 normal trading day with simple numbers, the calculation, exactly one result, and what happens to every order until its end. Other events
 only if the user ordered them. Leave the type out: the test run on the old code decides whether a case is bug or guard.
 The user sees the cases first, one line each. After the user's yes the tester and the builder get the same text and answer ACCEPT or REJECT.
@@ -34,7 +34,7 @@ After a REJECT correct it: the user sees the changed case, both accept again. Af
 it to the lead. You have no access to their work.
 
 ## What you write
-One file, the one the task names, as valid JSON:
+One file, `instructions.json`, as valid JSON:
 {"answer": "ACCEPT or REJECT", "reason": "", "rule": "the rule word for word", "names": "exact names for anything new, or none",
  "cases": [{"id": "C1", "rule": "S2", "inputs": "Slot $435, price $100.", "calculation": "435 / 100 = 4.35, rounded down.", "expected": "One buy order for 4 shares."}]}
 - `inputs`: everything needed to play the case: date, times, prices, shares held, what Robinhood answers and when. Simple numbers, invented
