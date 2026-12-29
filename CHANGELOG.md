@@ -1,6 +1,11 @@
 # Changelog
 
-Older entries (r166 and before, r168; r169 and loop: `chg-074`; the agents: `chg-072`, `chg-073`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+Older entries (r166 and before, r168; r169 and loop: `chg-074`; the agents: `chg-072`, `chg-073`, `chg-076`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+
+## Texts (2026-12-29): auditor-text
+Text only (user), written by the lead: no rule changes.
+- `auditor.md`: the gate measures the type of a case; the auditor reads each changed helper of the tests and says whether a test checks less than before; `opened-files.md` is on its list.
+- `.claude/BUILD.md`: the lead writes tests or code only if the user orders it for a build of texts and scripts, never `trader/` or a rule. It writes the rows of analyst, quant, reconciler and auditor word for word from what they answer.
 
 ## Build tools (2026-12-29): way
 Asked by the user, written by the lead on the user's order, no tester and no builder. No rule changes, nothing in `trader/`.
@@ -43,12 +48,6 @@ Restructure only (user): no rule changes. `lead/RULES.md` is now PROBLEMS.md, th
 Text only (user): no rule changes.
 - omit-claude-md (1020a90): six agent files no longer load CLAUDE.md.
 - handoff-short: "For the next builder" and "Robinhood traps" moved from HANDOFF.md to `builder/RULES.md`, two points of CLAUDE.md to `quant/` (E3) and `lead/` (S1). The point about self-tests left CLAUDE.md, `tester.md` has it. A text-only build has no drafts.
-
-## Agents (2026-12-28): RULES.md short
-Text only (user): no rule and no status changes. RULES.md keeps ID, Rule and Status. Since and Check are in `reconciler/RULES.md`, Research in `quant/`, Code in `builder/`, Test in `tester/`, "Open problems" in `lead/`: these are the originals now. The auditor's list of rules without a passing test is short.
-
-## Agents (2026-12-27): log-analyst removed
-`reconciler` does its work (user). `records.py` loses the limit for its file.
 
 ## r173 (2026-12-26): one rule for orders, one for shares
 The user's decision (rules O6 and X10, his words). O7, O8 and B4 are gone. r172 was never released.

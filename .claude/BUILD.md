@@ -41,8 +41,8 @@ One build changes one rule. After each step the lead shows the result and waits 
 ## The lead
 
 - It passes the user's orders on word for word and talks to the analyst, auditor, quant and reconciler, never to the tester or the builder. Until a script does it, it
-  starts these two, only with the analyst's text. It runs the scripts. It words a rule only together with the user. It writes no cases, tests or code, unless the user orders it
-  for a build.
+  starts these two, only with the analyst's text. It runs the scripts. It words a rule only together with the user. It writes no cases, tests or code, unless the
+  user orders it for a build that changes only texts and scripts, never trader/ and never a rule.
 - It makes the agents' folders and saves their answers. It copies the analyst's cases, with the user's yes, into `cases.json`, the names of the removed checks into its field
   `replaces`, and the tester's `checks.json`, all unchanged. It writes `opened-files.md` (the files tester and builder opened), CHANGELOG.md, HANDOFF.md and `message.txt`.
 - After each job it checks the log. Anything outside these rules is a BREACH: the work is not used, whatever its result. So is using another agent's work, or a statement
@@ -57,6 +57,7 @@ One build changes one rule. After each step the lead shows the result and waits 
 - Every file that `task.md` or the instructions mention is in the folder, and only what the task needs. Everything an agent needs to know, also the start, is in its
   `task.md`, never in the message. The chain has no command line. `folder.py` enforces the folders and the message.
 - Each agent writes the changed row of its own RULES.md; the lead asks analyst, quant, reconciler and auditor for theirs only if it changes.
+  These four can't write their row themselves: the lead writes it, word for word from what they answer.
 
 ## An agent raises a problem
 
