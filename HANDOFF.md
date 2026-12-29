@@ -1,15 +1,15 @@
 # Two-Layer Trader: Handoff
 
 A new session reads this file first, all of it. LIVE trading system, real money. Limit: 10,000 bytes; a text that leaves this file gets a record first.
-Then CLAUDE.md (how we work), RULES.md only for the rule IDs you need (16 KB), and `../PLAN.md` (private: what is next, the user's decisions).
+Then CLAUDE.md (how we work), .claude/BUILD.md (the way of every change; before a build or an agent), RULES.md only for the rule IDs you need (16 KB), and `../PLAN.md` (private: what is next, the user's decisions).
 IDs such as `ev-061` are records, private, in `../records`: `python tools/records.py show ev-061`. More under "How to find the rest".
 
-## Current state (2026-12-28)
+## Current state (2026-12-29)
 - **r173 is live since 2026-12-27** (O6, X10: one order rule, one share rule). r168 to r171: smaller code, no rule changes. r172 was given up (`../reports/rules1/state/`).
-- Agents: `analyst` (cases), `keeper` (guards and words the rules), `reconciler` (a day against the rules), `quant` (studies).
+- Agents: `analyst` (checks a new rule, writes the cases), `reconciler` (a day against the rules), `quant` (studies).
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
 - No positions, no open orders. Last sell-off signal: 12-10. Closed trades: sell-off 29 (16 won), gap-down 16 (8 won), all modes 339.
-- The Robinhood login expires on Tue 12-29 at 15:14 ET: the user logs in before.
+- The Robinhood login expires on Tue 2027-01-05 at 13:23 ET: the user logs in before.
 - No order has gone out since r164: check the first one in the journal and in the app.
 - `python -m trader` (live folder): version, positions, login expiry, results. No account amounts here.
 
@@ -17,18 +17,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - CLAUDE.md counts: no rule change without the user; only the user starts, stops, restarts, pauses,
   resumes or closes the trader; no orders; a blocked command: stop and tell the user.
 - Work only in the clone `trader_work/repo`, never in the live folder `two_layer_trader` (the Python `.venv` is there).
-- **Drafts:** CLAUDE.md, RULES.md and `.claude/agents/*.md` change only as whole files in `../reports/<build>/draft/`, under their repo path. The scripts use them
-  in place of the repo's files.
-  A text-only build has no drafts: the files are changed in the clone, staged, and the user approves the protected ones in the lock.
-- `gate.py`: first the report folder must be complete: files named in `task.md` (or `not_needed.json` with the reason), records of moved CHANGELOG entries, `opened-files.md`. Then the suite: old
-  and new code, each with old and new tests; 16 replays; records check. It measures bug or guard. An old check may only go if it is named (`replaces` in `cases.json`, or `checks.json`) and
-  fails on the new code or isn't reached; changed test code needs a reason in `checks.json`. If `trader/` changes: 300, then 5,000 stories with `compare.py`, about 2 hours, not from 15:30 to
-  16:05. No rule changed and no bug: any difference is a problem. Else every group needs the rule or case, the number of stories and the user's yes in `differences.json`.
-  `gate.py suite`: only the suite, in any copy.
-- `audit.py`: after a gate PASS the audit (PASS, FAIL, or NOT FINISHED, which blocks nothing); after a gate FAIL a short check (`check.md`).
-- `release.py dev`: a build without drafts, after both PASSes. `release.py main`, only the user, on dev or on a build branch: shows the changed
-  sentences, asks for `yes rNN` (trading changes, restart) or `yes` (trading stays), approves them, releases, restarts if `trader/` changed.
-- `folder.py` runs by itself: it keeps the six agents in `../reports/<job>/<agent>/`; the message to one is only that path, or "task.md has changed, read it again.", and only in the mode default or accept edits (Shift+Tab), never auto. What it allows needs no yes from the user.
+- Builds, agents, votes, protected files, gate, audit and release: .claude/BUILD.md. What a script does stands at its top. `gate.py suite`: only the suite, in any copy.
 - `compare.py run --old r171 --new r173 --stories 1-300 --name NEW-FOLDER`: both versions play the same made-up stories, the differences in groups, no verdict; not from 15:30 to 16:05
   (13:00 close: 12:30 to 13:05). Results: `../reports/<name>`; what a version did is kept in `../reports/stories-saved`.
 - `keep.py`: cost file, backup. `records.py`: records. What the scripts can't catch: `fact-034`, `fact-035`.

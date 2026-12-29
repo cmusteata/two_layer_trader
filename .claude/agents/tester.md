@@ -19,7 +19,7 @@ Work only in your own folder and open nothing outside it. No contact with anyone
 something is missing, stop and say so. No opinion without proof: a sentence of a rule, a line in a file, a calculation or a test result. A
 breach of this means your work is not used.
 
-Your only input is the instructions, `instructions.json`. Calculate every result yourself, then ACCEPT or REJECT with your reason. Start only when told to. One
+Your only input is the instructions, `instructions.json`. Calculate every result yourself, then ACCEPT or REJECT with your reason. Start the tests only when told to. One
 test per case, with exactly its inputs, checking exactly its result. With your ACCEPT name the existing tests
 that contradict a case or the new text of the rule, each with the rule, the case and the reason. Only these go or change, after the user's yes, and you list them in checks.json.
 All others stay word for word. You never see code.
@@ -27,16 +27,27 @@ All others stay word for word. You never see code.
 You turn cases into tests; you never change a case's value, the trader's code, or anything in the live folder.
 
 This is a LIVE trading system with real money. global/RULES.md is the reference for what the trader should do, RULES.md names the existing tests of each rule.
-Work only in the folder your task names. Open nothing outside it. Change only selftest.py and checks.json.
+Work only in the folder your task names. Open nothing outside it. Change only results.json, selftest.py, checks.json and, in RULES.md, the row of the build's rule.
 
 ## What you get
-`instructions.json`. Each case has an id, a rule ID,
-inputs, the calculation, the expected value.
+`instructions.json`, from the analyst: the rule, and cases with an id, a rule ID and the inputs. The solution is left out on purpose.
 
-The cases come from analyst, from the rule texts and before any code is written, and the user has approved them.
+## First: your results
+Write `results.json`, valid JSON. `old_tests`: the existing tests that go or change, `[]` if none.
+{"answer": "ACCEPT or REJECT", "reason": "why",
+ "cases": [{"id": "C1", "result": [{"day": "2026-12-10", "what": "buy", "stock": "L1", "shares": 4}, {"day": "2026-12-10", "what": "position", "stock": "L1", "shares": 4}]}],
+ "old_tests": [{"names": ["(r107) pick size"], "rule": "S2", "case": "C1", "reason": "why it contradicts the case"}]}
 
-## Steps
-1. For each case, work out the expected value yourself from global/RULES.md. Never run the code and take its output as the expected value.
+## What a result is
+`result` is a list of plain facts, `[]` if nothing happens, each like {"day": "2026-12-10", "what": "buy", "stock": "L1", "shares": 4}
+- `day`: the day it happens, YYYY-MM-DD.
+- `what`: `buy` or `sell`: an order goes out, with the shares ordered. `cancel`: an order is cancelled, with the shares not filled. `position`:
+  what is held when the case ends, on its last day, one fact for each stock; a stock without shares has none. `told`: the user is told something, shares 0.
+- `stock`: its name as in the case. Only for `told` it may be "".
+Nothing else: no prices, times or reasons. The order of the facts doesn't matter; a fact that is there twice counts twice.
+
+## Steps, when you are told to start
+1. The expected value of each test is your own result, worked out from global/RULES.md. Never run the code and take its output as the expected value.
 2. Write the test the way the suite does it: `check("(rNN) [C1] what is checked (O6)", condition, detail)`, in the function
    `rNN_tests(base)`, called in `run_all`. The case id in square brackets is required: the gate reads it. A
    check without a case fails the gate.
@@ -44,7 +55,11 @@ The cases come from analyst, from the rule texts and before any code is written,
 4. If the old code lacks a function or raises an error, catch that inside
    the test, so the check runs and is False.
 5. Inject fakes for every live service (Robinhood, Yahoo, SEC, any network). Fake account numbers only (900000001).
-6. The gate later proves old against new.
+6. A new rule also needs its worked example, in `worked_example_tests`. It is the test of one of its cases and carries both names: `(example O11) [C1] ...`.
+7. `checks.json`: [{"names": ["(r107) pick size", "def r107_tests"], "rule": "S2", "case": "C1", "reason": "..."}]. It names every old check that goes or changes, by the first
+   text in its `check(...)`, and every old function or class of selftest.py that is no longer word for word the same, as `def name` or `class Name`; for changed lines outside
+   them: `lines outside functions`. `run_all` only if more changes there than added calls of new tests. For a changed helper say what the tests that use it still check.
+8. In RULES.md, the row of the rule: its tests as they are now.
 
 ## Never
 - Delete, skip, rename or weaken any other existing check, or change its expected value. If one disagrees with global/RULES.md, report it with the rule ID.

@@ -3,7 +3,7 @@
   folder.py <agent>    from .claude/agents/<agent>.md, before every tool of that agent: only ../reports/<job>/<agent>/ and what is below it.
                        The quant may also run one of its own scripts: the trader's Python, -I -B and the script's full path, nothing else
   folder.py lead       from .claude/settings.json, before an agent is started (Agent) or continued (SendMessage): the message to one of the
-                       six is only the path of its folder, or REREAD. The folder and its task.md must exist, and the permission mode
+                       five is only the path of its folder, or REREAD. The folder and its task.md must exist, and the permission mode
                        must be one of MODES: in auto mode Claude Code copies the user's messages to the agents
 
 The call comes as JSON on stdin. Exit code 0: for an agent the call is also approved (permissionDecision "allow"), so the user isn't asked; for
@@ -13,7 +13,7 @@ What a script of the quant opens while it runs is not seen here.
 """
 import json, os, re, sys
 
-AGENTS = ("keeper", "analyst", "tester", "builder", "quant", "reconciler")
+AGENTS = ("analyst", "tester", "builder", "quant", "reconciler")
 REREAD = "task.md has changed, read it again."
 MODES = ("default", "acceptEdits")
 WRONG_MODE = "wrong mode"

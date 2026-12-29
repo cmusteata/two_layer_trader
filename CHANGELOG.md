@@ -1,6 +1,15 @@
 # Changelog
 
-Older entries (r166 and before, r168; the agents: `chg-072`, `chg-073`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+Older entries (r166 and before, r168; r169 and loop: `chg-074`; the agents: `chg-072`, `chg-073`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+
+## Build tools (2026-12-29): way
+Asked by the user, written by the lead on the user's order, no tester and no builder. No rule changes, nothing in `trader/`.
+- `.claude/BUILD.md`, new, protected by the lock: the way of a rule change in 12 steps, the shorter ways, how a rule is worded, the votes, the agents' folders. CLAUDE.md and HANDOFF.md only point there. Texts and scripts now go through to the end and stop once, before the release (user).
+- `tools/cases.py`, new: `hide` gives tester and builder the instructions without the solution, `compare` lays the results of analyst, tester and builder side by side. Each case has a `result`, a list of plain facts; `analyst.md`, `tester.md` and `builder.md` say what they are.
+- `analyst.md`: checks the sentence of a rule before it writes cases; NO PROOF in a vote. `tester.md`: the form of `checks.json`, the worked example of a new rule.
+- The agent `keeper` is gone (user): the lead words a rule together with the user, the analyst checks the sentence. `reconciler`, `quant` and `analyst` vote. `folder.py` knows five agents.
+- `gate.py`: its replays are in `tools/replays/`, no longer in `../d2`. Their prices stay out of git; if they are missing, the gate says so and where the copy is. The share counts in `replay.py` are made up. `stories.py`: a worker that dies while starting no longer hangs the run.
+- `.claude/settings.json`: no git status and commit titles for the agents, and for no session here (`includeGitInstructions`).
 
 ## Build tools (2026-12-29): gate2
 Asked by the user, written by the lead on the user's order, no tester and no builder. No rule changes, nothing in `trader/`.
@@ -66,15 +75,3 @@ The user wants smaller code. The setups are the only mode now; no rule changes, 
 
 ## Build tools (2026-12-26, after r169): checkguard
 `gate.py` refuses a removed or changed old check without a reason in the report folder's `checks.json` (user; it happened twice in r169).
-
-## r169 (2026-12-26): the old strategy engine and the Claude calls removed
-The user wants smaller code. No rule and no trade changes; `start` opens the same live trader in all four sessions.
-- Gone: 13 files (`executor.py`, `evolve.py`, `analyst.py`, `usage.py` and the rest of that engine), most of `backtest.py`, their settings, ten commands (`symbol`, `scan`, `setup`, `analyze`, `lessons`, `review`, `backtest`, `tune`, `evolve`, `quote`) and the options of that engine.
-- `report` and the status show no Claude costs; `bars` reads SPY. Keys in config.yaml that nothing uses do no harm.
-
-## Build tools (2026-12-25, after r166, no version change: no trading code changed): loop
-From the user's order for builds that need fewer steps by hand.
-- Drafts: CLAUDE.md, RULES.md and `.claude/agents/*.md` change as whole files in `../reports/<build>/draft/`. `gate.py`, `audit.py` and `release.py` test, audit and release the staged tree with the drafts laid over it, and the id covers them. The repo's own files stay as approved until the user's yes. The auditor always works by the instructions in dev.
-- `audit.py`: after a gate FAIL a short check of the failed tests only (`check.md`), never a PASS. `NOT FINISHED` is its own result: no PASS, but it doesn't block a later one.
-- `gate.py suite`: only the suite, in any copy, on the files as they are on disk, with the example settings.
-- `release.py main` also runs on a build branch: it checks everything, shows the changed sentences of the drafts, old next to new, and asks for one yes. Then it approves these texts in the lock, releases to dev, main and the live folder, and restarts the trader if `trader/` changed, on dev and after a rollback too. Before the yes it says whether the trader is running; a restart also starts a stopped one. After a failure: no restart, and what is done, what isn't and how to go on. The block from 15:15 to 16:00 stays. `release.py dev` refuses a build with drafts.
