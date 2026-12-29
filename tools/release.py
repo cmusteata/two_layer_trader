@@ -5,6 +5,10 @@
                                   and no fault in the records and file sizes (records.py check; for a rollback only printed).
                                   Refuses a build with drafts (gate.py): that one needs the user's yes
   python tools/release.py main    USER ONLY, in a terminal window. Asks for one typed yes; before it nothing is changed.
+                                  trader/ changes: "Trading changes: r173 -> r174, with restart", the answer is  yes r174
+                                  else: "Trading stays r173, no restart", the answer is  yes
+                                  Capitals and extra spaces don't matter. "no" or nothing ends it. Anything else is a typo: it asks
+                                  again, without new tests, and ends after the third
                                   on dev: dev -> main, tag, push, live folder, restart
                                   on a build branch: the whole way. Checks what `dev` checks, gate and audit always; shows the changed
                                   sentences of the drafts; after the yes: drafts into the clone, approved in the lock, dev, main, live, restart
@@ -309,6 +313,23 @@ def go(steps):
         print(f"done: {what}", flush=True)
 
 
+def ask(code, was, v):
+    """The user's typed yes. A typo costs nothing: it asks again, three typos end it."""
+    want = f"yes {v}" if code else "yes"
+    print(f"Trading changes: {was} -> {v}, with restart" if code else f"Trading stays {v}, no restart")
+    for _ in range(3):
+        try:
+            said = " ".join(input(f"Type  {want}  to release, or  no : ").lower().split())
+        except EOFError:                           # Windows calls an empty input a terminal too
+            said = ""
+        if said == want:
+            return
+        if said in ("", "no"):
+            stop("no yes. Nothing changed")
+        print(f"Not understood: {said!r}. Expected:  {want}")
+    stop("three typos, no yes. Nothing changed")
+
+
 def to_main():
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         stop("only the user runs this, in a terminal window")
@@ -354,13 +375,9 @@ def to_main():
     print("\n" + ("GitHub has it already, only the live folder is missing. " if new == old else "ROLLBACK. " if down else "")
           + f"{v} (live now: {was}): {f'{b} to dev,' if build else f'dev {new[:7]} to'} main, GitHub and the live folder."
           + (f" Your yes also approves the texts above in the lock: {', '.join(waiting)}." if waiting else ""))
-    print(f"{state()} trader/ changes, so the last step is a restart. A restart also STARTS a trader that is stopped." if code else "trader/ stays the same: no restart.")
-    try:
-        said = input(f"Type  yes {v}  to release: ").strip().lower()
-    except EOFError:                               # Windows calls an empty input a terminal too
-        said = ""
-    if said != f"yes {v}":
-        stop("no yes. Nothing changed")
+    if code:
+        print(f"{state()} The last step is a restart. A restart also STARTS a trader that is stopped.")
+    ask(code, was, v)
     freeze()
     if (G.base_commit(), G.staged_tree(again=True), G.diff_id(base, new)) != (base, new, this) if build else (G.branch(), rev("dev")) != ("dev", new):
         stop("something changed in the clone or the report folder meanwhile. Nothing changed by this script")

@@ -1,6 +1,12 @@
 # Changelog
 
-Older entries (r166 and before, r168, and analyst and keeper: `chg-072`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+Older entries (r166 and before, r168; the agents: `chg-072`, `chg-073`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+
+## Build tools (2026-12-29): gate2
+Asked by the user, written by the lead on the user's order, no tester and no builder. No rule changes, nothing in `trader/`.
+- `gate.py`: the type of a case is measured (bug or guard), no longer written. New run: old tests on the new code; an old test may only go if it is named and fails there or isn't reached; if only its new form passes, `checks.json` needs a reason. `run_all` needs no reason for calls of new tests. If `trader/` changes, `compare.py` plays 300, then 5,000 stories: without a rule change or a bug any difference is a problem, else each group needs the user's yes in `differences.json`. First of all the report folder must be complete.
+- `compare.py`: compares the average cost at the end; a dead worker is a story that breaks off; `--name` is a must, a folder with other results is refused; the saved stories are in `../reports/stories-saved/`.
+- `release.py main`: says "Trading changes" or "Trading stays"; the answer is `yes rNN` or `yes`; two typos are allowed.
 
 ## Build tools (2026-12-29): compare
 Asked by the user, written by the lead on the user's order, no tester and no builder. No rule changes, nothing in `trader/`, not in the gate.
@@ -72,11 +78,3 @@ From the user's order for builds that need fewer steps by hand.
 - `audit.py`: after a gate FAIL a short check of the failed tests only (`check.md`), never a PASS. `NOT FINISHED` is its own result: no PASS, but it doesn't block a later one.
 - `gate.py suite`: only the suite, in any copy, on the files as they are on disk, with the example settings.
 - `release.py main` also runs on a build branch: it checks everything, shows the changed sentences of the drafts, old next to new, and asks for one yes. Then it approves these texts in the lock, releases to dev, main and the live folder, and restarts the trader if `trader/` changed, on dev and after a rollback too. Before the yes it says whether the trader is running; a restart also starts a stopped one. After a failure: no restart, and what is done, what isn't and how to go on. The block from 15:15 to 16:00 stays. `release.py dev` refuses a build with drafts.
-
-## Agents (2026-12-25, after r166, no version change: no trading code changed): quant
-- `quant`, new (user): tests one question about a setup on saved prices. The plan with its variants, costs and what counts as proven is written before any result; it writes only into its report folder. Its result is a proposal, the user decides.
-- First study: gap-down only when SPY opens 1.0% or more lower (G1), 2007 to 2023: not proven. G1 stays at -0.5%, gap-down stays on hold (user).
-
-## Agents (2026-12-25, after r166, no version change: no trading code changed): reconciler
-- `reconciler`, new (user): compares what the rules say should have happened on a trading day with what the records show, one line per difference. It changes nothing. It replaces `log-analyst`, whose file stays until the next audited build because `tools/records.py` names it.
-- CLAUDE.md: the rules audit names the reconciler instead of the log-analyst.

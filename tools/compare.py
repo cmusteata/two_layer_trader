@@ -1,17 +1,21 @@
 """compare.py: two versions of the trader play the same made-up stories (stories.py, stories_world.py); what they do is laid side by side.
-It says what is different, never what is right. Not part of the gate. Nothing real is reached: no network, no settings file, made-up account.
+It says what is different, never what is right. gate.py runs it when trader/ changes and decides what a difference means. Nothing real is reached: no
+network, no settings file, made-up account.
 
-    python tools/compare.py run --old r171 --new r173 --stories 1-300 [--name compare]
-    python tools/compare.py run --old r173 --new-patch FILE --stories 1-300      only to test this tool: a patch on top of --old, only trader/
+    python tools/compare.py run --old r171 --new r173 --stories 1-300 --name NAME
+    python tools/compare.py run --old r173 --new-patch FILE --stories 1-300 --name NAME      only to test this tool: a patch on top of --old, only trader/
 
 --old and --new are a git tag, a commit or `index` (what is staged), never a folder.
-Compared per story, in this order: orders sent, fills, trades with their reason, positions at the end, what the user is told (the lines
+Compared per story, in this order: orders sent, fills, trades with their reason, positions at the end (shares, and the
+average cost in the trader's list), what the user is told (the lines
 with ***), errors. The first of these that differs gives the group; stories in which nothing but the time is different (the same entries in the
-same sequence on the same days) are the last group, "only the time". A story that breaks off is a difference, also if both break off.
+same sequence on the same days) are the last group, "only the time". A story that breaks off is a difference, also if both break off; one whose
+worker process dies breaks off too, and the run goes on with a new worker.
 Everything else in the log (cancels, readings, the journal) is no difference; the summary says in how many stories it differs.
-Results: ../reports/<name>/gen<n>_<stories>/<old>-<new>/summary.txt and .json. What a version did is kept in ../reports/<name>/saved/ under its commit, the
+Results: ../reports/<name>/gen<n>_<stories>/<old>-<new>/summary.txt and .json. <name> is a new folder, or one with results of the same two versions and
+story maker; with anything else in it, it is refused. What a version did is kept in ../reports/stories-saved/ for all names, under its commit, the
 content of its trader/ and the version of the story maker, and used again; 20 stories are played again each time, all of them if both
-versions have the same trader/. It does not run on trading days from 15:30 to 16:05 (13:00 close: 12:30 to 13:05).
+versions have the same trader/. The exit code is 3 if one of these gave another log. It does not run on trading days from 15:30 to 16:05 (13:00 close: 12:30 to 13:05).
 """
 import _thread
 import argparse
@@ -19,7 +23,6 @@ import datetime as dt
 import hashlib
 import inspect
 import json
-import multiprocessing
 import os
 import re
 import subprocess
@@ -33,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import stories                             # noqa: E402
 
 REPORTS = stories.REPO.parent / "reports"
+SAVED = REPORTS / "stories-saved"
 REPEAT = 20                                # this many stories of each version are played again in every run
 LONGEST = 300                              # real seconds for one story (usual: 2 to 6); then it is broken off
 STOP_BEFORE = dt.timedelta(minutes=2)
@@ -80,10 +84,14 @@ def _reason(e):
     return re.sub(r"[A-Za-z]:[\\/]\S+", "<path>", f"{type(e).__name__}: {e}")[:200]
 
 
+def _nothing(n, why):
+    return {"n": n, "log": [], "hits": {}, "account": {}, "book": {}, "rest": {}, "hash": "", "broke": why}
+
+
 def _play(n):
     """One story. Returns what is compared and shown, and a fingerprint of the whole log."""
     if _WRONG:
-        return {"n": n, "log": [], "hits": {}, "account": {}, "book": {}, "rest": {}, "hash": "", "broke": _WRONG}
+        return _nothing(n, _WRONG)
     import stories_world
     broke, late, w = None, False, None
     alarm = threading.Timer(LONGEST, _thread.interrupt_main)
@@ -153,7 +161,7 @@ class Version:
         try:
             if self.index:
                 os.environ["GIT_INDEX_FILE"] = str(self.index)
-            return stories.Pool(self.ref, stories.default_procs(), _begin)
+            return stories.Pool(self.ref, stories.default_procs(), _begin, _play, LONGEST + 60)
         finally:
             if self.index:
                 os.environ.pop("GIT_INDEX_FILE")
@@ -194,19 +202,18 @@ class Version:
 
 def _work(pool, nums, text):
     """The stories in any order; ends the run before the last half hour of a trading day."""
-    it, done, t0 = pool.pool.imap_unordered(_play, nums, chunksize=1), 0, stories.now_real()
-    while done < len(nums):
+    done, t0 = 0, stories.now_real()
+    for got in pool.run(nums):
         if must_stop():
             raise SystemExit(f"stopped: the last half hour of the trading day begins. {done} of {len(nums)} stories of this part are done; "
                              "what is saved stays, the same command goes on from there")
-        try:
-            r = it.next(timeout=5)
-        except multiprocessing.TimeoutError:
+        if got is None:
             continue
+        n, r, died = got
         done += 1
         if done % 100 == 0:
             print(f"  {text}{done} of {len(nums)}, {stories.now_real() - t0:.0f} s", flush=True)
-        yield r
+        yield {**_nothing(n, died), "late": True} if died else r
 
 
 # ---------------------------------------------------------------------------------------------------------------- what is different
@@ -227,8 +234,8 @@ def entries(r):
             x = "message" if k == "told" else "error", (e["text"],), {}, ""
         if x:
             out[x[0]].append({"t": e["t"], "key": x[1], "num": x[2], "why": x[3]})
-    for where, have in (("in the account", r["account"]), ("in the trader's list", {s: p["qty"] for s, p in r["book"].items()})):
-        out[KINDS[3]] += [{"t": 0, "key": (where, s), "num": {"shares": q}, "why": ""} for s, q in sorted(have.items())]
+    out[KINDS[3]] = [{"t": 0, "key": ("in the account", s), "num": {"shares": q}, "why": ""} for s, q in sorted(r["account"].items())] + \
+                    [{"t": 0, "key": ("in the trader's list", s), "num": {"shares": p["qty"], "average cost": p.get("entry")}, "why": ""} for s, p in sorted(r["book"].items())]
     return out
 
 
@@ -313,6 +320,14 @@ def side_by_side(old, new, wide=100, before=3, after=9):
 
 
 # ---------------------------------------------------------------------------------------------------------------- run
+def other_results(base, made_by, old, new):
+    """Refuses a folder that holds anything but results of these two versions and this story maker."""
+    for f in base.iterdir() if base.exists() else ():
+        found = [json.loads(x.read_text(encoding="utf-8")) for x in f.glob("*/summary.json")] if f.is_dir() and re.match(r"gen\d+_", f.name) else []
+        if not found or any((s["maker"], s.get("trader")) != (made_by, [old.trader, new.trader]) for s in found):
+            raise SystemExit(f"refused: {base} already has something else in it: {f.name}. Take another --name")
+
+
 def run(a):
     if must_stop():
         raise SystemExit("refused: on trading days not from 15:30 to 16:05 (13:00 close: 12:30 to 13:05), nor just before")
@@ -321,10 +336,13 @@ def run(a):
     base = stories.out_folder(str(REPORTS / a.name), "")
     if REPORTS.resolve() not in base.parents:
         raise SystemExit("refused: --name is the name of a folder in ../reports")
+    if base == SAVED or SAVED in base.parents:
+        raise SystemExit(f"refused: {SAVED.name} keeps what the versions did, no results")
     with tempfile.TemporaryDirectory(prefix="stories_index_") as tmp:
         old = Version(a.old, Path(tmp))
         new = Version(a.old, Path(tmp), a.new_patch) if a.new_patch else Version(a.new, Path(tmp))
-        saved, twin = base / "saved" / maker(), old.trader == new.trader
+        saved, twin = SAVED / maker(), old.trader == new.trader
+        other_results(base, saved.name, old, new)
         odd = {"old": old.play(nums, saved, whole_again=twin)}
         if twin:                                       # the same code: the second playing is the other side
             new.results, new.file, new.used = old.again, old.file, 0
@@ -345,7 +363,7 @@ def run(a):
     trades = lambda v: sum(any(e["k"] == "fill" for e in v.results[n]["log"]) for n in nums)
     closed = lambda v: sum(any(e["k"] == "trade" for e in v.results[n]["log"]) for n in nums)
     hits = lambda v, k: [sum(v.results[n]["hits"].get(k, 0) for n in nums), sum(k in v.results[n]["hits"] for n in nums)]
-    s = {"old": [old.name, old.commit, old.file, old.used], "new": [new.name, new.commit, new.file, new.used], "same_code": twin, "maker": saved.name, "stories": len(nums),
+    s = {"old": [old.name, old.commit, old.file, old.used], "new": [new.name, new.commit, new.file, new.used], "same_code": twin, "trader": [old.trader, new.trader], "maker": saved.name, "stories": len(nums),
          "numbers": a.stories, "with_fills": [trades(old), trades(new)], "with_closed_trades": [closed(old), closed(new)], "orders": [sum(e["k"] == "send" for n in nums for e in v.results[n]["log"]) for v in (old, new)],
          "played_again": len(old.again), "played_again_differently": odd, "same": len(nums) - different, "different": different, "only_time": len(groups.get(ONLY_TIME, ())), "near": near, "seconds": round(stories.now_real() - t0),
          "also_different": dict(also), "same_but_rest_of_log_differs": dict(same_rest),
@@ -363,7 +381,7 @@ def run(a):
     print(text.split("\nTrouble that")[0])
     print("\n".join(f"  {g['count']:4}  {g['group']}" for g in s["groups"]))
     print(f"written: {out / 'summary.txt'}")
-    return 1 if any(odd.values()) else 0
+    return 3 if any(odd.values()) else 0
 
 
 def as_text(s):
@@ -397,7 +415,7 @@ def main():
     which.add_argument("--new", help="git tag, commit or index")
     which.add_argument("--new-patch", help="only to test this tool: a patch file on top of --old")
     r.add_argument("--stories", required=True, help="1-300 or 7,23")
-    r.add_argument("--name", default="compare", help="folder in ../reports")
+    r.add_argument("--name", required=True, help="new folder in ../reports, such as gate2/try1")
     sys.exit(run(p.parse_args()))
 
 

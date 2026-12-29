@@ -20,12 +20,17 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - **Drafts:** CLAUDE.md, RULES.md and `.claude/agents/*.md` change only as whole files in `../reports/<build>/draft/`, under their repo path. The scripts use them
   in place of the repo's files.
   A text-only build has no drafts: the files are changed in the clone, staged, and the user approves the protected ones in the lock.
-- `gate.py`: suite on old and new code, 16 replays, records check; a removed or changed old check needs a reason in `checks.json`. `gate.py suite`: only the suite, in any copy.
+- `gate.py`: first the report folder must be complete: files named in `task.md` (or `not_needed.json` with the reason), records of moved CHANGELOG entries, `opened-files.md`. Then the suite: old
+  and new code, each with old and new tests; 16 replays; records check. It measures bug or guard. An old check may only go if it is named (`replaces` in `cases.json`, or `checks.json`) and
+  fails on the new code or isn't reached; changed test code needs a reason in `checks.json`. If `trader/` changes: 300, then 5,000 stories with `compare.py`, about 2 hours, not from 15:30 to
+  16:05. No rule changed and no bug: any difference is a problem. Else every group needs the rule or case, the number of stories and the user's yes in `differences.json`.
+  `gate.py suite`: only the suite, in any copy.
 - `audit.py`: after a gate PASS the audit (PASS, FAIL, or NOT FINISHED, which blocks nothing); after a gate FAIL a short check (`check.md`).
 - `release.py dev`: a build without drafts, after both PASSes. `release.py main`, only the user, on dev or on a build branch: shows the changed
-  sentences, one yes, approves them, releases, restarts if `trader/` changed.
+  sentences, asks for `yes rNN` (trading changes, restart) or `yes` (trading stays), approves them, releases, restarts if `trader/` changed.
 - `folder.py` runs by itself: it keeps the six agents in `../reports/<job>/<agent>/`; the message to one is only that path, or "task.md has changed, read it again.", and only in the mode default or accept edits (Shift+Tab), never auto. What it allows needs no yes from the user.
-- `compare.py run --old r171 --new r173 --stories 1-300`: both versions play the same made-up stories, the differences in groups, no verdict; not in the gate, not from 15:30 to 16:05 (13:00 close: 12:30 to 13:05). Results: `../reports/compare`.
+- `compare.py run --old r171 --new r173 --stories 1-300 --name NEW-FOLDER`: both versions play the same made-up stories, the differences in groups, no verdict; not from 15:30 to 16:05
+  (13:00 close: 12:30 to 13:05). Results: `../reports/<name>`; what a version did is kept in `../reports/stories-saved`.
 - `keep.py`: cost file, backup. `records.py`: records. What the scripts can't catch: `fact-034`, `fact-035`.
 - Since, Research, Code, Test and Check of each rule are only in the agents' own RULES.md now, the originals: `../reports/agent-folders/make.py` must not run again.
 
