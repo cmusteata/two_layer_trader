@@ -4,7 +4,8 @@ A new session reads this file first, all of it. LIVE trading system, real money.
 Then CLAUDE.md (how we work), .claude/BUILD.md (the way of every change; before a build or an agent), RULES.md only for the rule IDs you need (16 KB), and `../PLAN.md` (private: what is next, the user's decisions).
 IDs such as `ev-061` are records, private, in `../records`: `python tools/records.py show ev-061`. More under "How to find the rest".
 
-## Current state (2026-12-29)
+## Current state (2026-12-30)
+- **r174 is built, not live yet**: every share in the account belongs to the trader (X9, S5 gone); the user decides after the gate and the audit.
 - **r173 is live since 2026-12-27** (O6, X10: one order rule, one share rule). r168 to r171: smaller code, no rule changes. r172 was given up (`../reports/rules1/state/`).
 - Agents: `analyst` (checks a new rule, writes the cases), `reconciler` (a day against the rules), `quant` (studies).
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
@@ -36,8 +37,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - **Sell-off** (`selloff.py`): list and betas from 8:00 (E2; E3: only stocks that trade 24 hours). SPY at -1% or lower from 15:50 (E1): the 5 highest betas of the
   20 biggest losers (E4), no buy order from 15:57:00 on (E6). Sold on day 5, or day 10 if SPY is under its level at the buy (X1, X2), on a SPY +3% day (X3), or at -20% (X4). Missed sale: X11.
 - **Gap-down** (`gapdown.py`, on hold): G1 to G5, X6, X7; handover X5. **P31 must be fixed before the hold is lifted.**
-- Size: 1/23 of the account (S1 to S4); ceilings L4; room for a new pick L5. Breakers: B1 to B3. Shares bought by hand: X9, X10; the user does not trade by hand in
-  this account (2026-12-23).
+- Size: 1/23 of the account (S1 to S4); ceilings L4; room for a new pick L5. Breakers: B1 to B3. Every share in the account belongs to the trader: X9, X10 (user, 2026-12-30).
 - Regular hours only (H1). Evidence: `old-014`, `ev-002`.
 - A new setup: evidence first, then module, registry (`setups.SETUPS`, `MAX_OPEN`) and self-tests; the number of slots is chosen again (`fact-021`).
 - Exchange calendar (`common.py`) ends with 2027 (`fact-006`).
@@ -56,7 +56,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 7. Gap-down comes back only when its rolling 6 months are positive (12-22: negative), P31 is fixed and the user decides. Re-run monthly. `ev-060`
 8. After each SPY +3% day: note its driver (by hand, in the user's own list); look at X3 again after 10 NEW rallies with a noted driver. Due: 2026-12-17 (+3.3%). `ev-065`
 9. For the user to decide: option D (slots), pattern-day-trader status. `ev-066`
-10. Problems P23, P24, P31, P33: PROBLEMS.md; P35, P36: `chg-059`.
+10. Problems P24, P31, P33, P40 to P46: PROBLEMS.md; P35, P36: `chg-059`.
 ## How to find the rest
 - `python tools/records.py find "rate limit"`: quotes = the phrase, else each word alone; 20 hits at most; `find stop "group: evidence"` searches one group. No hit: other
   words. Groups: `chg-` builds and decisions, `ev-` research, `fact-` how things work, `old-` rules no longer used.

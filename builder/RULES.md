@@ -6,11 +6,10 @@ What a rule is, only the global RULES.md says.
 
 | ID | Code |
 |---|---|
-| S1 | `setups.SLOTS`, `learnmode._setup_want` |
+| S1 | `setups.SLOTS`, `learnmode._setup_want`, `_trading_equity` (the whole account) |
 | S2 | `setups.pick_qty` |
 | S3 | `learnmode._buy_now` |
-| S4 | `learnmode._setup_want` (`slot_lock`) |
-| S5 | `learnmode._trading_equity` |
+| S4 | `learnmode._setup_want` (`slot_lock`), set in `_buy_checked`, `selloff._buy_picks`; cleared also in `_adopt`, `_slot_not_bought` |
 | S6 | `robinhood._read_account`, `_settle`, `account_ok`, `learnmode._account_ready` |
 | S7 | `robinhood.cash_figure`, `_read_account`, `cash`, `account_ok`, `learnmode._setup_want`, `_buy_now` |
 | L1 | `gapdown.N_PICKS`, `selloff.N_PICKS` |
@@ -61,13 +60,13 @@ What a rule is, only the global RULES.md says.
 | X1 | `selloff.exit_reason`, `days_held` |
 | X2 | `selloff.extend`, `exit_reason`, `setups._SellOff.exit`, `shadowhold.replay` |
 | X3 | `selloff.exit_reason`, `setups._SellOff.exit`, `shadowhold.replay` |
-| X4 | `selloff.STOP_PCT` |
+| X4 | `selloff.STOP_PCT`, `stop_px`, `stopped` |
 | X5 | `selloff.run` |
 | X6 | `gapdown.exit_reason`, `SELL_HM` |
 | X7 | `gapdown.EMERG_PCT` |
 | X8 | `learnmode.friday_rule`, `tick` |
-| X9 | `setups._Manual`, `learnmode.tick` |
-| X10 | `learnmode._sync_manual`, `ADOPT_AFTER_SELL_S` |
+| X9 | `learnmode._adopt`, `tick` |
+| X10 | `learnmode._sync_position`, `ADOPT_AFTER_SELL_S` |
 | X11 | `learnmode._sell` (`sale_due`, `sale_try`), `_missed_sales`, `setups._SellOff.exit` |
 | X12 | `learnmode._sell`, `tick` |
 
@@ -75,23 +74,23 @@ What a rule is, only the global RULES.md says.
 
 | ID | Code |
 |---|---|
-| B1 | `learnmode._guard_ok` |
+| B1 | `learnmode._guard_ok`, `_trading_equity` |
 | B2 | `learnmode._guard_ok` |
 | B3 | `learnmode.GUARD_CONFIRM_S` |
 | B5 | `money.py`, `learnmode._guard_ok`, `__main__.cmd_report` |
 | B6 | `learnmode` |
 | H1 | `selloff.run`, `learnmode._gapdown` |
-| H2 | `setups._SellOff.exit`, `_Manual.exit` |
+| H2 | `setups._SellOff.exit` |
 | H3 | `common.HOLIDAYS`, `EARLY_CLOSE`, `close_clock` |
 
 ## For the next builder: orders, shares, state file (O5, O6, O9, X10; before r173: `chg-handoff-1226`, `chg-r164-2`)
 - Every order: `_new_order`, `_save`, `_send`. A buy's position is saved before the order goes out and taken back if it was refused.
 - No answer: `unsure` (in the position, or in `selling`). `_orders_open` then stops every buy. `_find` asks `robinhood.find_order`: by number, else by stock, side,
   shares, limit and 60 seconds. Not in the list 20 seconds after the error: nonexistent, like a refusal; its shares are there: a pick.
-- A late order after that is no longer followed (user, r173): its shares become shares of no setup (X9), an open one ends with its day.
+- A late order after that is no longer followed (user, r173): its shares become a sell-off position, bought that day (X9), an open one ends with its day.
 - `_sell` sends nothing while a buy of that stock is open or unanswered: the buy is cancelled first (`_start_cancel`, `_cancel_buys`, `_buy_ended`).
 - Order states: only `robinhood.OPEN_ORDER` and `ENDED_ORDER`. A state in neither: not ended, and no buys.
-- `_sync_manual`: Robinhood's number and cost (X10); 10 minutes after an own fill the order counts (`ADOPT_AFTER_SELL_S`). A split: same total cost, other number.
+- `_sync_position`: Robinhood's number and cost (X10); 10 minutes after an own fill the order counts (`ADOPT_AFTER_SELL_S`). A split: same total cost, other number.
 - `missing`, `missing_at`: new readings without the shares (`_gone`, X12); read positions there by `_read_positions`, for a sale without an answer also by `_shares_now`.
 - O2: `_watch_buys` looks up an answered buy without shares. E6: `_buy_too_late` before each order, `selloff._buying_over` ends the day. State `so`: `spy_day`, `waiting`.
 - State file: only `_load_state`, `_save`, `_write_whole`. `learn_state.copy.json` is the copy, `*.unreadable-*.json` were set aside.

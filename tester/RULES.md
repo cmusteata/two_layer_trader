@@ -8,12 +8,11 @@ What a rule is, only the global RULES.md says.
 
 | ID | Test |
 |---|---|
-| S1 | "(r107) equal dollars per pick" |
+| S1 | "(r107) equal dollars per pick", `r174_tests` "(r174)" checks C1, C2 |
 | S2 | "(r107) pick size", "rounded down but an exact fit is kept" |
 | S3 | "low cash: buys only what the cash covers" |
 | S4 | "(r122) while sell-off positions are open" |
-| S5 | "(r112) pick size ignores manual" |
-| S6 | `r157_tests` "(S6...)" |
+| S6 | `r157_tests` "(S6...)", "(r174) [C3]" |
 | S7 | `r162_tests` "(r162, S7...)" |
 | L1 | "(r110) nothing bought before 9:30", "same day: gap-down buys at 9:35" |
 | L2 | "(example L2)" |
@@ -53,7 +52,7 @@ What a rule is, only the global RULES.md says.
 | O3 | "(r107) partial fill of a setup buy", "(r166)" checks C1 to C7, C14, C15 |
 | O4 | "(r141)" checks, "(r166)" check C16 |
 | O5 | "sell limit (r132)" |
-| O9 | `r164_tests` |
+| O9 | `r164_tests`, "(r174)" checks C4, C5 |
 | O10 | `r165_tests` |
 
 ## Exits and stops
@@ -67,8 +66,8 @@ What a rule is, only the global RULES.md says.
 | X5 | "same day: gap-down buys at 9:35", "early close (11-27)" |
 | X6 | "exit: held to 15:55", "held through a -7% dip", "(r159, X6, P5)" |
 | X7 | "exit: held to 15:55", "held through a -7% dip" |
-| X8 | "Friday flatten (15:50 and 19:45)", "weekend rule on the last trading day", "(X6/X8)" |
-| X9 | `manual_tests` |
+| X8 | "Friday flatten (15:50 and 19:45)", "weekend rule on the last trading day", "(X6/X8)", "(r174) [C6]" |
+| X9 | `manual_tests`, `r174_tests` |
 | X10 | "shares added by hand to a sell-off position", `r173_tests` |
 | X11 | `r164_tests` |
 | X12 | `r165_tests` |
@@ -77,11 +76,11 @@ What a rule is, only the global RULES.md says.
 
 | ID | Test |
 |---|---|
-| B1 | "day breaker" |
+| B1 | "day breaker", "(r174) [C8]" |
 | B2 | "peak breaker", "(B2)" |
 | B3 | "account guard: one low reading only pauses buys" |
 | B5 | `r163_tests` "(r163) [C1]" to "[C43]" |
 | B6 | `r165_tests` |
 | H1 | "SPY only -0.3%: no buys", "held through after hours" |
-| H2 | "held through after hours", "under the stop: not sold after hours" |
+| H2 | "held through after hours", "under the stop: not sold after hours", "(r174) [C9]" |
 | H3 | `calendar_tests` |

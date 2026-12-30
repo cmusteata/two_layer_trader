@@ -3,7 +3,7 @@ What a rule is, only the global RULES.md says.
 - **Since:** first version with the rule. Records older than that are still compared, and marked "older than the rule".
 - Lists = `data/live/lists.jsonl` (since r160): the names in the 8:00 lists and the full loser ranking, one JSON per line.
 - Journal = `data/live/journal.jsonl` (UTC). All times below are New York time. On a 13:00 close, times tied to the
-  close are 3 hours earlier (15:50 -> 12:50). "Trading account" = the account without manual positions.
+  close are 3 hours earlier (15:50 -> 12:50).
 
 ## Size and position limits
 
@@ -13,7 +13,6 @@ What a rule is, only the global RULES.md says.
 | S2 | r107 | For EVERY buy order, sent or failed: expected = floor(slot / price), min 1. The order shows `limit`, up to 0.6% above the price used, and the slot in whole dollars: try price from limit/1.006 to limit and slot +-0.50. If `qty` fits none of these, it is a mismatch |
 | S3 | r107 | `buy_skipped_cash`; a smaller `qty` than S2 needs a cash reason: the order's `cash` (since r160) |
 | S4 | r122, r159 | "held at $..." in `size`; in one episode the slot is never above that of the first buy |
-| S5 | r112 | Only by comparing slot x 23 with the account less manual positions |
 | S6 | r157, r173 | `account_wait` (waiting), `account_unsettled` (30 seconds passed). The slot in `size` is the same for all picks of one signal unless prices moved the account |
 | S7 | r162 | `account_unknown`; no buy order while it lasts. A buy of 1 share where S2 gives more is a mismatch |
 | L1 | r99 / r101 | Count the day's filled or resting buys per setup |
@@ -63,13 +62,13 @@ What a rule is, only the global RULES.md says.
 |---|---|---|
 | X1 | r101 | For every open sell-off position count the trading days from `at` / the buy order; sold on day 5 unless X2 or X3 |
 | X2 | r121, r156 | "held N trading days" in the sale's `why`: only 5 or 10 (6-9 only when the trader was off at the day-5 close). Position `so_extended` holds the decision; position `spy_entry` against SPY at 15:50 on day 5 |
-| X3 | r137 | SPY's day change at 15:50 >= +3%: all sell-off positions sold with "rally:" |
+| X3 | r137 | SPY's day change at 15:50 >= +3%: all sell-off positions bought before that day sold with "rally:" |
 | X4 | r104 | "stop:" sales: price against entry x 0.80. A position under it without a sale |
 | X5 | r109, r145 | On a day with both signals compare the lists; `handover` |
 | X6 | r99 | Time of the sell order |
 | X7 | r99 | "emergency stop:" sales: price against entry x 0.90 |
 | X8 | r68, r101 | "Friday close" sales on the last trading day before a break |
-| X9 | r111, r164 | `learn_adopt`; no sale except "stop:" |
+| X9 | r174 | `learn_adopt` (`qty`, `avg_cost`, `stop` = `avg_cost` x 0.80, empty without a cost, `note`) for 1 share or more of a stock no setup holds; in the trade record `kind` "adopted", `ekind` "selloff". Bought on the day of `learn_adopt`, then sold like every sell-off position (X1 to X4, L5) |
 | X10 | r90, r173 | `position_changed`, `stock_split`: new quantity and cost; no `learn_adopt` within 10 minutes of a sale of the same stock |
 | X11 | r164 | `sale_missed`, then the sale at 15:50 (from 9:30 for a stop) on the next trading day |
 | X12 | r165 | `sell_skipped`, then a sale or `TRADE closed` |

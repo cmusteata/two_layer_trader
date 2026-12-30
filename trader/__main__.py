@@ -737,10 +737,11 @@ def _playbook_banner(cfg, eq):
     """(r115) Feed header in playbook mode: only the rules that trade now."""
     from . import setups as SU, learnmode as LM
     print(f"Account ${eq:,.2f}" if eq else "Account value: not read yet")
-    print(f"Live buys (regular hours only), each 1/{SU.slots(cfg)} of the trading account, whole shares rounded down, "
+    print(f"Live buys (regular hours only), each 1/{SU.slots(cfg)} of the account, whole shares rounded down, "
           f"at least 1:")
     print(setup_lines())
-    print("Stops: gap-down -10% (sold at 15:55 anyway); sell-off and manual/transferred positions -20% of the average cost.")
+    print("Stops: gap-down -10% (sold at 15:55 anyway); sell-off -20% of the average cost.")
+    print("Shares in the account that no setup bought (1 or more) are sell-off positions, bought the day the trader first sees them.")
     print(f"Crash breakers: no setup buys after -{LM.GUARD_DAY_PCT:.0f}% in a day, or {LM.GUARD_PEAK_PCT:.0f}% under the "
           "peak (until `python -m trader resume`). Stops and exits always run.")
 
@@ -769,8 +770,9 @@ def _run(cfg, live):
             _heartbeat(stage="waiting for the broker (rate limit)")
             time.sleep(20)
     scale_limits(cfg, eq)
-    if live and eq is None:
-        cfg["limits_unknown"] = True                    # (r162, RULES.md S7) set at the first good reading, before any setup buy
+    if live and (eq is None or any(not p_.avg_cost for p_ in broker.positions().values())):
+        # (r162, RULES.md S7) set at the first good reading, before any setup buy; shares without an average cost need a price first
+        cfg["limits_unknown"] = True
     _heartbeat(stage="ready")
     log("startup", step="ready; entering the trading loop")
     if live:

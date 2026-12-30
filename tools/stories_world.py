@@ -994,7 +994,7 @@ class World:
             ps = json.loads(self.state_on_disk())["positions"]
         except (ValueError, KeyError):
             return
-        book = {s: {"setup": "selloff" if p.get("ekind") == "selloff" else "manual", "qty": float(p.get("qty") or 0), "entry": p.get("entry")}
+        book = {s: {"setup": p.get("ekind"), "qty": float(p.get("qty") or 0), "entry": p.get("entry")}
                 for s, p in sorted(ps.items()) if p.get("filled", True)}
         if book != self.book:
             self.book = book

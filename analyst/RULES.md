@@ -8,7 +8,6 @@ What a rule is, only the global RULES.md says.
 | S2 | - | - |
 | S3 | - | - |
 | S4 | X5 | - |
-| S5 | - | - |
 | S6 | - | - |
 | S7 | L4 | - |
 | L1 | - | - |

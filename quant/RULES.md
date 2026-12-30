@@ -13,7 +13,6 @@ What a rule is, only the global RULES.md says.
 | S2 | `rv/size_expensive.py`, `rv/size_cap.py` |
 | S3 | `rv/size_expensive.py` (same cut) |
 | S4 | `rv/p4_run.py`, `rv/p4_extra.py` |
-| S5 | none needed |
 | S6 | none needed |
 | S7 | none needed |
 | L1 | `rv/gd_retest.py`, `rv/so_npicks.py` |

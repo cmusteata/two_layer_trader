@@ -1,7 +1,7 @@
 """The trader's loop, orders, exits and records.
 
 - Each loop (`LearnTrader.tick`): read the account, look up lost orders, exits and stops, then the buys.
-- Only the setups buy (setups.py); each position is sold by its own setup's rule, shares bought by hand by the 20% stop.
+- Only the setups buy (setups.py); each position is sold by its own setup's rule. Shares no setup holds become sell-off positions (X9).
 """
 from __future__ import annotations
 
@@ -200,8 +200,8 @@ class LearnTrader:
         self.state.setdefault("tell", []).append(
             f"THE RECORD OF THE POSITIONS (learn_state.json) WAS {what.upper()}: " + (
                 "its copy is used, all exits and stops go on" if copy_ else
-                "its copy cannot be used either. The exits by day (day 5, rally) of the shares in the account are LOST: they are kept as "
-                "manual shares with the 20% stop. Decide yourself when to sell them") + ". No setup buys for the rest of today")
+                "its copy cannot be used either. The shares in the account become sell-off positions bought today: their days COUNT FROM "
+                "TODAY") + ". No setup buys for the rest of today")
         log("state_unreadable", state=what, copy="good" if copy_ else "missing" if copy_ is None else "unreadable",
             positions=sorted(self.state["positions"]), effect="no setup buys for the rest of the day; exits and stops go on")
         if copy_ is False:
@@ -462,6 +462,7 @@ class LearnTrader:
                 p["spy_entry"] = self._spy_at_buy      # (r121) for the extended hold
             if not lock_was and getattr(self, "_slot", None):
                 self.state["slot_lock"] = self._slot   # (r159, RULES.md S4) locked at the first pick of a signal, not the second
+                p["slot_first"] = True
             bought_ = self.state.setdefault("so", {}).setdefault("bought", [])
             bought_ = bought_ if sym not in bought_ else None
         self.state["positions"][sym] = p
@@ -633,6 +634,7 @@ class LearnTrader:
                 log("buy_cancelled", ticker=sym, order=p.get("buy_order"), filled=st["filled"], effect="what arrived stays a pick")
         else:
             self.state["positions"].pop(sym, None)
+            self._slot_not_bought(p)
             for k_ in () if keeps else ("gd",) if again else ("so", "gd"):
                 b_ = (self.state.get(k_) or {}).get("bought") or []
                 if sym in b_:
@@ -662,7 +664,7 @@ class LearnTrader:
                     self._trouble(sym, e)
 
     def _look_up_buy(self, sym, p, there: bool) -> None:
-        """Listed: a pick like any other. Ended with nothing filled: not bought, shares there are not its own (X9). Not listed
+        """Listed: a pick like any other. Ended with nothing filled: not bought, shares there follow X9. Not listed
         UNSURE_ABSENT_S after the error, or its day is over: shares there are a pick with its exits, without shares it was not bought."""
         if there:
             p["filled"] = True                         # a pick with its exits; the number is still needed to cancel an unfilled rest
@@ -698,11 +700,23 @@ class LearnTrader:
         self._tell_unsure(u, sym, "buy", u.get("qty") or p.get("qty"))
         self._save()
 
+    def _slot_not_bought(self, p) -> None:
+        """(r174, RULES.md S4) The pick that started the limit was not bought after all: another pick bought since keeps the limit,
+        without one it is gone. Shares taken over (X9) do not keep it."""
+        if p.get("slot_first"):
+            other = next((x for x in self.state["positions"].values()
+                          if x.get("ekind") == SO.EKIND and x.get("kind") != "adopted"), None)
+            if other:
+                other["slot_first"] = True
+            else:
+                self.state.pop("slot_lock", None)
+
     def _not_bought(self, sym, res, age) -> None:
         """The place is free again, but not during `close` (O10): that must not cause a new buy."""
         from .common import CLOSE_FILE
         closing = CLOSE_FILE.exists()
-        self.state["positions"].pop(sym, None)
+        p = self.state["positions"].pop(sym, {})
+        self._slot_not_bought(p)
         for k_ in () if closing else ("so", "gd"):
             b_ = (self.state.get(k_) or {}).get("bought") or []
             if sym in b_:
@@ -902,15 +916,15 @@ class LearnTrader:
             self._save()
 
     def _trading_equity(self) -> float | None:
-        """Account value without manual/transferred positions (r112/r114)."""
+        """The value of the whole account (RULES.md S1, B1). None: not known, also with shares that have neither a price nor an
+        average cost now: they would count as $0, a false loss for the breakers."""
+        px_ = getattr(self, "_px", {}) or {}
         try:
-            eq_ = float(self.broker.equity(getattr(self, "_px", {}) or {}))
+            if any(not p_.avg_cost and not px_.get(s_) for s_, p_ in self.broker.positions().items()):
+                return None
+            return max(0.0, float(self.broker.equity(px_)))
         except Exception:
             return None
-        px_ = getattr(self, "_px", {}) or {}
-        man_ = sum(float(p_.get("qty") or 0) * float(px_.get(s_) or p_.get("entry") or 0)
-                   for s_, p_ in self.state["positions"].items() if p_.get("ekind") == SU.MANUAL.EKIND)
-        return max(0.0, eq_ - man_)
 
     def _account_ready(self) -> bool:
         """(r157, RULES.md S6) After an order: no buy, no guard decision and no new peak until cash and positions show it."""
@@ -973,17 +987,17 @@ class LearnTrader:
     def _setup_want(self, px) -> tuple[int, str]:
         """(r107) Shares for one setup pick: account / slots in whole shares, at least 1."""
         n_sl = SU.slots(self.cfg)
-        # (r112) shares bought by hand or transferred in are not trading capital: a transferred holding must not
-        # make every pick bigger while the cash stays the same
         eq_ = self._trading_equity()
         if eq_ is None:
             raise AccountUnknown("account value not readable")      # (r162, RULES.md S7) it counted as $0: 1 share
         slot = eq_ / n_sl
         # (r122, user 11-20) While sell-off positions are open (a multi-day sell-off), the pick size never grows:
         # it is locked at the slot of the first pick of the episode (deposits or gains do not raise it; a falling
-        # account still lowers it). The lock is cleared once no sell-off position is open.
+        # account still lowers it). The lock is cleared once no sell-off position is open. A pick bought (`_buy_checked`)
+        # or handed over (`selloff._buy_picks`) sets it; a pick open without a saved lock starts it here, at the slot of now.
+        # Shares taken over (X9) alone never start it.
         from . import selloff as _SO
-        so_open = any(p_.get("ekind") == _SO.EKIND for p_ in self.state["positions"].values())
+        so_open = [p_ for p_ in self.state["positions"].values() if p_.get("ekind") == _SO.EKIND]
         lock = self.state.get("slot_lock")
         note = ""
         if not so_open:
@@ -992,7 +1006,7 @@ class LearnTrader:
             if slot > lock:
                 note = f", held at ${lock:,.0f} during the sell-off"
             slot = min(slot, lock)
-        else:
+        elif any(p_.get("kind") != "adopted" for p_ in so_open):
             self.state["slot_lock"] = slot
         self._slot = slot
         want = SU.pick_qty(px, slot * n_sl, n_sl)
@@ -1017,7 +1031,7 @@ class LearnTrader:
             if _SO.days_held(p_.get("at") or 0, today) != _SO.HOLD_DAYS - 1:
                 continue
             q_ = px_now.get(s_)
-            if not q_ or q_ <= p_["entry"]:
+            if not q_ or not p_["entry"] or q_ <= p_["entry"]:      # no average cost: a profit is not known
                 continue
             cands.append((q_ / p_["entry"] - 1, s_, q_))
         freed, sold = 0.0, []
@@ -1089,6 +1103,7 @@ class LearnTrader:
             self._save()
             return False
         self.state["positions"].pop(sym, None)
+        self._slot_not_bought(p)
         log("buy_unfilled", ticker=sym, cancelled=ok, setup=p.get("ekind"), limit=p.get("entry"), why=why)
         self._save()
         return True
@@ -1152,9 +1167,10 @@ class LearnTrader:
         self._look_up_orders(positions)
         self._cancel_buys(positions, closing)
         self._watch_buys(positions)
-        # adopt shares in the account that the trader isn't tracking (e.g. bought before a restart)
+        # (RULES.md X9) shares no setup holds: not tracked yet, or saved by an older version under a kind that no setup has
         for sym, pos in positions.items():
-            if sym not in self.state["positions"] and pos.qty >= 1 \
+            p = self.state["positions"].get(sym)
+            if (p is None or (p.get("ekind") not in SU.BY_EKIND and not p.get("selling"))) and pos.qty >= 1 \
                     and self.clock() - (self.state.get("cooldown") or {}).get(sym, -1e18) >= ADOPT_AFTER_SELL_S:
                 self._adopt(sym, pos)                  # (r149) not just sold by the trader: the account list lags the fill
         self._check_pending_sells(positions)
@@ -1164,12 +1180,6 @@ class LearnTrader:
             except Exception as e:
                 self._trouble("account", e)
         self._missed_sales()
-        if self.clock() - getattr(self, "_guard_at", 0) >= 300:
-            self._guard_at = self.clock()             # (r114) day start / peak tracked all day, not only at buys
-            try:
-                self._guard_ok()
-            except Exception as e:
-                log("guard_error", error=repr(e)[:120])
         # a position missing from the account: still filling (wait up to 10 min), or sold outside
         for sym, p in list(self.state["positions"].items()):
             if p.get("selling") or (p.get("unsure") and sym not in positions):
@@ -1208,7 +1218,7 @@ class LearnTrader:
                     part = p.get("part_sold") or {"at": -1e18, "qty": 0}
                     if not (p["qty"] < positions[sym].qty <= p["qty"] + part["qty"]
                             and self.clock() - part["at"] < ADOPT_AFTER_SELL_S):      # the account list lags the fill
-                        self._sync_manual(sym, p, positions[sym])
+                        self._sync_position(sym, p, positions[sym])
                 p["filled"] = True
                 if p.get("more") and positions[sym].qty >= p["more"] - 1e-6:
                     p.pop("more")
@@ -1226,7 +1236,16 @@ class LearnTrader:
             fill = self._outside_sale(sym, p)
             self._closed(sym, fill, "changed by Robinhood (all shares gone)" if fill
                          else "no longer in the account (closed outside the trader, or never filled)")
-        self._px = self.broker.quotes(list(dict.fromkeys([*self.state["positions"], "SPY"])))      # ONE request per loop
+        # ONE request per loop; `positions`: also less than 1 share counts in the account (S1)
+        self._px = self.broker.quotes(list(dict.fromkeys([*self.state["positions"], *positions, "SPY"])))
+        if self.clock() - getattr(self, "_guard_at", 0) >= 300:
+            # (r114) day start / peak tracked all day, not only at buys. (r174) After the prices: without them the first check
+            # after a start counts every share at its average cost, a false peak or day's start
+            self._guard_at = self.clock()
+            try:
+                self._guard_ok()
+            except Exception as e:
+                log("guard_error", error=repr(e)[:120])
         if closing and self._close_all(session, positions):
             return                                    # (r118) closing everything: nothing else this loop
         rule = friday_rule(self.et_now())
@@ -1273,15 +1292,17 @@ class LearnTrader:
         return False
 
     def _adopt(self, sym, pos) -> None:
-        """Shares no setup bought: followed from now on."""
-        self.state["positions"][sym] = {"entry": pos.avg_cost, "at": self.clock(), "kind": "adopted", "qty": pos.qty,
+        """(RULES.md X9) Shares no setup holds: a sell-off position from now on, bought today. entry 0: no average cost known, so no
+        stop (X4) and no sale to make room (L5) until Robinhood gives one (X10)."""
+        if not any(p_.get("ekind") == SO.EKIND for p_ in self.state["positions"].values()):
+            self.state.pop("slot_lock", None)          # (S4) the last sell-off position was sold: its limit is over
+        self.state["positions"][sym] = {"entry": pos.avg_cost or 0.0, "at": self.clock(), "kind": "adopted", "qty": pos.qty,
                                         "entry_context": {},      # unused; r170 and older sell nothing without it (rollback)
                                         "id": f"{sym}-{int(self.clock())}", "filled": True,
-                                        # (r111, user) bought by hand or transferred in: kept, with the sell-off stop under the average
-                                        "ekind": SU.MANUAL.EKIND, "policy": SU.MANUAL.POLICY, "cost_confirmed": True}
-        log("learn_adopt", ticker=sym, qty=pos.qty, avg_cost=pos.avg_cost, stop=SU.MANUAL.stop_px(pos.avg_cost),
-            note=f"kept until you sell it; sold only at -{SU.MANUAL.STOP_PCT:.0f}% under the average cost "
-                 f"(regular hours); shares added later move the average and the stop")
+                                        "ekind": SO.EKIND, "policy": SO.POLICY, "cost_confirmed": True}
+        log("learn_adopt", ticker=sym, qty=pos.qty, avg_cost=pos.avg_cost, stop=SO.stop_px(pos.avg_cost),
+            note="a sell-off position, bought today: sold by day (5 or 10), by a rally or by the stop"
+                 + ("" if pos.avg_cost else "; no average cost yet: no stop until Robinhood gives one"))
         self._save()
 
     def _close_all(self, session, positions) -> bool:
@@ -1474,8 +1495,9 @@ class LearnTrader:
         if not px:
             return
         # (r99/r101) setup trades exit by their setup's own rule (gap-down: 15:55 + emergency stop;
-        # sell-off: day 5 or 10, rally exit, -20% stop); a kind no setup knows: the 20% stop of shares by hand (r170)
-        why = SU.BY_EKIND.get(p.get("ekind"), SU.MANUAL).exit(self, p, px, session)
+        # sell-off: day 5 or 10, rally exit, -20% stop); a kind no setup has: a sell-off position from the next loop on (X9, `tick`)
+        su = SU.BY_EKIND.get(p.get("ekind"))
+        why = su.exit(self, p, px, session) if su else None
         if why:
             self._sell(sym, px, why, session)
 
@@ -1615,7 +1637,7 @@ class LearnTrader:
             self._save()
 
     def _outside_sale(self, sym, p) -> float | None:
-        """(r90) Price of a sale made by hand since the trader bought (Robinhood's last filled sell), or None."""
+        """(r90) Price of a sale the trader has no answer for (O6, X12): Robinhood's last filled sell since the position began, or None."""
         f = getattr(self.broker, "last_sell_fill", None)
         if not f:
             return None
@@ -1640,7 +1662,7 @@ class LearnTrader:
             if isinstance(p.get(k_), (int, float)):
                 p[k_] = round_px(p[k_] * f)
 
-    def _sync_manual(self, sym, p, pos) -> None:
+    def _sync_position(self, sym, p, pos) -> None:
         """(r90, r173, RULES.md X10) Robinhood's quantity and average cost count: the trader manages the whole position as it is in
         the account, the stop follows the new cost. Shares that left are recorded as a trade at the real sale price."""
         real_q, real_c = float(pos.qty), float(pos.avg_cost or p["entry"])
@@ -1661,22 +1683,22 @@ class LearnTrader:
         sold = old_q - real_q
         own_ = 0 > sold and real_q <= max(p.get("more") or 0, (self._buy_rec(p).get("qty") or 0) if p.get("buy_cancel") else 0) + 1e-6
         fill = self._outside_sale(sym, p) if sold > 0 else None
-        stop_ = SU.BY_EKIND[p["ekind"]].stop_px(real_c) if hasattr(SU.BY_EKIND.get(p.get("ekind")), "stop_px") else None
+        stop_ = SO.stop_px(real_c) if p.get("ekind") == SO.EKIND else None
         log("position_changed", ticker=sym, change="own order" if own_ else "changed by Robinhood", qty_was=old_q, qty_now=real_q,
             entry_was=p["entry"], entry_now=real_c, stop_now=stop_, price=fill,
             effect="the whole position is managed as it is now: exits sell all shares, the stop uses the new average")
         if fill:
-            self._part_trade(sym, p, sold, fill, "changed by Robinhood (part)", "hand")
+            self._part_trade(sym, p, sold, fill, "changed by Robinhood (part)", "changed")
         p["qty"], p["entry"] = real_q, real_c
         self._save()
 
     def _part_trade(self, sym, p, sold, fill, why, tag) -> None:
-        """A sale of a part of the position: its own trade record, the rest stays managed."""
-        pnl = round((fill - p["entry"]) * sold, 2)
+        """A sale of a part of the position: its own trade record, the rest stays managed. No average cost: profit not known, 0."""
+        pnl = round((fill - p["entry"]) * sold, 2) if p["entry"] else 0.0
         t = {"status": "closed", "ticker": sym, "id": f"{p['id']}-{tag}{int(self.clock())}", "kind": p["kind"],
              "ekind": p.get("ekind"),             # (r148) setup of the position
              "entry": p["entry"], "qty": sold, "exit": fill, "pnl": pnl,
-             "return_pct": round((fill / p["entry"] - 1) * 100, 2), "why": why, "spread_pct": p.get("spread_pct"),
+             "return_pct": round((fill / p["entry"] - 1) * 100, 2) if p["entry"] else 0.0, "why": why, "spread_pct": p.get("spread_pct"),
              "closed": now().isoformat(timespec="minutes")}
         TRADES_FILE.parent.mkdir(parents=True, exist_ok=True)
         with open(TRADES_FILE, "a") as f_:
@@ -1684,17 +1706,19 @@ class LearnTrader:
         log("TRADE closed", ticker=sym, trade=t["id"], qty=sold, entry=p["entry"], exit=fill, pnl=pnl, why=why)
 
     def _closed(self, sym, exit_px, why, sold=None):
-        """The position is over: its trade record. sold: the shares of the trader's own sale; without one all of the position's."""
+        """The position is over: its trade record. sold: the shares of the trader's own sale; without one all of the position's.
+        No average cost: the profit is not known, recorded as 0."""
         p = self.state["positions"].pop(sym, None)
         self.state.setdefault("cooldown", {})[sym] = self.clock()   # (r149) not adopted from a late account list
         self._save()
         if not p:
             return
         qty = sold or p.get("qty", 1)
-        pnl = (exit_px - p["entry"]) * qty if exit_px else 0.0
+        gain_known = bool(exit_px and p["entry"])
+        pnl = (exit_px - p["entry"]) * qty if gain_known else 0.0
         t = {"status": "closed", "ticker": sym, "id": p["id"], "kind": p["kind"], "ekind": p.get("ekind"),
              "entry": p["entry"], "qty": qty,
-             "exit": exit_px, "pnl": round(pnl, 2), "return_pct": round((exit_px / p["entry"] - 1) * 100, 2) if exit_px else 0.0,
+             "exit": exit_px, "pnl": round(pnl, 2), "return_pct": round((exit_px / p["entry"] - 1) * 100, 2) if gain_known else 0.0,
              "why": why, "spread_pct": p.get("spread_pct"), "closed": now().isoformat(timespec="minutes")}
         fc = fill_cost(p, exit_px)
         if fc:

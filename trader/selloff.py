@@ -82,20 +82,32 @@ def extend(spy_now: float | None, spy_entry: float | None) -> bool:
     return bool(spy_now and spy_entry and spy_now < spy_entry)
 
 
+def stop_px(entry: float | None) -> float | None:
+    """(RULES.md X4) The price from which on the position is sold, not rounded. None: no average cost known, so no stop."""
+    return entry * (1 - STOP_PCT / 100) if entry else None
+
+
+def stopped(entry: float | None, px: float) -> bool:
+    stop = stop_px(entry)
+    return stop is not None and px <= stop + 1e-9         # 1e-9: exactly 20% under is not lost to float error
+
+
 def exit_reason(entry: float, px: float, entry_ts: float, today: dt.date, now_hm: int,
                 spy_now: float | None = None, spy_entry: float | None = None,
                 spy_day: float | None = None, extended: bool | None = None) -> str | None:
-    """extended: the day-5 decision of rule X2 once it was made (True = hold to day 10); None = decide from SPY now."""
-    if px <= entry * (1 - STOP_PCT / 100):
+    """extended: the day-5 decision of rule X2 once it was made (True = hold to day 10); None = decide from SPY now.
+    entry 0: Robinhood gives no average cost (X9); no stop, the other exits work."""
+    if stopped(entry, px):
         return f"stop: {(px / entry - 1) * 100:+.2f}% (sell-off reversal, -{STOP_PCT:.0f}% limit)"
+    gain = f"{(px / entry - 1) * 100:+.2f}%" if entry else "gain not known: no average cost"
     n = days_held(entry_ts, today)
     if n >= 1 and now_hm >= SELL_FROM and spy_day is not None and spy_day >= RALLY_SELL_PCT:
         return (f"rally: SPY {spy_day:+.2f}% today (>= +{RALLY_SELL_PCT:.0f}%), sell-off position sold at the close "
-                f"on day {n} ({(px / entry - 1) * 100:+.2f}%)")
+                f"on day {n} ({gain})")
     if n >= HOLD_DAYS and now_hm >= SELL_FROM:
         if n < EXT_DAYS and (extend(spy_now, spy_entry) if extended is None else extended):
             return None
-        return f"time: sell-off reversal held {n} trading days ({(px / entry - 1) * 100:+.2f}%)"
+        return f"time: sell-off reversal held {n} trading days ({gain})"
     return None
 
 
@@ -113,7 +125,7 @@ def entry_date(entry_ts: float) -> dt.date:
 
 
 def yahoo_spy_close(day: dt.date) -> float | None:
-    """SPY's regular close on `day` (fallback spy_entry for positions bought before r121)."""
+    """SPY's regular close on `day`, None on a day without trading (spy_entry of shares taken over, X9, and of positions from before r121)."""
     import yfinance as yf
     from .universe import quiet
     with quiet():
@@ -455,9 +467,11 @@ def _buy_picks(t, session, st, q, spy_day, keep) -> None:
                                      f"{s} {chg[s]:+.2f}% today, hold {HOLD_DAYS} days)"})
                 held["spy_entry"] = q.get("SPY")
                 if not any(p_.get("ekind") == EKIND for x_, p_ in t.state["positions"].items() if x_ != s):
-                    t.state.pop("slot_lock", None)     # (r159, S4) the first pick of a signal: the slot is locked now
+                    t.state.pop("slot_lock", None)
+                if not t.state.get("slot_lock"):       # (r159, S4) the first pick of a signal: the slot is locked now
                     try:
                         t._setup_want(held.get("entry") or 1.0)
+                        t.state["slot_lock"] = t._slot
                     except AccountUnknown:             # (r162, S7) locked at the next pick, once the account is known
                         pass
                 bought.append(s)

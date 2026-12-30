@@ -30,7 +30,7 @@ with real money. Pull requests go to `dev`, see `CONTRIBUTING.md`.
 
 ## The setups (`trader/setups.py`)
 
-Each pick gets 1/23 of the account (without shares bought by hand), in whole shares rounded down, at least 1; cash limits the order. While
+Each pick gets 1/23 of the account, in whole shares rounded down, at least 1; cash limits the order. While
 any sell-off position is open, a pick is never bigger than the first one of that episode.
 
 ### Sell-off reversal (`trader/selloff.py`): the only setup that buys
@@ -58,22 +58,22 @@ the settings say. Its rules, for when it is switched on again:
 ### Other rules
 
 - When cash is short for a new pick, sell-off positions on day 4 and in profit are sold first, largest profit first.
-- **Shares bought by hand or transferred in:** the trader takes them over within seconds (10 minutes after it sold the same stock). A stock no setup holds gets only one rule: it is sold when it falls 20% under
-  its average cost, in regular hours. It doesn't count in the size of a pick. Shares added to a stock a setup holds join that position: one average cost, and
+- **Every share in the account belongs to the trader.** 1 share or more of a stock no setup holds becomes a sell-off position, bought that day, with all its exits and
+  its stop (not within 10 minutes after the trader sold the same stock). Shares added to a stock a setup holds join that position: one average cost, and
   the setup's exits and stop apply to all of them. When Robinhood changes the number of shares or the average cost, for example by a split, the
-  trader takes it over and recalculates the stop. `python -m trader close` sells shares bought by hand too.
+  trader takes it over and recalculates the stop. `python -m trader close` sells every share in the account.
 - NYSE holidays are skipped. When the exchange closes at 13:00, the times near the close are 3 hours earlier (the sell-off check at 12:50).
 
 ## Risk controls
 
-- **Crash breakers** (they stop buys, not exits; the account counts without shares bought by hand): down 7% from the day's start: no buys for the rest of that
+- **Crash breakers** (they stop buys, not exits): down 7% from the day's start: no buys for the rest of that
   day. Down 15% from its peak: none until `python -m trader resume`. Both must still show 60 seconds later.
 - **Ceilings:** one position at most 25% of the account, all positions together at most 50%. These are the defaults; `config.yaml` can change them.
 - **Orders:** limit orders, whole shares. A buy that isn't filled is cancelled, a sale is cancelled and sent again. The trader never sells more than
   is there. An order without an answer is looked up in Robinhood's order list; until it is clear what became of it, the trader buys nothing. There is never a
   second order in a stock while the first is open: a stop waits until an open buy of that stock has ended.
-- **Lost records:** if the trader's record of its positions and the copy are both unreadable, it treats all shares like shares bought by hand: they keep the 20%
-  stop, but have no other exits. It says so, and buys nothing that day.
+- **Lost records:** if the trader's record of its positions and the copy are both unreadable, all shares in the account become sell-off positions
+  bought that day. It says so, and buys nothing that day.
 - Robinhood's rate limits are respected, and a dead connection is opened again.
 
 ## Commands
