@@ -1,6 +1,6 @@
 """The trader's loop, orders, exits and records.
 
-- Each loop (`LearnTrader.tick`): read the account, look up lost orders, exits and stops, then the buys.
+- Each loop (`Engine.tick`): read the account, look up lost orders, exits and stops, then the buys.
 - Only the setups buy (setups.py); each position is sold by its own setup's rule. Shares no setup holds become sell-off positions (X9).
 """
 from __future__ import annotations
@@ -160,7 +160,7 @@ def fill_cost(p: dict, exit_px) -> dict | None:
     return out
 
 
-class LearnTrader:
+class Engine:
     def __init__(self, cfg, broker, intraday_loader=None, daily_loader=None, clock=time.time, et_now=None):
         # intraday_loader, daily_loader: unused since r171; tests and replays still pass them
         self.cfg, self.broker, self.clock = cfg, broker, clock

@@ -2,6 +2,12 @@
 
 Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## r175 (2026-12-30): learnmode.py is engine.py, LearnTrader is Engine
+Only names (user): no rule changes, and the trader does nothing differently. Names of saved files stay.
+- `stories_world.py` knows both names, so older versions can still play the stories.
+- The test functions `learnmode_tests` and `_learnmode_tests` keep their names: `engine_tests` already exists.
+- `.claude/BUILD.md`: a shorter way for a build that changes only names.
+
 ## r174 (2026-12-30): every share in the account belongs to the trader
 The user's decision: nobody trades by hand in this account, so the trader no longer treats any share differently.
 - **X9, new:** 1 share or more of a stock no setup holds becomes a sell-off position, bought that day, with all its exits. Before: "manual", sold only at -20%.

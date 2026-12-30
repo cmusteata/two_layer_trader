@@ -28,7 +28,7 @@ USE = ("Use: python -m trader money [deposit | withdrawal | neither]\n"
 
 
 def files():
-    from . import learnmode as LM
+    from . import engine as LM
     d = LM.STATE_FILE.parent
     return d / "money.json", d / "money_answer.json"
 
@@ -41,7 +41,7 @@ def load() -> dict:
     return m or {}
 
 
-# ---------------------------------------------------------------- the running trader (called by learnmode._guard_ok)
+# ---------------------------------------------------------------- the running trader (called by engine._guard_ok)
 def check(t, guard_file) -> float | None:
     """Applies the user's answers, looks for new money, and returns how much of the account must not raise the peak (0 or more).
     None: not known now, the peak is not raised. Never raises an error: exits and breakers go on without it."""
@@ -89,7 +89,7 @@ def _unexplained(t, cash: float, held: dict, base: dict, exact: bool = False) ->
             traded += q1 * c1 - q0 * c0 if c1 and (c0 or not q0) else (q1 - q0) * float(pos.get("entry") or px.get(s) or 0)
         else:
             if sold is None:                         # sales recorded since `base`, the last one per stock
-                from .learnmode import trades
+                from .engine import trades
                 sold = {x.get("ticker"): x for x in trades() if x.get("exit") and str(x.get("closed") or "") >= base["at"]}
             x, price = sold.get(s), None
             if x:

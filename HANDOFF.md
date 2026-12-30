@@ -5,8 +5,8 @@ Then CLAUDE.md (how we work), .claude/BUILD.md (the way of every change; before 
 IDs such as `ev-061` are records, private, in `../records`: `python tools/records.py show ev-061`. More under "How to find the rest".
 
 ## Current state (2026-12-30)
-- **r174 is built, not live yet**: every share in the account belongs to the trader (X9, S5 gone); the user decides after the gate and the audit.
-- **r173 is live since 2026-12-27** (O6, X10: one order rule, one share rule). r168 to r171: smaller code, no rule changes. r172 was given up (`../reports/rules1/state/`).
+- **r175 is built, not live yet**: only names, `learnmode.py` is `engine.py` and its class `Engine`; the user decides after the gate and the audit.
+- **r174 is live since 2026-12-30**: every share in the account belongs to the trader (X9, S5 gone). r173: one order rule, one share rule (O6, X10). r168 to r171: smaller code, no rule changes.
 - Agents: `analyst` (checks a new rule, writes the cases), `reconciler` (a day against the rules), `quant` (studies).
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
 - No positions, no open orders. Last sell-off signal: 12-10. Closed trades: sell-off 29 (16 won), gap-down 16 (8 won), all modes 339.
@@ -61,5 +61,5 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - `python tools/records.py find "rate limit"`: quotes = the phrase, else each word alone; 20 hits at most; `find stop "group: evidence"` searches one group. No hit: other
   words. Groups: `chg-` builds and decisions, `ev-` research, `fact-` how things work, `old-` rules no longer used.
 - A build's record: `chg-r104`. Its working notes: `../reports/<build>/`.
-- Code map: `fact-056` (files it names and `trader/` lacks went in r168 to r171). Start with `learnmode.py` (loop, orders, exits), `setups.py`, `selloff.py`, `robinhood.py`, `money.py`, `__main__.py`.
+- Code map: `fact-056` (files it names and `trader/` lacks went in r168 to r171; its `learnmode.py` is `engine.py` since r175). Start with `engine.py` (loop, orders, exits), `setups.py`, `selloff.py`, `robinhood.py`, `money.py`, `__main__.py`.
 - Research data and its weekly collector: `fact-019`. Suite and replays on a copy: `fact-037`, `chg-031`.

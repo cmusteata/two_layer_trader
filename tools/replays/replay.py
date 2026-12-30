@@ -17,7 +17,7 @@ class VD(_D):
     @classmethod
     def now(cls,tz=None): return _D.fromtimestamp(vt[0],tz)
 datetime.datetime=VD
-import trader.robinhood as RH, trader.learnmode as LM, trader.selloff as SO, trader.common as CM
+import trader.robinhood as RH, trader.engine as LM, trader.selloff as SO, trader.common as CM
 assert os.path.normcase(os.path.abspath(RH.__file__)).startswith(os.path.normcase(os.path.abspath(code)))
 old=not hasattr(RH,"lenient_results")
 now=lambda:_D.fromtimestamp(vt[0],ny)
@@ -73,7 +73,7 @@ cfg={"tickers":[],"sessions":["premarket","regular","afterhours"],"paper_cash":5
  "limits":{"max_order_usd":1e9,"max_position_usd":1e9,"max_total_usd":1e9,"daily_loss_usd":1e9,"max_trades_per_day":10,"stop_distance_pct":[.02,.15]}}
 with contextlib.redirect_stdout(buf):
     b=RH.RobinhoodBroker(cfg,conn=srv)
-    t=LM.LearnTrader(cfg,b,intraday_loader=lambda s:[],daily_loader=lambda s:[],clock=lambda:vt[0],et_now=now)
+    t=LM.Engine(cfg,b,intraday_loader=lambda s:[],daily_loader=lambda s:[],clock=lambda:vt[0],et_now=now)
     t.overnight_reader=lambda:None
     t.so_liquid_loader=lambda syms:list(X["liq"])
     t.so_beta_loader=lambda syms:SO.betas_from_daily({s:X["bars"][s] for s in list(syms)+["SPY"] if s in X["bars"]},syms,datetime.date(2026,12,10))
