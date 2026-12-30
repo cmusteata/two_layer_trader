@@ -500,7 +500,7 @@ PAUSED_TEXT = ("PAUSED: no new buys, and a buy that is still open is cancelled. 
 
 def cmd_status_learning():
     """`status`: the details."""
-    from . import learnmode as LM, __version__
+    from . import engine as LM, __version__
     from .common import MODE, PAUSE_FILE, ROOT, current_session, read_json
     info = read_json(ROOT / "run_info.json") or {}
     h = health()
@@ -568,7 +568,7 @@ def cmd_dashboard():
     from .common import PAUSE_FILE
     if PAUSE_FILE.exists():
         print(PAUSED_TEXT)
-    from . import learnmode as _lm
+    from . import engine as _lm
     _pos = (read_json(_lm.STATE_FILE) or {}).get("positions", {})
     from . import setups as _su
     _en = _su.enabled(cfg)
@@ -735,7 +735,7 @@ def setup_lines() -> str:
 
 def _playbook_banner(cfg, eq):
     """(r115) Feed header in playbook mode: only the rules that trade now."""
-    from . import setups as SU, learnmode as LM
+    from . import setups as SU, engine as LM
     print(f"Account ${eq:,.2f}" if eq else "Account value: not read yet")
     print(f"Live buys (regular hours only), each 1/{SU.slots(cfg)} of the account, whole shares rounded down, "
           f"at least 1:")
@@ -778,8 +778,8 @@ def _run(cfg, live):
     if live:
         print(f"\nLIVE TRADING with REAL MONEY in account {mask(broker.account)}")
     _playbook_banner(cfg, eq)
-    from .learnmode import LearnTrader
-    lt = LearnTrader(cfg, broker)
+    from .engine import Engine
+    lt = Engine(cfg, broker)
 
     from .common import ROOT, write_json as _wj
     from . import __version__

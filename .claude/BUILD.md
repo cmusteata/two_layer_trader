@@ -32,6 +32,7 @@ One build changes one rule. After each step the lead shows the result and waits 
 ## The shorter ways
 
 - **A fault without a rule change** (the code doesn't do what the rule says): from step 4, with the rule as it stands.
+- **Names only:** `task.md` instead of cases, and a script shows that the new files are the old ones with the names swapped, byte for byte. Then from step 7.
 - **Texts and scripts** (nothing in `trader/`, no rule): `task.md` with the order word for word instead of cases. It goes through by itself: the lead goes on to the end and
   stops once, before the release. Earlier only if a command is blocked, gate or audit says anything but PASS, or the order contradicts itself. What the order doesn't
   cover stays as it is and is listed at the end. Gate and audit as in steps 9 and 10; if only `.md` files change (not RULES.md), `release.py dev` asks for neither. Then 11 and 12.

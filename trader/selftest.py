@@ -641,7 +641,7 @@ def robinhood_list_tests(base):
 
 def playbook_tests(base):
     """(r90, r144) positions changed by hand in the account, and stock splits."""
-    from . import learnmode as LM
+    from . import engine as LM
     from .brokers import PaperBroker, Result
     print("\nPositions changed by hand (r90) and splits (r144):")
     cfg = copy.deepcopy(base)
@@ -686,7 +686,7 @@ def playbook_tests(base):
         return b
 
     def trader(b, bars=None):
-        t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: (bars or {}).get(s_, []), daily_loader=lambda s_: [],
+        t_ = LM.Engine(cfg, b, intraday_loader=lambda s_: (bars or {}).get(s_, []), daily_loader=lambda s_: [],
                             clock=lambda: clock["t"], et_now=lambda: when["t"])
         return t_
 
@@ -765,7 +765,7 @@ def playbook_tests(base):
 
 def manual_tests(base):
     """(r111, user) Shares bought by hand or transferred in: adopted, kept, -20% stop under the average cost."""
-    from . import learnmode as LM, setups as SU
+    from . import engine as LM, setups as SU
     from .brokers import Position as _Pos
     print(chr(10) + "Manual / transferred positions (r111): adopted, held, stop -20% under the average cost:")
     ny = _ZoneInfo("America/New_York")
@@ -786,7 +786,7 @@ def manual_tests(base):
     sold = []
     real_po = b.place_order
     b.place_order = lambda t_, side, qty, limit, session="regular": (sold.append((t_, side, qty)), real_po(t_, side, qty, limit, session))[1]
-    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+    t_ = LM.Engine(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t_.overnight_reader = lambda: None
     at(17, 11, 0)                                       # Tuesday
@@ -836,7 +836,7 @@ def manual_tests(base):
 
 def close_tests(base):
     """(r118) `python -m trader close`: every position sold at once; the setups carry on."""
-    from . import learnmode as LM
+    from . import engine as LM
     from .brokers import Position as _Pos
     from .common import CLOSE_FILE, write_json
     print(chr(10) + "Close all (r118):")
@@ -853,7 +853,7 @@ def close_tests(base):
     sold = []
     b.place_order = lambda t_, side, qty, limit, session="regular": (sold.append((t_, side, qty)), held.pop(t_, None),
                                                                      types.SimpleNamespace(ok=True, fill_price=limit, order_id="x", message=""))[-1]
-    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+    t_ = LM.Engine(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: dt.datetime.fromtimestamp(clock["t"], ny))
     t_.overnight_reader = lambda: None
     t_.tick("regular", [])                              # adopts both
@@ -890,7 +890,7 @@ def banner_tests(base):
 def guard_tests(base):
     """(r114) Account crash breakers for setup buys, and the fill-cost record."""
     from .common import read_json, write_json
-    from . import learnmode as LM
+    from . import engine as LM
     print(chr(10) + "Account guards and fill cost (r114):")
     ny = _ZoneInfo("America/New_York")
     clock = {"t": dt.datetime(2026, 11, 18, 15, 51, tzinfo=ny).timestamp()}
@@ -903,7 +903,7 @@ def guard_tests(base):
     eq = {"v": 5000.0}
     b.equity = lambda px_=None: eq["v"]
     b.spread_pct = lambda t_: 0.001
-    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+    t_ = LM.Engine(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: dt.datetime.fromtimestamp(clock["t"], ny))
     t_.overnight_reader = lambda: None
     t_._px = {"X": 10.0}
@@ -948,7 +948,7 @@ def _gapdown_on(fn):
 @_gapdown_on
 def gapdown_tests(base):
     """(r99) Market gap-down setup: list, signal, picks, buy window, regular hours only, hold to the close."""
-    from . import learnmode as LM, gapdown as GD
+    from . import engine as LM, gapdown as GD
     from .brokers import Result
     print(chr(10) + "Gap-down setup (r99): market gap-down day, most volatile gap-downs bought at the open, sold at 15:55:")
     ny = _ZoneInfo("America/New_York")
@@ -994,7 +994,7 @@ def gapdown_tests(base):
     px = {"SPY": 600.0, **{s_: 20.0 for s_ in stocks}}
     b = GB(5000.0, Prices(px))
     calls = []
-    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+    t_ = LM.Engine(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t_.gd_ranges_loader = lambda syms: (calls.append(len(syms)), stocks)[1]
     t_.overnight_reader = lambda: None
@@ -1056,7 +1056,7 @@ def gapdown_tests(base):
         f.unlink(missing_ok=True)
     GB.orders = []
     b2 = GB(5000.0, Prices({"SPY": 598.2, "V1": 19.0, "V2": 19.0, "V3": 19.0, "V4": 19.0, "CALM": 19.0}))
-    t2 = LM.LearnTrader(cfg, b2, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+    t2 = LM.Engine(cfg, b2, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t2.gd_ranges_loader = lambda syms: stocks
     t2.overnight_reader = lambda: None
@@ -1075,7 +1075,7 @@ def gapdown_tests(base):
         f.unlink(missing_ok=True)
     GB.orders = []
     b3 = GB(5000.0, Prices({"SPY": 595.0, "V1": 19.0, "V2": 19.0, "V3": 19.0, "V4": 19.0, "CALM": 19.0}))
-    t3 = LM.LearnTrader(cfg, b3, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+    t3 = LM.Engine(cfg, b3, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t3.gd_ranges_loader = lambda syms: stocks
     t3.overnight_reader = lambda: None
@@ -1132,7 +1132,7 @@ def gapdown_tests(base):
         RB.rest = {"V3": rest_n}
         px4 = {"SPY": 600.0, **{s_: 20.0 for s_ in stocks}}
         b4 = RB(5000.0, Prices(px4))
-        t4 = LM.LearnTrader(cfg, b4, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+        t4 = LM.Engine(cfg, b4, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                             clock=lambda: clock["t"], et_now=lambda: when["t"])
         t4.gd_ranges_loader = lambda syms: stocks
         t4.overnight_reader = lambda: None
@@ -1173,7 +1173,7 @@ def gapdown_tests(base):
         f.unlink(missing_ok=True)
     GB.orders = []
     b5 = GB(5000.0, Prices({"SPY": 600.0, **{s_: 20.0 for s_ in stocks}}))
-    t5 = LM.LearnTrader(cfg, b5, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+    t5 = LM.Engine(cfg, b5, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t5.gd_ranges_loader = lambda syms: stocks
     t5.overnight_reader = lambda: None
@@ -1198,7 +1198,7 @@ def gapdown_tests(base):
 @_gapdown_on
 def calendar_tests(base):
     """(r102) NYSE calendar: holidays (no trading), 13:00 early closes (close-relative rules move 3 hours earlier)."""
-    from . import common as C, learnmode as LM, selloff as SO
+    from . import common as C, engine as LM, selloff as SO
     print(chr(10) + "Exchange calendar (r102): holidays and 13:00 early closes:")
     ny = _ZoneInfo("America/New_York")
     et = lambda y, mo, d, h, m: dt.datetime(y, mo, d, h, m, tzinfo=ny)
@@ -1260,7 +1260,7 @@ def calendar_tests(base):
     stocks = {"V1": 8.0, "V2": 7.0, "V3": 6.0}
     liquid = ["L1", "L2", "L3", "L4", "L5", "L6", "V1"]
     b = CB(5000.0, Prices({"SPY": 600.0, **{s_: 20.0 for s_ in list(stocks) + liquid}}))
-    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+    t_ = LM.Engine(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t_.gd_ranges_loader = lambda syms: stocks
     t_.so_liquid_loader = lambda syms: liquid
@@ -1295,7 +1295,7 @@ def calendar_tests(base):
 @_gapdown_on
 def selloff_tests(base):
     """(r101) Sell-off reversal setup running beside the gap-down setup."""
-    from . import learnmode as LM, selloff as SO, setups as SU
+    from . import engine as LM, selloff as SO, setups as SU
     print(chr(10) + "Sell-off reversal setup (r101): SPY <= -1% near the close, 5 biggest losers held 5 days; runs beside gap-down:")
     ny = _ZoneInfo("America/New_York")
     clock = {"t": 0.0}
@@ -1395,7 +1395,7 @@ def selloff_tests(base):
     SB.prev = {"SPY": 600.0, **{s_: 20.0 for s_ in set(stocks) | set(liquid)}}
     px = {"SPY": 600.0, **{s_: 20.0 for s_ in set(stocks) | set(liquid)}}
     b = SB(5000.0, Prices(px))
-    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+    t_ = LM.Engine(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t_.gd_ranges_loader = lambda syms: stocks
     t_.so_liquid_loader = lambda syms: liquid
@@ -1507,7 +1507,7 @@ def selloff_tests(base):
         f.unlink(missing_ok=True)
     SB.orders = []
     b2 = SB(30.0, Prices({"SPY": 596.4, **{s_: 15.0 for s_ in liquid}}))
-    t2 = LM.LearnTrader(cfg, b2, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+    t2 = LM.Engine(cfg, b2, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t2.gd_ranges_loader = lambda syms: stocks
     t2.so_liquid_loader = lambda syms: liquid
@@ -1535,7 +1535,7 @@ def selloff_tests(base):
     SB.prev = {"SPY": 600.0, **{s_: 20.0 for s_ in old5 + new5 + ["V1", "V2", "V3", "V4"]}}
     b5 = SB(1215.0, Prices({"SPY": 590.0, "L1": 16.0, "L2": 16.0, "L3": 16.0, "L4": 16.0, "L5": 16.0,
                             **{s_: 20.0 for s_ in new5 + ["V1", "V2", "V3", "V4"]}}))
-    t5 = LM.LearnTrader(cfg5, b5, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+    t5 = LM.Engine(cfg5, b5, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t5.gd_ranges_loader = lambda syms: stocks
     t5.so_liquid_loader = lambda syms: old5 + new5
@@ -1576,7 +1576,7 @@ def selloff_tests(base):
     cfg4["limits"] = {**cfg4["limits"], "max_position_usd": 60.0, "max_total_usd": 1e9}
     b4 = SB(5000.0, Prices({"SPY": 590.0, "L1": 14.0, "L2": 15.0, "L3": 15.0, "L4": 15.0, "L5": 15.0, "L6": 15.0,
                             "V1": 20.0, "V2": 20.0}))
-    t4 = LM.LearnTrader(cfg4, b4, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+    t4 = LM.Engine(cfg4, b4, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t4.gd_ranges_loader = lambda syms: stocks
     t4.so_liquid_loader = lambda syms: ["L1", "L2", "L3", "L4", "L5", "L6"]
@@ -1604,7 +1604,7 @@ def selloff_tests(base):
 
     bp = PB_(5000.0, Prices({"SPY": 590.0, "L1": 14.0, "L2": 15.0, "L3": 15.0, "L4": 15.0, "L5": 15.0, "L6": 15.0,
                              "V1": 20.0, "V2": 20.0}))
-    tp = LM.LearnTrader(cfg, bp, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+    tp = LM.Engine(cfg, bp, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     tp.gd_ranges_loader = lambda syms: stocks
     tp.so_liquid_loader = lambda syms: ["L1", "L2", "L3", "L4", "L5", "L6"]
@@ -1629,7 +1629,7 @@ def selloff_tests(base):
     cfg3["management"]["setup_slots"] = 400              # $12.50 per pick of $5,000: 1 share each
     b3 = SB(5000.0, Prices({"SPY": 590.0, "L1": 14.0, "L2": 40.0, "L3": 15.0, "L4": 15.0, "L5": 15.0, "L6": 15.0,
                             "V1": 20.0, "V2": 20.0}))
-    t3 = LM.LearnTrader(cfg3, b3, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+    t3 = LM.Engine(cfg3, b3, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t3.gd_ranges_loader = lambda syms: stocks
     t3.so_liquid_loader = lambda syms: ["L1", "L2", "L3", "L4", "L5", "L6"]
@@ -1645,7 +1645,7 @@ def selloff_tests(base):
 
 
 def learnmode_tests(base):
-    from . import learnmode as LM
+    from . import engine as LM
     import datetime as _dw
     from zoneinfo import ZoneInfo as _Zw
     _real_et = LM._et_now
@@ -1662,7 +1662,7 @@ def show_tests(base):
     import contextlib
     import io
     from zoneinfo import ZoneInfo
-    from . import learnmode as LM, __main__ as M
+    from . import engine as LM, __main__ as M
     from .common import JOURNAL
     ny = ZoneInfo("America/New_York")
     at = lambda d, h, m=0: dt.datetime(2026, 11, d, h, m, tzinfo=ny).timestamp()
@@ -1722,7 +1722,7 @@ def _learnmode_tests(base, LM):
         f.unlink(missing_ok=True)
     rj = Rejecting(500.0, Prices({"CHEAP": 20.0}))
     rj.acct["positions"] = {"CHEAP": {"qty": 1.0, "avg_cost": 20.0}}
-    tr2 = LM.LearnTrader(cfg, rj, clock=lambda: clock["t"])
+    tr2 = LM.Engine(cfg, rj, clock=lambda: clock["t"])
     tr2._ctx = lambda s_, px=None: strong
     tr2.tick("regular", [])
     tr2._sell("CHEAP", 20.0, "t", "afterhours")
@@ -1739,7 +1739,7 @@ def _learnmode_tests(base, LM):
         for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE, PAPER_FILE):
             f.unlink(missing_ok=True)
         b_ = broker(5000.0, Prices(px_))
-        return b_, LM.LearnTrader(cfg, b_, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: clock["t"])
+        return b_, LM.Engine(cfg, b_, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: clock["t"])
 
     # r60: a rejected buy is not retried every few seconds (the RH x33 case)
     class RB(PaperBroker):
@@ -1789,7 +1789,7 @@ def _learnmode_tests(base, LM):
         f.unlink(missing_ok=True)
     sw = SB(5000.0, Prices({"HELD": 20.0}))
     sw.acct["positions"] = {"HELD": {"qty": 1, "avg_cost": 20.0}}
-    th = LM.LearnTrader(cfg, sw, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: clock["t"])
+    th = LM.Engine(cfg, sw, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: clock["t"])
     th.tick("regular", [])
     held_ = "HELD" in sw.positions()
     sw.prices.px["HELD"] = 15.0
@@ -1802,7 +1802,7 @@ def _learnmode_tests(base, LM):
         f.unlink(missing_ok=True)
     sb = PaperBroker(500.0, Prices({"CHEAP": 20.0, "OTHER": 30.0}))
     sb.acct["positions"] = {"CHEAP": {"qty": 1.0, "avg_cost": 20.0}, "OTHER": {"qty": 1.0, "avg_cost": 30.0}}
-    ts = LM.LearnTrader(cfg, sb, clock=lambda: clock["t"])
+    ts = LM.Engine(cfg, sb, clock=lambda: clock["t"])
     ts._ctx = lambda s_, px=None: strong
     ts.tick("regular", ["CHEAP", "OTHER"])
     check("shares already in the account are adopted and managed", set(ts.state["positions"]) == {"CHEAP", "OTHER"})
@@ -1839,7 +1839,7 @@ def _learnmode_tests(base, LM):
         f.unlink(missing_ok=True)
     lb = LiveLike(500.0, Prices({"AFRM": 67.31}))
     lb.acct["positions"] = {}
-    tl = LM.LearnTrader(cfg, lb, clock=lambda: clock["t"])
+    tl = LM.Engine(cfg, lb, clock=lambda: clock["t"])
     tl._ctx = lambda s_, px=None: strong
     buy(tl, "AFRM", 67.31)
     clock["t"] += 10
@@ -1861,7 +1861,7 @@ def _learnmode_tests(base, LM):
         f.unlink(missing_ok=True)
     fk = Flicker(5000.0, Prices({"UAL": 113.0}))
     fk.acct["positions"] = {"UAL": {"qty": 1.0, "avg_cost": 112.0}}
-    tk = LM.LearnTrader(cfg, fk, clock=lambda: clock["t"])
+    tk = LM.Engine(cfg, fk, clock=lambda: clock["t"])
     tk._ctx = lambda s_, px=None: strong
     tk.tick("regular", [])
     Flicker.hide = True
@@ -1888,7 +1888,7 @@ def _learnmode_tests(base, LM):
     cb = Counting(5000.0, Prices({s_: 20.0 for s_ in syms5}))
     cb.acct["positions"] = {s_: {"qty": 1.0, "avg_cost": 20.0} for s_ in syms5}
     c5 = copy.deepcopy(cfg); c5["management"]["learn_max_stocks"] = 5
-    tc = LM.LearnTrader(c5, cb, clock=lambda: clock["t"])
+    tc = LM.Engine(c5, cb, clock=lambda: clock["t"])
     tc._ctx = lambda s_, px=None: strong
     tc.tick("regular", [])
     Counting.calls = 0
@@ -1908,7 +1908,7 @@ def _learnmode_tests(base, LM):
         f.unlink(missing_ok=True)
     sb2 = PaperBroker(500.0, Prices({"B": 20.0}))
     sb2.acct["positions"] = {"B": {"qty": 2.0, "avg_cost": 20.0}}
-    t2 = LM.LearnTrader(cfg, sb2, clock=lambda: clock["t"])
+    t2 = LM.Engine(cfg, sb2, clock=lambda: clock["t"])
     t2._ctx = lambda s_, px=None: strong
     t2.tick("regular", [])
     sb2.prices.px["B"] = 21.0; sb2.quotes(["B"])
@@ -1932,7 +1932,7 @@ def _learnmode_tests(base, LM):
         f.unlink(missing_ok=True)
     ss = SlowSell(500.0, Prices({"PND": 20.0}))
     ss.acct["positions"] = {"PND": {"qty": 1.0, "avg_cost": 19.0}}
-    tp_ = LM.LearnTrader(cfg, ss, clock=lambda: clock["t"])
+    tp_ = LM.Engine(cfg, ss, clock=lambda: clock["t"])
     tp_._ctx = lambda s_, px=None: strong
     tp_.tick("regular", [])
     tp_._sell("PND", 20.0, "test exit", "afterhours")
@@ -2002,7 +2002,7 @@ def _learnmode_tests(base, LM):
     fb2 = PaperBroker(500.0, Prices({"W1": 20.0, "W2": 30.0, "NEW": 10.0}))
     fb2.acct["positions"] = {"W1": {"qty": 1.0, "avg_cost": 19.0}, "W2": {"qty": 1.0, "avg_cost": 31.0}}
     when = {"t": fri(14, 45)}
-    tf = LM.LearnTrader(cfg, fb2, clock=lambda: when["t"].timestamp(), et_now=lambda: when["t"])
+    tf = LM.Engine(cfg, fb2, clock=lambda: when["t"].timestamp(), et_now=lambda: when["t"])
     tf._ctx = lambda s_, px=None: strong
     for s_, cost in (("W1", 19.0), ("W2", 31.0)):              # two gap-down positions of that day
         tf.state["positions"][s_] = {"entry": cost, "at": fri(14, 45).timestamp(), "kind": "gap-down", "ekind": "gapdown",
@@ -2092,7 +2092,7 @@ def r152_tests(base):
 
 def r150_tests(base):
     """(r150, user 12-10) Sell-off picks must trade 24 hours on Robinhood (WSC was a pick and is not)."""
-    from . import learnmode as LM
+    from . import engine as LM
     from .common import JOURNAL as _J
     print(chr(10) + "Sell-off picks only from stocks Robinhood trades 24 hours (r150):")
     ny = _ZoneInfo("America/New_York")
@@ -2127,7 +2127,7 @@ def r150_tests(base):
 
     px = {"SPY": 590.0, **{x: 19.5 for x in liquid}, "Z1": 14.0, "Z2": 15.0, "Z3": 16.0}
     b = B(5000.0, Prices(px))
-    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
+    t_ = LM.Engine(cfg, b, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t_.so_liquid_loader = lambda syms: liquid
     t_.so_beta_loader = lambda syms: {"Z1": 3.0, "Z2": 2.8, "Z3": 2.5}
@@ -2153,7 +2153,7 @@ def r154_tests(base):
     """(r154, user 2026-12-22) RULES.md G0: gap-down is on hold; sell-off trades on; an open gap-down position is still sold."""
     import contextlib
     import io
-    from . import __main__ as MN, learnmode as LM, setups as SU
+    from . import __main__ as MN, engine as LM, setups as SU
     from .common import JOURNAL as _J
     print(chr(10) + "Gap-down on hold (r154):")
     ny = _ZoneInfo("America/New_York")
@@ -2192,7 +2192,7 @@ def r154_tests(base):
         clean()
         B.orders = []
         b_ = B(5000.0, Prices(px))
-        t = LM.LearnTrader(cfg, b_, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+        t = LM.Engine(cfg, b_, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                            clock=lambda: clock["t"], et_now=lambda: when["t"])
         t.gd_ranges_loader = lambda syms: vol
         t.so_liquid_loader = lambda syms: liquid
@@ -2262,7 +2262,7 @@ def r155_tests(base):
     import contextlib
     import io
     import time as _time
-    from . import learnmode as LM, robinhood as RH
+    from . import engine as LM, robinhood as RH
     from .common import ADVANCED_DEFAULTS, JOURNAL as _J
     print(chr(10) + "Sell-off quotes under a rate limit (r155):")
     ny = _ZoneInfo("America/New_York")
@@ -2339,7 +2339,7 @@ def r155_tests(base):
         srv = Server(capacity, refill)
         with contextlib.redirect_stdout(io.StringIO()):
             b = RH.RobinhoodBroker(cfg, conn=srv)
-        t = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: vt["t"],
+        t = LM.Engine(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: vt["t"],
                            et_now=lambda: dt.datetime.fromtimestamp(vt["t"], ny))
         t.overnight_reader = lambda: None
         t.gd_pool_fetch = lambda: []
@@ -2569,7 +2569,7 @@ def x2_tests(base):
 
 def r156_tests(base):
     """(r156) RULES.md X6/X8 (P2) and B2 (P3): behaviour kept by the user on 2026-12-22, now with a test each."""
-    from . import learnmode as LM
+    from . import engine as LM
     from .common import read_json, write_json
     print(chr(10) + "Gap-down sale before a weekend, peak breaker (r156):")
     ny = _ZoneInfo("America/New_York")
@@ -2586,7 +2586,7 @@ def r156_tests(base):
     def trader():
         clean()
         b = B(5000.0, Prices({"SPY": 600.0, "V1": 20.0}))
-        t = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+        t = LM.Engine(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                            clock=lambda: when["t"].timestamp(), et_now=lambda: when["t"])
         t.overnight_reader = lambda: None
         t.gd_pool_fetch = lambda: []
@@ -2638,7 +2638,7 @@ def r157_tests(base):
     import contextlib
     import io
     import time as _time
-    from . import learnmode as LM, robinhood as RH, selloff as SO
+    from . import engine as LM, robinhood as RH, selloff as SO
     from .common import ADVANCED_DEFAULTS, JOURNAL as _J, read_json
     print(chr(10) + "Cash and positions after an order (r157):")
     ny = _ZoneInfo("America/New_York")
@@ -2706,7 +2706,7 @@ def r157_tests(base):
         srv = Server(cash, dict(pos))
         with contextlib.redirect_stdout(io.StringIO()):
             b = RH.RobinhoodBroker(cfg, conn=srv)
-            t = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: vt["t"],
+            t = LM.Engine(cfg, b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [], clock=lambda: vt["t"],
                                et_now=lambda: dt.datetime.fromtimestamp(vt["t"], ny))
         t._px = {s_: 100.0 for s_ in names + ["H"]}
         t._guard_ok()
@@ -2872,7 +2872,7 @@ class _Shop:
     def __init__(self, base, cash=23000.0, pos=(), avg=()):
         import contextlib
         import io
-        from . import learnmode as LM, robinhood as RH
+        from . import engine as LM, robinhood as RH
         from .common import ADVANCED_DEFAULTS
         @contextlib.contextmanager
         def quiet():
@@ -2923,7 +2923,7 @@ class _Shop:
         """Also a restart: a new adapter and a new trader on the saved state."""
         with self.quiet():
             self.b = self.RH.RobinhoodBroker(self.cfg, conn=self)
-        t = self.t = self.LM.LearnTrader(self.cfg, self.b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+        t = self.t = self.LM.Engine(self.cfg, self.b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                                          clock=lambda: self.now, et_now=lambda: dt.datetime.fromtimestamp(self.now, self.ny))
         t.overnight_reader, t.gd_pool_fetch, t.login_expiry_reader = (lambda: None), (lambda: []), (lambda: None)
         t.so_liquid_loader = lambda syms: list(self.names)
@@ -3430,7 +3430,7 @@ class _Money:
     # -- files and records
     @staticmethod
     def files():
-        from . import learnmode as LM
+        from . import engine as LM
         d = LM.STATE_FILE.parent
         return d / "money.json", d / "money_answer.json"
 
@@ -5594,7 +5594,7 @@ def r165_tests(base):
     trader_work/reports/r165-close-pause-sale/cases.json; the expected values are the cases' and the approved rule text's."""
     import contextlib
     import io
-    from . import __main__ as M, learnmode as LM
+    from . import __main__ as M, engine as LM
     from .common import CLOSE_FILE, PAUSE_FILE, read_json, write_json
     print(chr(10) + "Pause, close and missing shares (r165):")
     five, four = _R164_FIVE, ["L1", "L2", "L4", "L5"]
@@ -6013,7 +6013,7 @@ def worked_example_tests(base):
     import io
     import re
     from pathlib import Path as _P
-    from . import gapdown as GD, learnmode as LM, selloff as SO, setups as SU
+    from . import gapdown as GD, engine as LM, selloff as SO, setups as SU
     from .brokers import Broker, Position, Result
     from .common import current_session, read_json, write_json
     print(chr(10) + "Worked examples, one per rule of RULES.md (r158):")
@@ -6074,7 +6074,7 @@ def worked_example_tests(base):
             cfg["limits"] = {**cfg["limits"], "max_position_usd": max_pos, "max_total_usd": max_total}
             self.b, self.liquid, self.betas, self.ranges, self.allday = W(cash), [], {}, {}, {}
             self.b.now = dt.datetime(2026, 12, 7, 8, 0, tzinfo=ny)
-            t = self.t = LM.LearnTrader(cfg, self.b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+            t = self.t = LM.Engine(cfg, self.b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                                         clock=lambda: self.b.now.timestamp(), et_now=lambda: self.b.now)
             t.overnight_reader, t.gd_pool_fetch = (lambda: None), (lambda: [])
             t.so_liquid_loader, t.so_beta_loader = (lambda syms: list(self.liquid)), (lambda syms: dict(self.betas))
@@ -6479,7 +6479,7 @@ def worked_example_tests(base):
 
         def restart(w):
             old = w.t
-            t = w.t = LM.LearnTrader(old.cfg, w.b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
+            t = w.t = LM.Engine(old.cfg, w.b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
                                      clock=old.clock, et_now=old.et_now)
             for a_ in ("overnight_reader", "gd_pool_fetch", "so_liquid_loader", "so_beta_loader", "gd_ranges_loader",
                        "so_allday_loader", "spy_close_loader"):
@@ -6559,7 +6559,7 @@ def worked_example_tests(base):
 def r149_tests(base):
     """(r149) 12-10: rejected/throttled quote batches, throttled buys, a false account guard, a sold stock adopted back."""
     import asyncio
-    from . import learnmode as LM, selloff as SO, robinhood as RH
+    from . import engine as LM, selloff as SO, robinhood as RH
     from .brokers import Result
     from .common import JOURNAL as _J, read_json
     print(chr(10) + "Incomplete quotes, throttled buys, guard confirmation, adopt after a sell (r149):")
@@ -6615,7 +6615,7 @@ def r149_tests(base):
 
     px = {"SPY": 590.0, **{s2: 19.5 for s2 in liquid}, "Z1": 15.0, "Z2": 16.0}
     b = QB(5000.0, Prices(px))
-    t_ = LM.LearnTrader(cfg, b, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
+    t_ = LM.Engine(cfg, b, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t_.so_liquid_loader = lambda syms: liquid
     t_.so_beta_loader = lambda syms: {"Z1": 3.0, "Z2": 2.5, **{s2: 1.0 for s2 in liquid[:3]}}
@@ -6655,7 +6655,7 @@ def r149_tests(base):
     QB.mode.update({"bad": True, "throttle": 0})
     QB.orders = []
     b2 = QB(5000.0, Prices({"SPY": 595.0, **{s2: 19.0 for s2 in pool}}))
-    t2 = LM.LearnTrader(cfg2, b2, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
+    t2 = LM.Engine(cfg2, b2, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t2.gd_ranges_loader = lambda syms: pool
     t2.overnight_reader = lambda: None
@@ -6679,7 +6679,7 @@ def r149_tests(base):
     b3 = PaperBroker(5000.0, Prices({"X": 10.0, "SPY": 600.0}))
     eq = {"v": 6085.0}
     b3.equity = lambda px_=None: eq["v"]
-    t3 = LM.LearnTrader(cfg, b3, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
+    t3 = LM.Engine(cfg, b3, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t3.overnight_reader = lambda: None
     at(14, 15, 55)
@@ -6709,7 +6709,7 @@ def r149_tests(base):
     b4 = PaperBroker(5000.0, Prices({"INTC": 54.0, "SPY": 600.0}))
     b4.last = {"INTC": 54.0}
     b4.place_order("INTC", "buy", 4, 55.0)
-    t4 = LM.LearnTrader(cfg, b4, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
+    t4 = LM.Engine(cfg, b4, intraday_loader=lambda s2: [], daily_loader=lambda s2: [],
                         clock=lambda: clock["t"], et_now=lambda: when["t"])
     t4.overnight_reader = lambda: None
     at(15, 11, 0, 19)
@@ -6927,7 +6927,7 @@ def r169_tests(base):
     got = ran[0] if len(ran) == 1 else {}
     cfg = got.get("cfg") or {}
     # then the real run function with these arguments, a pretend account and a pretend trader: which trader does it open and loop?
-    from . import common as C, learnmode as LM, universe as U
+    from . import common as C, engine as LM, universe as U
     account, opened, looped = types.SimpleNamespace(account="TEST0001", equity=lambda prices: 5000.0, positions=lambda: {},
                                                     quotes=lambda tickers: {}), [], []
 
@@ -6936,16 +6936,16 @@ def r169_tests(base):
         def tick(self, session, candidates):
             looped.append(session)
             raise SystemExit                           # one loop is enough
-    old = M.lock_run, M._connect, LM.LearnTrader, C.current_session, getattr(U, "BROKER", None), dict(os.environ)     # BROKER: gone with r171
+    old = M.lock_run, M._connect, LM.Engine, C.current_session, getattr(U, "BROKER", None), dict(os.environ)     # BROKER: gone with r171
     try:
-        M.lock_run, M._connect, LM.LearnTrader = (lambda: None), (lambda *a, **k: account), Trader
+        M.lock_run, M._connect, LM.Engine = (lambda: None), (lambda *a, **k: account), Trader
         C.current_session = lambda *a, **k: "regular"
         with contextlib.redirect_stdout(io.StringIO()):
             M.cmd_run(**got)
     except (Exception, SystemExit) as e:
         err = err or repr(e)
     finally:
-        M.lock_run, M._connect, LM.LearnTrader, C.current_session = old[:4]
+        M.lock_run, M._connect, LM.Engine, C.current_session = old[:4]
         if hasattr(U, "BROKER"):
             U.BROKER = old[4]
         os.environ.clear()
@@ -7625,7 +7625,7 @@ def r170_tests(base):
     import ast
     import contextlib
     import io
-    from . import learnmode as LM, __main__ as M
+    from . import engine as LM, __main__ as M
     from .brokers import PaperBroker, Position as _Pos
     print(chr(10) + "Old momentum entries and market readings removed (r170):")
 
@@ -7695,7 +7695,7 @@ def r170_tests(base):
         b.place_order = lambda s_, side, qty, limit, session="regular": (sent.append((s_, side, qty)),
                                                                          real(s_, side, qty, limit, session))[1]
         bars = [(10 + k * 0.01, 10 + k * 0.01 + 0.02, 10 + k * 0.01 - 0.02, 10 + k * 0.01, 1e5, "2026-11-18") for k in range(80)]
-        t = LM.LearnTrader(cfg, b, intraday_loader=lambda s_: bars, daily_loader=lambda s_: [],
+        t = LM.Engine(cfg, b, intraday_loader=lambda s_: bars, daily_loader=lambda s_: [],
                            clock=lambda: clock["t"], et_now=lambda: dt.datetime.fromtimestamp(clock["t"], ny))
         t.gd_ranges_loader = t.so_liquid_loader = t.so_beta_loader = lambda syms: {}
         t.overnight_reader, t.gd_pool_fetch, t.login_expiry_reader = (lambda: None), (lambda: []), (lambda: None)
@@ -7767,7 +7767,7 @@ def r171_tests(base):
     import inspect
     import io
     import re
-    from . import learnmode as LM, __main__ as M, robinhood as RH, selloff as SO, setups as SU
+    from . import engine as LM, __main__ as M, robinhood as RH, selloff as SO, setups as SU
     from .brokers import PaperBroker
     from .common import JOURNAL, ROOT
     print(chr(10) + "Signals, weights, lessons and statistics removed (r171):")
@@ -7865,9 +7865,9 @@ def r171_tests(base):
             fills.append(r.fill_price)
             return r
         b.place_order = place
-        known_ = inspect.signature(LM.LearnTrader.__init__).parameters       # the bar loaders are gone with r171
+        known_ = inspect.signature(LM.Engine.__init__).parameters       # the bar loaders are gone with r171
         loaders = {k: (lambda s_: []) for k in ("intraday_loader", "daily_loader") if k in known_}
-        t = LM.LearnTrader(cfg, b, clock=lambda: clock["t"],
+        t = LM.Engine(cfg, b, clock=lambda: clock["t"],
                            et_now=lambda: dt.datetime.fromtimestamp(clock["t"], ny), **loaders)
         t.gd_ranges_loader = t.so_liquid_loader = t.so_beta_loader = lambda syms: {}
         t.overnight_reader, t.gd_pool_fetch, t.login_expiry_reader = (lambda: None), (lambda: []), (lambda: None)
@@ -8282,7 +8282,7 @@ class _Shop174(_Shop):
         super().__init__(base, cash=cash, pos=pos, avg=avg)
 
     def clean(self):
-        from . import learnmode as LM
+        from . import engine as LM
         super().clean()
         for n_ in ("money.json", "money_answer.json"):
             (LM.STATE_FILE.parent / n_).unlink(missing_ok=True)

@@ -354,11 +354,11 @@ def _fresh_price(t, keep: dict, s: str, following: list) -> tuple[float | None, 
 
 
 def run(t, session) -> None:
-    """Entry step, called every loop by LearnTrader (t)."""
+    """Entry step, called every loop by Engine (t)."""
     from .common import log, record
     from . import gapdown as GD
     from .common import close_clock
-    from .learnmode import cycle_of
+    from .engine import cycle_of
     hm, cyc = t._et_hm(), cycle_of(t.clock())
     hm_c = close_clock(t.et_now())                    # (r102) close-relative: 12:50 on a 13:00 early close
     st = t.state.setdefault("so", {})

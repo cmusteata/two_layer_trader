@@ -6,17 +6,17 @@ What a rule is, only the global RULES.md says.
 
 | ID | Code |
 |---|---|
-| S1 | `setups.SLOTS`, `learnmode._setup_want`, `_trading_equity` (the whole account) |
+| S1 | `setups.SLOTS`, `engine._setup_want`, `_trading_equity` (the whole account) |
 | S2 | `setups.pick_qty` |
-| S3 | `learnmode._buy_now` |
-| S4 | `learnmode._setup_want` (`slot_lock`), set in `_buy_checked`, `selloff._buy_picks`; cleared also in `_adopt`, `_slot_not_bought` |
-| S6 | `robinhood._read_account`, `_settle`, `account_ok`, `learnmode._account_ready` |
-| S7 | `robinhood.cash_figure`, `_read_account`, `cash`, `account_ok`, `learnmode._setup_want`, `_buy_now` |
+| S3 | `engine._buy_now` |
+| S4 | `engine._setup_want` (`slot_lock`), set in `_buy_checked`, `selloff._buy_picks`; cleared also in `_adopt`, `_slot_not_bought` |
+| S6 | `robinhood._read_account`, `_settle`, `account_ok`, `engine._account_ready` |
+| S7 | `robinhood.cash_figure`, `_read_account`, `cash`, `account_ok`, `engine._setup_want`, `_buy_now` |
 | L1 | `gapdown.N_PICKS`, `selloff.N_PICKS` |
 | L2 | no limit in code (`setups.MAX_OPEN` is only a note for choosing the slot) |
-| L3 | `selloff.run`, `learnmode._gapdown` |
-| L4 | `learnmode._setup_cap` |
-| L5 | `learnmode._make_room` |
+| L3 | `selloff.run`, `engine._gapdown` |
+| L4 | `engine._setup_cap` |
+| L5 | `engine._make_room` |
 
 ## Sell-off setup: signal, picks, entry
 
@@ -27,14 +27,14 @@ What a rule is, only the global RULES.md says.
 | E3 | `selloff.all_day_filter`, `all_day_ok` |
 | E4 | `selloff.picks`, `beta_order` |
 | E5 | `selloff.MIN_COVERAGE`, `QUOTE_KEEP_S`, `_read_missing`; `gapdown` 90% only |
-| E6 | `selloff.BUY_FROM`, `BUY_UNTIL`, `FRESH_S`, `_fresh_price`, `_buying_over`, `learnmode._buy_too_late` |
+| E6 | `selloff.BUY_FROM`, `BUY_UNTIL`, `FRESH_S`, `_fresh_price`, `_buying_over`, `engine._buy_too_late` |
 
 ## Gap-down setup: signal, picks, entry
 
 | ID | Code |
 |---|---|
 | G0 | `setups.ON_HOLD`, `setups.enabled` |
-| G1 | `gapdown.market_ok`, `learnmode._gapdown` |
+| G1 | `gapdown.market_ok`, `engine._gapdown` |
 | G2 | `gapdown.avg_range_pct`, `volatile`, `yahoo_ranges` |
 | G3 | `gapdown.STOCK_GAP_MAX` |
 | G4 | `gapdown.picks` |
@@ -44,14 +44,14 @@ What a rule is, only the global RULES.md says.
 
 | ID | Code |
 |---|---|
-| O1 | `learnmode._buy_now`, `SPREAD_CAP` in both setups |
-| O2 | `learnmode._buy_now`, `_watch_buys`, `_buy_ended`, `selloff.run`, `reopen` |
-| O6 | `robinhood.find_order`, `order_status`, `learnmode._look_up_orders`, `_look_up_sale`, `_orders_open`, `_sell` |
-| O3 | `learnmode.tick`, `_start_cancel`, `_cancel_buy` |
-| O4 | `learnmode._drop_unfilled`, `_cancel_buy` |
-| O5 | `learnmode._sell`, `_sell_wait`, `_tell_states`, `robinhood.OPEN_ORDER`, `ENDED_ORDER` |
-| O9 | `learnmode._load_state`, `_save`, `_write_whole`, `_set_aside`, `_buy_checked` |
-| O10 | `learnmode._close_all` |
+| O1 | `engine._buy_now`, `SPREAD_CAP` in both setups |
+| O2 | `engine._buy_now`, `_watch_buys`, `_buy_ended`, `selloff.run`, `reopen` |
+| O6 | `robinhood.find_order`, `order_status`, `engine._look_up_orders`, `_look_up_sale`, `_orders_open`, `_sell` |
+| O3 | `engine.tick`, `_start_cancel`, `_cancel_buy` |
+| O4 | `engine._drop_unfilled`, `_cancel_buy` |
+| O5 | `engine._sell`, `_sell_wait`, `_tell_states`, `robinhood.OPEN_ORDER`, `ENDED_ORDER` |
+| O9 | `engine._load_state`, `_save`, `_write_whole`, `_set_aside`, `_buy_checked` |
+| O10 | `engine._close_all` |
 
 ## Exits and stops
 
@@ -64,22 +64,22 @@ What a rule is, only the global RULES.md says.
 | X5 | `selloff.run` |
 | X6 | `gapdown.exit_reason`, `SELL_HM` |
 | X7 | `gapdown.EMERG_PCT` |
-| X8 | `learnmode.friday_rule`, `tick` |
-| X9 | `learnmode._adopt`, `tick` |
-| X10 | `learnmode._sync_position`, `ADOPT_AFTER_SELL_S` |
-| X11 | `learnmode._sell` (`sale_due`, `sale_try`), `_missed_sales`, `setups._SellOff.exit` |
-| X12 | `learnmode._sell`, `tick` |
+| X8 | `engine.friday_rule`, `tick` |
+| X9 | `engine._adopt`, `tick` |
+| X10 | `engine._sync_position`, `ADOPT_AFTER_SELL_S` |
+| X11 | `engine._sell` (`sale_due`, `sale_try`), `_missed_sales`, `setups._SellOff.exit` |
+| X12 | `engine._sell`, `tick` |
 
 ## Crash breakers and hours
 
 | ID | Code |
 |---|---|
-| B1 | `learnmode._guard_ok`, `_trading_equity` |
-| B2 | `learnmode._guard_ok` |
-| B3 | `learnmode.GUARD_CONFIRM_S` |
-| B5 | `money.py`, `learnmode._guard_ok`, `__main__.cmd_report` |
-| B6 | `learnmode` |
-| H1 | `selloff.run`, `learnmode._gapdown` |
+| B1 | `engine._guard_ok`, `_trading_equity` |
+| B2 | `engine._guard_ok` |
+| B3 | `engine.GUARD_CONFIRM_S` |
+| B5 | `money.py`, `engine._guard_ok`, `__main__.cmd_report` |
+| B6 | `engine` |
+| H1 | `selloff.run`, `engine._gapdown` |
 | H2 | `setups._SellOff.exit` |
 | H3 | `common.HOLIDAYS`, `EARLY_CLOSE`, `close_clock` |
 

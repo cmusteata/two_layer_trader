@@ -3,7 +3,7 @@ returns the log (compare.py reads it). Started only by stories.py, in a worker p
 
 Safety: open_code() refuses any folder that stories.py did not unpack below the system's temp folder; TRADER_HOME and the current
 directory are a new temporary folder; no socket can be opened; the settings are the dict below, config.yaml is never read; the only
-account number is 900000001. The trader's own classes run unchanged: RobinhoodBroker(cfg, conn=World) and LearnTrader.
+account number is 900000001. The trader's own classes run unchanged: RobinhoodBroker(cfg, conn=World) and Engine (until r174: LearnTrader).
 """
 import builtins
 import copy
@@ -243,7 +243,9 @@ def open_code(folder):
     uuid.uuid4 = _Uuid4()
     sys.modules["yfinance"] = None                     # an import of it fails at once instead of trying the network
     sys.path.insert(0, str(folder))
-    import trader.common as CM, trader.robinhood as RH, trader.learnmode as LM, trader.__main__ as MAIN     # noqa: E401
+    import trader.common as CM, trader.robinhood as RH     # noqa: E401
+    LM = importlib.import_module("trader.engine" if (folder / "trader/engine.py").exists() else "trader.learnmode")     # its name until r174
+    import trader.__main__ as MAIN
     for name in ("selloff", "rallies", "learnshadow", "setups", "money", "gapdown"):
         if (folder / "trader" / f"{name}.py").exists():            # rallies and learnshadow are gone since r171
             importlib.import_module("trader." + name)
@@ -928,7 +930,8 @@ class World:
         CM.scale_limits(cfg, eq)
         if eq is None:
             cfg["limits_unknown"] = True
-        t = T.LM.LearnTrader(cfg, b, intraday_loader=lambda s: [], daily_loader=lambda s: [], clock=lambda: self.now,
+        trader_class = T.LM.Engine if hasattr(T.LM, "Engine") else T.LM.LearnTrader     # its name until r174
+        t = trader_class(cfg, b, intraday_loader=lambda s: [], daily_loader=lambda s: [], clock=lambda: self.now,
                              et_now=lambda: _VDateTime.fromtimestamp(self.now, NY))
         t.overnight_reader, t.gd_pool_fetch, t.login_expiry_reader = (lambda: None), (lambda: []), (lambda: None)
         t.gd_ranges_loader = lambda syms: {}
