@@ -36,7 +36,7 @@ them; a new one that holds an old check or uses an old name:
 If trader/ changes, more than selftest.py, both versions then play the same made-up stories (compare.py, dev against what is staged): 300, then 5,000.
 - No rule in RULES.md changes and no case is a bug: any difference is a problem, and after the first 300 it ends if there is one.
 - Otherwise every group of differences must be in differences.json there, with the rule or case that explains it, the number of its stories and the user's yes:
-  [{"group": "order more", "count": 38, "by": "S5" or "C1", "yes": "the user's words, with the date"}, ...]. A missing group is a problem.
+  [{"group": "order more", "count": 38, "by": "S1" or "C1", "yes": "the user's words, with the date"}, ...]. A missing group is a problem.
 With two versions not played yet the whole gate takes about 2 hours. What a version did is kept and used again. It ends without a result when compare.py may not run (15:30 to 16:05).
 """
 import ast, fnmatch, hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile

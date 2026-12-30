@@ -915,7 +915,7 @@ class RobinhoodBroker(Broker):
             return False
 
     def last_sell_fill(self, symbol: str) -> dict | None:
-        """(r90) {'time', 'price'} of the most recent filled sell of `symbol` (e.g. a sale made by hand)."""
+        """(r90) {'time', 'price'} of the most recent filled sell of `symbol` (e.g. a sale the trader has no answer for)."""
         return self.last_buy_fill(symbol, side="sell")
 
     def last_buy_fill(self, symbol: str, side: str = "buy") -> dict | None:
@@ -1194,12 +1194,12 @@ class RobinhoodBroker(Broker):
             if not foreign and min(aside, free) <= tol:
                 ok, self._resting = True, rest
                 self._unreserved = rest if free < aside else 0.0
-                if _t.time() - self._sent_at > RESTING_MAX_S:         # expired or cancelled by hand
+                if _t.time() - self._sent_at > RESTING_MAX_S:         # the buy no longer rests: expired or cancelled
                     open_, self._resting, self._unreserved = False, 0.0, 0.0
         if not ok and _t.time() - self._sent_at >= SETTLE_MAX_S:
             log("account_unsettled", orders=[o["sym"] for o in self._sent],
-                effect=f"cash and positions still do not add up {SETTLE_MAX_S} s after the order (a trade or deposit by "
-                       "hand?): this reading is used")
+                effect=f"cash and positions still do not add up {SETTLE_MAX_S} s after the order (e.g. a deposit): "
+                       "this reading is used")
             ok, open_, self._resting, self._unreserved = True, False, 0.0, 0.0
         self._settled = ok
         if ok and not open_:

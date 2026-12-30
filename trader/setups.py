@@ -6,7 +6,7 @@ Enabled list: config management.setups (default DEFAULT); an old management.entr
 from __future__ import annotations
 
 from . import gapdown as GD
-from .common import close_clock, round_px
+from .common import close_clock
 from . import selloff as SO
 
 
@@ -38,7 +38,7 @@ class _SellOff:
         now_ = t.et_now()
         hm = close_clock(now_)
         due = p.get("sale_due")
-        if due and hm >= SO.SELL_FROM and px > p["entry"] * (1 - SO.STOP_PCT / 100):
+        if due and hm >= SO.SELL_FROM and not SO.stopped(p["entry"], px):
             return due["why"]                          # (r164, RULES.md X11) decided before, not sold yet: whatever SPY does now
         spy_now = spy_entry = spy_day = None
         extended = p.get("so_extended")
@@ -50,7 +50,8 @@ class _SellOff:
             except Exception:
                 spy_day = None
         if hm >= SO.SELL_FROM and n_held >= SO.HOLD_DAYS:
-            # (r121) extended hold check: SPY now vs SPY at the entry (positions from before r121: that day's close)
+            # (r121) extended hold check: SPY now vs SPY at the entry (shares taken over, X9, and
+            # positions from before r121: that day's close; none on a day without trading: sold on day 5)
             spy_entry = p.get("spy_entry")
             if not spy_entry:
                 loader = getattr(t, "spy_close_loader", None) or SO.yahoo_spy_close
@@ -89,30 +90,6 @@ class _SellOff:
             return None
 
 
-class _Manual:
-    """(r111, user) Shares the trader did not buy (bought by hand, or transferred in from another account): kept
-    until the user sells them, protected by the sell-off setup's stop (STOP_PCT under the current average cost,
-    which follows Robinhood when shares are added). Checked in regular hours only; held overnight and over
-    weekends; never sold to make room. Not an entry setup (not in SETUPS): it never buys."""
-    NAME = EKIND = "manual"
-    POLICY = "manual_stop"
-    HOLDS_OVERNIGHT = True
-    STOP_PCT = SO.STOP_PCT
-
-    @staticmethod
-    def stop_px(entry: float) -> float:
-        return round_px(entry * (1 - _Manual.STOP_PCT / 100))      # (r164, RULES.md X9) under $1: 4 decimals
-
-    @staticmethod
-    def exit(t, p, px, session):
-        if (session or "regular") != "regular" or not px or not p.get("entry"):
-            return None
-        if px <= _Manual.stop_px(p["entry"]):
-            return f"stop: {(px / p['entry'] - 1) * 100:+.2f}% (manual/transferred position, -{_Manual.STOP_PCT:.0f}% under the average cost)"
-        return None
-
-
-MANUAL = _Manual
 SETUPS = {"gapdown": _GapDown, "selloff": _SellOff}
 DEFAULT = ["gapdown", "selloff"]
 # (r107, user 2026-11-16) Equal dollars per pick: the account is divided into SLOTS equal parts and every pick of
@@ -125,7 +102,7 @@ MAX_OPEN = {"gapdown": 3, "selloff": 15}
 LABEL = {"gapdown": "gap-down day (3 most volatile gap-downs, 1% dip or 9:35 -> 15:55)",
          "selloff": "sell-off reversal (5 highest-beta of the 20 biggest losers when SPY <= -1%, 15:50 -> 5 days, "
                     "10 if SPY is still below its entry level; all sold at the close on a SPY +3% day)"}
-BY_EKIND = {**{s.EKIND: s for s in SETUPS.values()}, _Manual.EKIND: _Manual}
+BY_EKIND = {s.EKIND: s for s in SETUPS.values()}
 POLICY = {s.EKIND: s.POLICY for s in SETUPS.values()}
 
 

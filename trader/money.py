@@ -75,35 +75,29 @@ def _error(t, e) -> None:
             pass
 
 
-def _unexplained(t, cash: float, held: dict, base: dict, small: float, exact: bool = False) -> tuple[float, float]:
-    """(money in + or out - since `base` that no trade explains, the same if every change in shares was a trade)."""
-    px, own, by_hand, sold = getattr(t, "_px", {}) or {}, 0.0, 0.0, None
+def _unexplained(t, cash: float, held: dict, base: dict, exact: bool = False) -> float:
+    """Money in + or out - since `base` that no trade explains. Every change in shares counts as a trade, but not a reverse split."""
+    px, traded, sold = getattr(t, "_px", {}) or {}, 0.0, None
     for s in {*base["held"], *held}:
         (q0, c0), (q1, c1) = base["held"].get(s, (0.0, 0.0)), held.get(s, (0.0, 0.0))
         if abs(q1 - q0) < 1e-9:
             continue
+        if 0 < q1 < q0 and c0 and c1 and abs(q1 * c1 / (q0 * c0) - 1) <= min(0.01, (1 - q1 / q0) / 10):
+            continue                                 # (X10) fewer shares, same total cost: a reverse split, as in `_sync_position`
         pos = t.state["positions"].get(s) or {}
         if q1 > q0:
-            cost = q1 * c1 - q0 * c0 if c1 and (c0 or not q0) else (q1 - q0) * float(pos.get("entry") or px.get(s) or 0)
-            mine = bool(pos) and pos.get("ekind") != "manual" and float(pos.get("qty") or 0) >= q1 - 1e-9
+            traded += q1 * c1 - q0 * c0 if c1 and (c0 or not q0) else (q1 - q0) * float(pos.get("entry") or px.get(s) or 0)
         else:
             if sold is None:                         # sales recorded since `base`, the last one per stock
                 from .learnmode import trades
                 sold = {x.get("ticker"): x for x in trades() if x.get("exit") and str(x.get("closed") or "") >= base["at"]}
             x, price = sold.get(s), None
             if x:
-                price, mine = float(x["exit"]), not any(w in str(x.get("why") or "") for w in ("by hand", "by Robinhood"))
-            else:
-                mine = bool(pos.get("selling"))
-                if exact and hasattr(t.broker, "last_sell_fill"):
-                    price = (t.broker.last_sell_fill(s) or {}).get("price")
-            cost = -(q0 - q1) * float(price or px.get(s) or c0)
-        own, by_hand = own + (cost if mine else 0.0), by_hand + (0.0 if mine else cost)
-    rest = cash - base["cash"] + own
-    full = rest + by_hand
-    if by_hand and abs(full) >= small and abs(rest) < small:
-        return rest, full                            # shares moved, the cash did not: transferred, or the cash follows later
-    return full, full
+                price = float(x["exit"])
+            elif exact and hasattr(t.broker, "last_sell_fill"):
+                price = (t.broker.last_sell_fill(s) or {}).get("price")
+            traded -= (q0 - q1) * float(price or px.get(s) or c0)
+    return cash - base["cash"] + traded
 
 
 def _watch(t, guard_file) -> float:
@@ -117,9 +111,8 @@ def _watch(t, guard_file) -> float:
     base, seen = m.get("base"), m.get("seen")
     if not read_json(guard_file):
         base = None                                  # no peak and no day's start saved: everything starts from this reading
-    amount, full = _unexplained(t, cash, held, base, small) if base else (0.0, 0.0)
-    hold = max(amount, full)
-    settled = max(abs(amount), abs(full)) < small
+    hold = amount = _unexplained(t, cash, held, base) if base else 0.0
+    settled = abs(amount) < small
     if not settled:
         # the time of the account reading; 0 = Robinhood did not answer and this is the old one: not a new reading
         stamp = getattr(b, "_pf_time", None)
@@ -132,7 +125,7 @@ def _watch(t, guard_file) -> float:
         busy = bool(getattr(b, "_sent", None)) or any(p.get("selling") or p.get("unsure") or not p.get("filled", True)
                                                       for p in t.state["positions"].values())
         if seen["reads"] >= ASK_READS and t.clock() - seen["at"] >= ASK_AFTER_S and not busy:
-            amount = round(_unexplained(t, cash, held, base, small, exact=True)[0], 2)      # sales by hand: their real price
+            amount = round(_unexplained(t, cash, held, base, exact=True), 2)      # sales without a trade record: their real price
             if abs(amount) >= ask:
                 has = {k: amount if seen[k] == seen["amount"] else seen[k] for k in ("start_has", "peak_has")}
                 m.setdefault("open", []).append({"at": seen["at"], "day": seen["day"], "amount": amount, **has})

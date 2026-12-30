@@ -1,6 +1,17 @@
 # Changelog
 
-Older entries (r166 and before, r168; r169 and loop: `chg-074`; the agents: `chg-072`, `chg-073`, `chg-076`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+
+## r174 (2026-12-30): every share in the account belongs to the trader
+The user's decision: nobody trades by hand in this account, so the trader no longer treats any share differently.
+- **X9, new:** 1 share or more of a stock no setup holds becomes a sell-off position, bought that day, with all its exits. Before: "manual", sold only at -20%.
+- **S5 is gone:** every share counts in the account, in the size of a pick (S1) and in the breakers (B1, B2). P23 is closed. S6, X8, H2 and O9 lose the words about manual shares.
+- **Lost records (O9):** the shares are sell-off positions and the user is told that their days count from today.
+- Limit on the size of a pick (S4): shares taken over don't start it, a rejected first buy leaves none, a handover starts it, and it ends when the last sell-off position is sold.
+- No average cost, or $0: no stop and no sale for room until Robinhood gives one; sold by day or rally; its profit is recorded as 0. Without a price too, the account value is unknown: no buys.
+- The stop of a sell-off position (X4) is exact at 20%. SPY's level for shares taken over is the close of their first day; none: sold on day 5.
+- The breaker check runs after the prices are read, not before. Shares moved in without cash can lead to the question "deposit?" (B5).
+- `_sync_manual` is now `_sync_position`. `stories_world.py` shows the real kind of a position.
 
 ## Texts (2026-12-29): auditor-text
 Text only (user), written by the lead: no rule changes.
@@ -57,20 +68,3 @@ The user's decision (rules O6 and X10, his words). O7, O8 and B4 are gone. r172 
 - **Robinhood's shares and average cost count (X10):** a new cost is taken over also when the number of shares is the same. Splits of any size are recognized. Reasons: own order, split with its ratio, or "changed by Robinhood".
 - `gate.py`: the two replays without any answer to the second buy expect 1 position, not 4.
 - After a sale without an answer the position ends only after 3 account readings in a row without the shares (X12). Before: after one.
-
-## r171 (2026-12-26): signals, weights, lessons and statistics removed
-The user wants smaller code. No rule and no trade of a setup changes.
-- Gone: `learnshadow.py`, `backtest.py`, the commands `show`, `bars`, `tools`, the daily list of candidates and its refresh every 30 minutes, price bars for shares bought by hand, and in `_sell` the wait for a tighter spread, which no sale used any more.
-- A sale no longer writes the weights file. New trade records and `TRADE closed` events have no signals or lessons. Old files stay as they are.
-- `status` has no Universe, Size, Shadow, Learning and no stop per position (it was never the stop that sells); the start screen has no "Learning mode" line.
-- Old settings are ignored: `robinhood_lists`, `learn_max_stocks`, `exit_mode`; `entry_mode: playbook` still means no buys.
-- To log in without starting the trader there is no command any more (it was `tools` or `bars`).
-
-## r170 (2026-12-26): the old momentum entries removed
-The user wants smaller code. The setups are the only mode now; no rule changes, and no trade of a setup.
-- Gone: `playbook.py`, `macro.py`, `overnight.py`, `riskview.py`, the momentum buys, exits and guards in `learnmode.py`, the commands `macro` and `mag7`, and their lines in `status`. No more `learn_equity` events: `show` has no day total for new days.
-- Bug fix (X9): for shares bought by hand the trader could replace the average cost with the price of the last buy (`_rebuild`), so the 20% stop counted from the wrong price. New positions count from the average cost, as the rule says. One saved earlier with a replaced price isn't corrected until its number of shares changes; none is open.
-- A position of a kind that no setup knows gets the 20% stop of shares bought by hand and, as before, is sold before a weekend or holiday (shares bought by hand are kept); there is none.
-
-## Build tools (2026-12-26, after r169): checkguard
-`gate.py` refuses a removed or changed old check without a reason in the report folder's `checks.json` (user; it happened twice in r169).
