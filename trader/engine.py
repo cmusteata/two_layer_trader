@@ -12,7 +12,7 @@ import tempfile
 import time
 
 from .brokers import AccountUnknown, Position
-from .common import DATA, close_clock, close_hm, log, now, read_json, record, round_px, scale_limits, write_json
+from .common import DATA, close_clock, close_hm, log, now, read_json, record, round_px, write_json
 from . import money as MN
 from . import gapdown as GD
 from . import selloff as SO
@@ -45,14 +45,12 @@ def trades() -> list:
     return out
 
 
-ROOM_WAIT_SECONDS = 20       # (r108) after selling to make room: wait for the cash before the next setup buy
 # (r114) crash breakers for setup buys (data/research/review/pf_guard.out: never hit in 2 years of both setups, so they
 # cost nothing on history; every guard tight enough to fire there only blocked profitable buys). Stops keep working.
 GUARD_DAY_PCT = 7.0          # no new setup buys for the rest of the day once the account is 7% under the day's start
 GUARD_CONFIRM_S = 60         # (r149) a breach counts only if a reading >= 60 s later still shows it
 ADOPT_AFTER_SELL_S = 600     # (r149) a stock the trader sold is not adopted from the account list for 10 min
 GUARD_PEAK_PCT = 15.0        # no new setup buys once 15% under the peak, until `python -m trader resume`
-ROOM_NO_REBUY_MIN = 30        # a stock sold to make room is not bought back in the same signal
 
 
 # ---------------------------------------------------------------- the trader
@@ -388,18 +386,12 @@ class Engine:
             return False
         if self._trading_equity() is None:
             raise AccountUnknown("account value not readable")
-        if self.cfg.get("limits_unknown"):             # (r162, S7) the account could not be read at the start: ceilings now
-            scale_limits(self.cfg, self.broker.equity(getattr(self, "_px", {}) or {}))
-            self.cfg.pop("limits_unknown")
         if not self._guard_ok():
             if self.clock() - getattr(self, "_guard_logged", 0) > 1800:
                 log("buy_blocked", ticker=sym, why="account guard (r114): see ACCOUNT_GUARD", setup=ekind)
                 self._guard_logged = self.clock()
             self._buys_held = True                     # (r155) no other pick can be bought now either
             return False
-        if self.clock() < getattr(self, "_room_wait", 0):
-            self._buys_held = True
-            return False                               # (r108) sells that make room are filling: buy on the next loop
         if sp is None and getattr(self.broker, "gives_spread", False):
             # (r159, RULES.md O1) spread unknown: the quote is read once more; still unknown = the next pick. A rate limit
             # is not an unknown spread: same pick on the next loop (O2).
@@ -419,21 +411,9 @@ class Engine:
                 return False
             px = again
             self._px = {**(getattr(self, "_px", {}) or {}), sym: px}
-        need_ = self._setup_want(px)[0] * px * 1.003
-        short_ = need_ - self.broker.cash()
-        if short_ > 0 and self._make_room(short_, session, sym):
-            if hasattr(self.broker, "_pf_time"):
-                self.broker._pf_time = 0.0
-            if self._orders_open() or not self._account_ready() or need_ > self.broker.cash():      # (r173, O6) that sale has no answer
-                self._room_wait = self.clock() + ROOM_WAIT_SECONDS
-                return False
         cash_now = self.broker.cash()
         if px * 1.003 > cash_now:
             self._cash_short("buy_skipped_cash", sym, price=px, cash=round(cash_now, 2), why=why)
-            return False
-        cap_why, room_ = self._setup_cap(sym, px)
-        if cap_why:
-            self._cash_short("buy_skipped_cap", sym, price=px, limit=cap_why, why=why)
             return False                               # the setup takes its next pick
         if hasattr(self.broker, "_pf_time") and getattr(self.broker, "account_age", lambda: 1e9)() > 5:
             self.broker._pf_time = 0.0                 # (r157: read moments ago by the check above, not twice)
@@ -442,9 +422,6 @@ class Engine:
         bid, ask = self._bid_ask(sym)
         limit = round_px(min(ask, px * (1 + cap)) if ask and sp is not None else px * 1.002)
         want, why_q = self._setup_want(px)             # (r107) equal dollars per pick: account / slots, whole shares, at least 1
-        if room_ is not None and want * px > room_:    # (r107) the ceilings shrink the order, not skip it
-            want = max(1, int(room_ // px))
-            why_q += f", cut to {want} by the account ceilings"
         qty = max(1, min(want, int(cash_now // (px * 1.003))))
         if self._buy_paused(sym):                      # again: the readings above can take a while
             return False
@@ -1012,75 +989,6 @@ class Engine:
         want = SU.pick_qty(px, slot * n_sl, n_sl)
         return want, f"setup size: 1/{n_sl} of the account (${slot:,.0f}{note}) per pick = {want} share(s)"
 
-    def _make_room(self, shortfall: float, session, for_sym: str) -> bool:
-        """(r108, user) A new setup pick would be cut or skipped for cash: sell sell-off positions that are on
-        their 4th trading day (sold tomorrow anyway) and in profit, the largest profit first, until the pick
-        fits. Losers and younger positions are never sold for this (they still recover: data/research/review/
-        day5_odds.out). Regular hours only. Returns True if anything was sold."""
-        from . import selloff as _SO
-        if (session or "regular") != "regular" or self._paused():         # (r165, RULES.md B6)
-            return False
-        if any(str((p_.get("selling") or {}).get("why")).startswith("making room") for p_ in self.state["positions"].values()):
-            return False                               # (r164, RULES.md L5) that sale is open or without an answer: no other stock
-        today = self.et_now().date()
-        px_now = getattr(self, "_px", {}) or {}
-        cands = []
-        for s_, p_ in self.state["positions"].items():
-            if p_.get("ekind") != _SO.EKIND or not p_.get("filled") or p_.get("selling"):
-                continue
-            if _SO.days_held(p_.get("at") or 0, today) != _SO.HOLD_DAYS - 1:
-                continue
-            q_ = px_now.get(s_)
-            if not q_ or not p_["entry"] or q_ <= p_["entry"]:      # no average cost: a profit is not known
-                continue
-            cands.append((q_ / p_["entry"] - 1, s_, q_))
-        freed, sold = 0.0, []
-        for pr_, s_, q_ in sorted(cands, reverse=True):
-            if freed >= shortfall:
-                break
-            qty_ = float(self.state["positions"][s_].get("qty") or 1)
-            self._sell(s_, q_, f"making room for a new signal ({for_sym}): day 4 of 5, in profit {pr_ * 100:+.2f}%",
-                       session)
-            p_after = self.state["positions"].get(s_)
-            if p_after is None or p_after.get("selling"):
-                freed += qty_ * q_ * 0.997
-                sold.append(s_)
-                self.state.setdefault("backoff", {})[s_] = self.clock() + ROOM_NO_REBUY_MIN * 60
-            if p_after is not None and p_after.get("selling"):
-                break                                  # (r164, RULES.md L5) not filled yet: the next one only after it
-        if sold:
-            log("room_made", for_pick=for_sym, sold=sold, short_by=round(shortfall, 2), freed=round(freed, 2),
-                rule="sell-off positions on day 4 and in profit, largest profit first")
-            self._save()
-        return bool(sold)
-
-    def _setup_cap(self, sym, px) -> str | None:
-        """(r105) Hard ceilings for setup buys (limits.max_position_usd / max_total_usd, scaled from the account at
-        start: 25% / 50%). Exposure = every position in the account (broker) plus bought-but-unfilled ones (state),
-        at the latest price. Returns (why a 1-share buy at px would break a ceiling or None, dollars still allowed
-        for this pick or None = no ceiling). (r107) Larger orders are cut to the allowed dollars by the caller."""
-        L = self.cfg.get("limits") or {}
-        pos_max, tot_max = L.get("max_position_usd"), L.get("max_total_usd")
-        if pos_max and px > pos_max:
-            return f"1 share ${px:,.2f} over the max position ${pos_max:,.2f}", 0.0
-        if not tot_max:
-            return None, pos_max or None
-        px_now = getattr(self, "_px", {}) or {}
-        held = {}
-        try:
-            for s_, p_ in (self.broker.positions() or {}).items():
-                held[s_] = p_.qty * (px_now.get(s_) or p_.avg_cost)
-        except Exception:
-            pass
-        for s_, p_ in self.state["positions"].items():
-            whole = (p_.get("qty") or 1) * (px_now.get(s_) or p_.get("entry") or 0)
-            # (r164, RULES.md L4) a buy that is still open counts with its whole quantity, arrived shares included, once
-            held[s_] = held.get(s_, whole) if p_.get("cost_confirmed") else max(held.get(s_, 0), whole)
-        total = sum(held.values())
-        if total + px > tot_max:
-            return f"open ${total:,.2f} + ${px:,.2f} over the max total ${tot_max:,.2f}", 0.0
-        return None, min(pos_max or 1e18, tot_max - total)
-
     def _drop_unfilled(self, sym, p, why, again=False) -> bool:
         """(r141) Cancels the open buy order of a position that never filled and drops it (no trade record).
         False if it filled after all, or is not listed as ended yet (the caller keeps it). again: see `_buy_ended`."""
@@ -1109,7 +1017,7 @@ class Engine:
         return True
 
     def _cash_short(self, event, sym, **kw):
-        """Log a buy blocked by cash or a ceiling: once per stock per 30 min."""
+        """Log a buy blocked by cash: once per stock per 30 min."""
         seen = self.state.setdefault("cash_logged", {})
         key = f"{event}:{sym}"
         if self.clock() - seen.get(key, 0) < CASH_LOG_MIN * 60:
@@ -1293,7 +1201,7 @@ class Engine:
 
     def _adopt(self, sym, pos) -> None:
         """(RULES.md X9) Shares no setup holds: a sell-off position from now on, bought today. entry 0: no average cost known, so no
-        stop (X4) and no sale to make room (L5) until Robinhood gives one (X10)."""
+        stop (X4) until Robinhood gives one (X10)."""
         if not any(p_.get("ekind") == SO.EKIND for p_ in self.state["positions"].values()):
             self.state.pop("slot_lock", None)          # (S4) the last sell-off position was sold: its limit is over
         self.state["positions"][sym] = {"entry": pos.avg_cost or 0.0, "at": self.clock(), "kind": "adopted", "qty": pos.qty,

@@ -13,12 +13,10 @@ What a rule is, only the global RULES.md says.
 | S3 | "low cash: buys only what the cash covers" |
 | S4 | "(r122) while sell-off positions are open" |
 | S6 | `r157_tests` "(S6...)", "(r174) [C3]" |
-| S7 | `r162_tests` "(r162, S7...)" |
+| S7 | `r162_tests` "(r162, S7...)", "(r176) [C4]" |
 | L1 | "(r110) nothing bought before 9:30", "same day: gap-down buys at 9:35" |
 | L2 | "(example L2)" |
 | L3 | "same day: gap-down buys at 9:35" |
-| L4 | "(r105) setup buys respect the hard ceilings", "(r107) a $60 max position" |
-| L5 | "(r108) no cash for a new signal" |
 
 ## Sell-off setup: signal, picks, entry
 
@@ -47,7 +45,7 @@ What a rule is, only the global RULES.md says.
 | ID | Test |
 |---|---|
 | O1 | "(example O1)", "(r159, O1...)" |
-| O2 | "quotes complete: signal; the first buy (Z1, highest beta) is rate-limited", "(r166)" checks C17 to C24, C31 |
+| O2 | "quotes complete: signal; the first buy (Z1, highest beta) is rate-limited", "(r166)" checks C17 to C24, C31, "(r176) [C6]" |
 | O6 | `r173_tests` |
 | O3 | "(r107) partial fill of a setup buy", "(r166)" checks C1 to C7, C14, C15 |
 | O4 | "(r141)" checks, "(r166)" check C16 |
@@ -78,9 +76,9 @@ What a rule is, only the global RULES.md says.
 |---|---|
 | B1 | "day breaker", "(r174)" checks C8, C29 |
 | B2 | "peak breaker", "(B2)", "(r174) [C29]" |
-| B3 | "account guard: one low reading only pauses buys" |
-| B5 | `r163_tests` "(r163) [C1]" to "[C43]", "(r174) [C28]" |
-| B6 | `r165_tests` |
+| B3 | "account guard: one low reading only pauses buys", "(r176) [C6]" |
+| B5 | `r163_tests` "(r163) [C1]" to "[C34]", "[C36]" to "[C43]", "(r174) [C28]", "(r176) [C7]" |
+| B6 | `r165_tests`, "(r176) [C8]" |
 | H1 | "SPY only -0.3%: no buys", "held through after hours" |
 | H2 | "held through after hours", "under the stop: not sold after hours", "(r174) [C9]" |
 | H3 | `calendar_tests` |

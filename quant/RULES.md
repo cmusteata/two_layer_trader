@@ -18,8 +18,6 @@ What a rule is, only the global RULES.md says.
 | L1 | `rv/gd_retest.py`, `rv/so_npicks.py` |
 | L2 | `rv/cap.py` |
 | L3 | `rv/two_tests.py`, `rv/gd_add_so.py` |
-| L4 | `rv/p4_run.py`, `rv/p4_extra.py` |
-| L5 | `rv/swap_rule.py`, `rv/day5_odds.py` (never fired at 1/23) |
 
 ## Sell-off setup: signal, picks, entry
 

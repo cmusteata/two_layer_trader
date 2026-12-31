@@ -2,6 +2,12 @@
 
 Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`; folders to handoff-short: `chg-084`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## r176 (2026-12-31): no ceilings, no sale to make room (L4, L5 gone)
+The user's decision. L4 never blocked a buy but could wrongly block one later; L5 never fired.
+- When cash is short only S3 counts: the whole shares it covers, else the pick is skipped. Nothing is sold for a pick.
+- S7, O2, B5 and B6 lose the words about both. P33 and P43 are closed (`chg-085`).
+- Gone with them: the 30 minutes without buying back a stock sold for room. The old settings in `config.yaml` change nothing; `scale_limits` and `MANAGEMENT_DEFAULTS` stay for the stories and replays.
+
 ## Texts (2026-12-30): auditor
 Texts only (user), written by the lead: no rule changes, nothing in `trader/`.
 - `auditor.md` has the same form as the other five agent files: who the agent is, the same rules word for word, what it gets, what it checks, its answer, what it never does. What it checks and its order of work stay word for word, with two small additions: point 8 also names files from `data/`, and in a study results are counted per day.

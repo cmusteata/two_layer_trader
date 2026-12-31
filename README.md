@@ -57,7 +57,7 @@ the settings say. Its rules, for when it is switched on again:
 
 ### Other rules
 
-- When cash is short for a new pick, sell-off positions on day 4 and in profit are sold first, largest profit first.
+- When cash is short for a new pick, the trader buys the whole shares it covers and skips the pick if it covers none. Nothing is sold for a pick.
 - **Every share in the account belongs to the trader.** 1 share or more of a stock no setup holds becomes a sell-off position, bought that day, with all its exits and
   its stop (not within 10 minutes after the trader sold the same stock). Shares added to a stock a setup holds join that position: one average cost, and
   the setup's exits and stop apply to all of them. When Robinhood changes the number of shares or the average cost, for example by a split, the
@@ -68,7 +68,6 @@ the settings say. Its rules, for when it is switched on again:
 
 - **Crash breakers** (they stop buys, not exits): down 7% from the day's start: no buys for the rest of that
   day. Down 15% from its peak: none until `python -m trader resume`. Both must still show 60 seconds later.
-- **Ceilings:** one position at most 25% of the account, all positions together at most 50%. These are the defaults; `config.yaml` can change them.
 - **Orders:** limit orders, whole shares. A buy that isn't filled is cancelled, a sale is cancelled and sent again. The trader never sells more than
   is there. An order without an answer is looked up in Robinhood's order list; until it is clear what became of it, the trader buys nothing. There is never a
   second order in a stock while the first is open: a stop waits until an open buy of that stock has ended.

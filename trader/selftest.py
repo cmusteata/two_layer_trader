@@ -1374,7 +1374,7 @@ def selloff_tests(base):
     cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
     cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown"}
     cfg["management"].pop("setups", None)
-    cfg["limits"] = {**cfg["limits"], "max_position_usd": 1e9, "max_total_usd": 1e9}     # ceilings tested below
+    cfg["limits"] = {**cfg["limits"], "max_position_usd": 1e9, "max_total_usd": 1e9}
 
     class SB(PaperBroker):
         prev = {}
@@ -1524,70 +1524,6 @@ def selloff_tests(base):
     t2.tick("regular", [])
     check("SPY only -0.6%: no sell-off buys; low cash: buys only what the cash covers (1 x $15 of $30), the rest skipped",
           no_sig and len([o for o in SB.orders if o[1] == "buy"]) == 1, str(SB.orders))
-    # (r108) cash short for a new signal: sell-off positions on day 4 and in profit are sold, largest profit first
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), PAPER_FILE):
-        f.unlink(missing_ok=True)
-    SB.orders = []
-    prev_saved = dict(SB.prev)
-    cfg5 = copy.deepcopy(cfg)
-    cfg5["management"]["setup_slots"] = 5                # 1/5 of $1,200 = $240 per pick: 5 picks use all the cash
-    old5, new5 = ["L1", "L2", "L3", "L4", "L5"], ["N1", "N2", "N3", "N4", "N5"]
-    SB.prev = {"SPY": 600.0, **{s_: 20.0 for s_ in old5 + new5 + ["V1", "V2", "V3", "V4"]}}
-    b5 = SB(1215.0, Prices({"SPY": 590.0, "L1": 16.0, "L2": 16.0, "L3": 16.0, "L4": 16.0, "L5": 16.0,
-                            **{s_: 20.0 for s_ in new5 + ["V1", "V2", "V3", "V4"]}}))
-    t5 = LM.Engine(cfg5, b5, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
-                        clock=lambda: clock["t"], et_now=lambda: when["t"])
-    t5.gd_ranges_loader = lambda syms: stocks
-    t5.so_liquid_loader = lambda syms: old5 + new5
-    t5.overnight_reader = lambda: None
-    at(17, 8, 30)                                        # Tuesday 11-17: first signal, 5 picks
-    t5.tick("premarket", [])
-    at(17, 15, 51)
-    t5.tick("regular", [])
-    first5 = sorted(t5.state["positions"])
-    # day 3 (Friday 11-20): winners exist but the positions are too young
-    b5.prices.px.update({"SPY": 600.0, "L1": 17.0, "L2": 18.0, "L3": 15.0, "L4": 16.0, "L5": 16.5})
-    at(20, 10, 0)
-    t5.tick("regular", [])
-    young = t5._make_room(200.0, "regular", "X")
-    n_young = len([o for o in SB.orders if o[1] == "sell"])
-    # day 4 (Monday 11-23): a new signal, no cash. L2 +12.5%, L1 +6%, L5 +3%; L3 at a loss, L4 flat
-    SB.prev = {**SB.prev, "SPY": 600.0, "L1": 17.0, "L2": 18.0, "L3": 15.0, "L4": 16.0, "L5": 16.5}
-    b5.prices.px.update({"SPY": 590.0, "N1": 17.0, "N2": 17.5, "N3": 18.0, "N4": 18.5, "N5": 19.0})
-    at(23, 8, 30)
-    t5.tick("premarket", [])
-    at(23, 15, 51)
-    t5.tick("regular", [])
-    sold5 = [o[0] for o in SB.orders if o[1] == "sell"]
-    pos5 = t5.state["positions"]
-    full5 = [s_ for s_ in new5 if s_ in pos5 and pos5[s_]["qty"] * pos5[s_]["entry"] > 200]
-    check("(r108) no cash for a new signal: day-4 sell-off winners are sold, largest profit first (L2, L1, L5); "
-          "the loser L3 and the flat L4 stay; nothing is sold on day 3; the new picks are bought at full size "
-          "while the freed cash lasts",
-          first5 == old5 and not young and n_young == 0 and sold5 == ["L2", "L1", "L5"]
-          and "L3" in pos5 and "L4" in pos5 and full5 == ["N1", "N2", "N3"],
-          str((first5, young, n_young, sold5, sorted(pos5), {k_: v_["qty"] for k_, v_ in pos5.items()})))
-    SB.prev = prev_saved
-    # (r107) a ceiling smaller than the pick size cuts the order instead of skipping the pick
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), PAPER_FILE):
-        f.unlink(missing_ok=True)
-    SB.orders = []
-    cfg4 = copy.deepcopy(cfg)
-    cfg4["limits"] = {**cfg4["limits"], "max_position_usd": 60.0, "max_total_usd": 1e9}
-    b4 = SB(5000.0, Prices({"SPY": 590.0, "L1": 14.0, "L2": 15.0, "L3": 15.0, "L4": 15.0, "L5": 15.0, "L6": 15.0,
-                            "V1": 20.0, "V2": 20.0}))
-    t4 = LM.Engine(cfg4, b4, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
-                        clock=lambda: clock["t"], et_now=lambda: when["t"])
-    t4.gd_ranges_loader = lambda syms: stocks
-    t4.so_liquid_loader = lambda syms: ["L1", "L2", "L3", "L4", "L5", "L6"]
-    t4.overnight_reader = lambda: None
-    at(24, 8, 30)
-    t4.tick("premarket", [])
-    at(24, 15, 51)
-    t4.tick("regular", [])
-    cut = {k_: p_["qty"] for k_, p_ in t4.state["positions"].items()}
-    check("(r107) a $60 max position cuts a ~$217 pick to 4 shares of $14-15; no pick is skipped",
-          len(cut) == 5 and all(v_ == 4 for v_ in cut.values()), str(cut))
     # (r107) a buy of several shares that fills only in part: keep what filled, cancel the rest
     for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), PAPER_FILE):
         f.unlink(missing_ok=True)
@@ -1620,28 +1556,6 @@ def selloff_tests(base):
     check("(r107) partial fill of a setup buy: the position keeps the filled shares (4 of ~14) and the rest is cancelled",
           len(wanted) == 5 and all(v_ > 4 for v_ in wanted.values()) and all(v_ == 4 for v_ in kept.values())
           and len(cancelled) == 5 and all(bp.positions()[k_].qty == 4 for k_ in kept), str((wanted, kept, cancelled)))
-    # (r105) hard ceilings: a share over the max position is skipped (next pick); total exposure capped
-    for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), PAPER_FILE):
-        f.unlink(missing_ok=True)
-    SB.orders = []
-    cfg3 = copy.deepcopy(cfg)
-    cfg3["limits"] = {**cfg3["limits"], "max_position_usd": 30.0, "max_total_usd": 50.0}
-    cfg3["management"]["setup_slots"] = 400              # $12.50 per pick of $5,000: 1 share each
-    b3 = SB(5000.0, Prices({"SPY": 590.0, "L1": 14.0, "L2": 40.0, "L3": 15.0, "L4": 15.0, "L5": 15.0, "L6": 15.0,
-                            "V1": 20.0, "V2": 20.0}))
-    t3 = LM.Engine(cfg3, b3, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
-                        clock=lambda: clock["t"], et_now=lambda: when["t"])
-    t3.gd_ranges_loader = lambda syms: stocks
-    t3.so_liquid_loader = lambda syms: ["L1", "L2", "L3", "L4", "L5", "L6"]
-    t3.overnight_reader = lambda: None
-    at(24, 8, 30)                                     # Tuesday (Wed 11-25 is a pre-holiday flatten day)
-    t3.tick("premarket", [])
-    at(24, 15, 51)
-    t3.tick("regular", [])
-    capped = [o[0] for o in SB.orders if o[1] == "buy"]
-    check("(r105) setup buys respect the hard ceilings: L2 ($40 > $30 max position) skipped for the next pick; "
-          "total open stops at $50 (L5 would make $59)",
-          capped == ["L1", "L3", "L4"], str(capped))
 
 
 def learnmode_tests(base):
@@ -4030,14 +3944,6 @@ def r163_tests(base):
         return (first == 5 and q == [1000.0] and a.ps()[0] == 7000 and got == 5, (first, q, a.ps(), got))
     case("C34", "deposit during a sell-off: peak 7,000, the pick stays locked at 5 shares (not 6)", c34, "B5, S4")
 
-    def c35():
-        a = acct(pct=(0.25, 0.50))
-        a.money(1000).ask()
-        before, q = a.limits(), a.questions()
-        a.answer("deposit")
-        return (q == [1000.0] and before == (1500, 3000) and a.limits() == (1750, 3500), (q, before, a.limits()))
-    case("C35", "order ceilings 1,500 / 3,000 before the answer, 1,750 / 3,500 after deposit", c35, "B5, L4")
-
     def c36():
         a = acct()
         a.sh.at(19, 0)
@@ -4612,22 +4518,6 @@ def r164_tests(base):
     case("C20", "X9", "manual shares at $1.23: not sold at 0.9841, sold at 0.9840", lambda: stop_at(1.23, 0.9841, 0.9840))
     case("C15", "X9", "shares no setup bought, at $12.47: not sold at 9.98, sold at 9.97", lambda: stop_at(12.47, 9.98, 9.97))
 
-    def c21():
-        out = []
-        for total in (None, 3000.0):              # without the total ceiling the next pick is 30 shares, with it 20
-            w = shop(cash=46000.0)
-            if total:
-                w.cfg["limits"].update(max_total_usd=total)
-            w.px["L2"] = 50.0
-            w.trouble = {"L1": [("part ok", 8)]}
-            # once L1's 20 shares are ordered: one position at most $1,500 (L4), 30 shares at $50
-            w.on_place = lambda o, w=w: w.cfg["limits"].update(max_position_usd=1500.0) if o["sym"] == "L1" else None
-            w.at(15, 50).go(15, 52)
-            a, b = w.sent("L1"), w.sent("L2")
-            out.append((a[0]["q"], a[0]["got"], b[0]["q"]) if a and b else None)
-        return out == [(20, 8, 30), (20, 8, 20)], out
-    case("C21", "L4", "20 ordered, 8 arrived, rest open, total ceiling $3,000: the next pick at $50 is 20 shares", c21)
-
     def cancelled_text(h, m, day):
         n0 = mark()
         w = owns()
@@ -4835,14 +4725,6 @@ def r164_tests(base):
         sale = w.sent("A", "sell")
         return bool(sale) and not buys, sent_at(w)[:4]
     case("C45", "S6, O6", "a sale without an answer, the list unreadable: no setup buy", c45)
-
-    def c46():
-        w = owns(("A", "B"), spy=590.0, cash=50.0)
-        w.px.update(A=105.0, B=103.0)
-        w.trouble = {"A": ["lost"]}
-        w.at(15, 50, day=21).go(15, 58, day=21)
-        return bool(w.sent("A", "sell")) and not w.sent("B") and w.held().get("B") == 10, (sent_at(w), w.held())
-    case("C46", "L5, O7", "making room, the sale of A without an answer: B is not sold", c46)
 
     def lost_with(shares, hand=None, listed=None):
         """L1's order is lost; `shares` of L1 are in the account; hand: shares of an order by the user, listed from `listed` on."""
@@ -6064,14 +5946,14 @@ def worked_example_tests(base):
             return Result(True, None if got < qty else self.px[s], "filled", f"order-{self.n}")
 
     class World:
-        def __init__(self, cash=23000.0, max_pos=1e9, max_total=1e9):
+        def __init__(self, cash=23000.0):
             for f in (LM.STATE_FILE, _state_copy(LM.STATE_FILE), LM.GUARD_FILE(), LM.TRADES_FILE):
                 f.unlink(missing_ok=True)
             cfg = copy.deepcopy(base)
             cfg["sessions"] = ["premarket", "regular", "afterhours", "overnight"]
             cfg["management"] = {**cfg.get("management", {}), "exit_mode": "policy", "entry_mode": "gapdown",
                                  "setups": ["gapdown", "selloff"]}
-            cfg["limits"] = {**cfg["limits"], "max_position_usd": max_pos, "max_total_usd": max_total}
+            cfg["limits"] = {**cfg["limits"], "max_position_usd": 1e9, "max_total_usd": 1e9}
             self.b, self.liquid, self.betas, self.ranges, self.allday = W(cash), [], {}, {}, {}
             self.b.now = dt.datetime(2026, 12, 7, 8, 0, tzinfo=ny)
             t = self.t = LM.Engine(cfg, self.b, intraday_loader=lambda s_: [], daily_loader=lambda s_: [],
@@ -6178,16 +6060,6 @@ def worked_example_tests(base):
         ex("L2", "four sell-off days in a row: 4 x 5 = 20 positions open at once", len(w.t.state["positions"]), 20)
         w = World(); w.hold("L2", 10, 100.0, "12-07").signal("12-08", many[:7])
         ex("L3", "the second-ranked pick is already held: ranks 1, 3, 4, 5, 6 are bought", list(w.bought()), ["L1", "L3", "L4", "L5", "L6"])
-        w = World(max_pos=500.0, max_total=1250.0); w.signal("12-08", five)
-        ex("L4", "ceilings 500 a position and 1,250 in all, picks at $100: 5, 5, 2 shares, then no room for one more",
-           w.bought(), {"L1": 5, "L2": 5, "L3": 2})
-        w = World(cash=500.0)                                                       # account 23,000: 500 + 22,500 of shares
-        for s_, q, e_, p_, day in (("A", 10, 100.0, 105.0, "12-02"), ("B", 10, 100.0, 110.0, "12-02"), ("C", 10, 100.0, 95.0, "12-02"),
-                                   ("D", 194, 90.0, 100.0, "12-03")):
-            w.hold(s_, q, e_, day); w.b.px[s_] = p_                                 # 1,050 + 1,100 + 950 + 19,400 = 22,500
-        w.signal("12-08", ["L1", "L2"])                                             # 12-02 -> 12-08 = day 4, 12-03 = day 3
-        ex("L5", "cash short: the day-4 winners go, +10% before +5%; the day-4 loser and the day-3 winner stay; both picks bought",
-           [[s_ for s_, _ in w.sold()], w.bought()], [["B", "A"], {"L1": 10, "L2": 10}])
 
         # ---- sell-off entry
         got = []
@@ -8193,34 +8065,6 @@ def r173_tests(base):
             detail += (at_send,)
         return ok, detail
 
-    def c104():
-        others = ("B", "C", "D")                                      # 3 x 73 shares at $100 = $21,900
-        w = wire(_Shop(base, cash=0.0, pos={"A": 10.0, **{s_: 73.0 for s_ in others}}))
-        w.px.update(A=110.0, L1=95.0, SPY=592.8, **{s_: 100.0 for s_ in others})
-        with w.quiet():
-            w.now += 60
-            w.t.tick("premarket", [])
-        for s_ in ("A", *others):
-            w.t.state["positions"][s_].update(ekind="selloff", policy="so_5d", kind="sell-off pick", spy_entry=600.0,
-                                              at=w.ts(15, 50, day=9 if s_ == "A" else 14), filled=True, cost_confirmed=True)
-        with w.quiet():
-            w.t._save()
-        w.trouble = {"A": "through"}
-        w.send_at = {"A": w.ts(15, 50, 10)}
-        shown = w.ts(15, 50, 55)
-
-        def sale(o):
-            if o["sym"] == "A" and o["side"] == "sell":
-                w.px["A"], o["from"] = 109.67, shown
-        w.on_place = sale
-        w.at(15, 50).go(15, 58)
-        sold = [o["q"] for o in w.sent("A", "sell")]
-        buys = w.sent(side="buy")
-        seen = reads(w, "A", shown)
-        ok = (sold == [10.0] and bool(buys) and bool(seen) and buys[0]["sent_at"] > seen[0]
-              and (buys[0]["sym"], buys[0]["q"]) == ("L1", 10.0))
-        return ok, (sold, [(o["sym"], o["q"], round(o["sent_at"] - w.ts(15, 50))) for o in buys][:4])
-
     def c105():
         w = wire(_owns(base, spy=600.0))
         w.px.update(SPY=600.0, L1=99.0)
@@ -8253,8 +8097,6 @@ def r173_tests(base):
                      "(X12, O6)", lambda: c103(None)),
             ("C107", "2 readings without L1, then 10 again: L1 stays; one second sale of 10 after R3, not before 15:50:50, "
                      "filled, L1 ended (X12, O6)", lambda: c103(2)),
-            ("C104", "sale for room filled without an answer: no buy before the order list shows it; then first 10 L1 "
-                     "(O6, L5)", c104),
             ("C105", "Robinhood shows 15 L1 at $98: taken over as changed by Robinhood, nothing sent; one sale of 15 on 12-22 "
                      "at 15:50 (X10, X1)", c105)):
         try:
@@ -8631,8 +8473,6 @@ def r174_tests(base):
             ("C21", "no average cost: no stop at -50%, sold on day 5 (X4, X1)", [sell(14, "L9", 10)]),
             ("C22", "no average cost: sold on a +3% day (X3)", [sell(9, "L9", 10)]),
             ("C23", "the cost arrives: the stop counts at once, sold at $75 (X10, X4)", [sell(9, "L9", 10)]),
-            ("C24", "the cost arrives: in profit on day 4, sold to make room, 4 L1 (X10, L5)",
-             [sell(10, "L9", 1), buy(10, "L1", 4), pos(10, "L1", 4), pos(10, "L8", 48)]),
             ("C25", "the cost arrives, price unchanged: the other exits stay, sold on day 5 (X10, X1)", [sell(14, "L9", 10)]),
             ("C26", "an average cost of $0 is no cost: no sale to make room, 3 L1 (L5)",
              [buy(10, "L1", 3), pos(10, "L1", 3), pos(10, "L9", 98)]),
@@ -8652,6 +8492,20 @@ def r174_tests(base):
             if w:
                 w.clean()
         check(f"(r174) [{cid}] {text}", ok, detail[:600])
+
+    w = None
+    try:
+        w, last = runs["C24"]()
+        got, want = w.facts(last), [buy(10, "L1", 3), pos(10, "L1", 3), pos(10, "L9", 1), pos(10, "L8", 48)]
+        ok = got == sorted(want) and not w.errors
+        detail = f"want {sorted(want)}, got {got} {w.errors[:2]}"
+    except (Exception, _Killed) as e:
+        ok, detail = False, repr(e)
+    finally:
+        if w:
+            w.clean()
+    check("(r174) [C2] the cost arrives: in profit on day 4, nothing sold for the pick, 3 L1 with the cash (X10, S3)",
+          ok, detail[:600])
 
     def split(cash, px, held, new_qty, new_px, value):
         """12-03: the trader itself buys L9, the signal's first pick (account `value`, slot value / 23); 12-04: the case
@@ -8707,6 +8561,215 @@ def r174_tests(base):
             if w:
                 w.clean()
         check(f"(r174) [{cid}] {text}", ok, detail[:600])
+
+
+class _Shop176(_Shop174):
+    """(r176) _Shop174 plus: a spread of 0.1% on every quote, and each account reading is noted."""
+
+    def __init__(self, *a, **k):
+        self.readings = []                              # (time, L9's price, L1 buy orders sent by then)
+        super().__init__(*a, **k)
+
+    def call(self, name, args):
+        out = super().call(name, args)
+        if name == "get_equity_quotes":
+            for r_ in out["results"]:
+                px = float(r_["last_trade_price"])
+                r_["bid_price"], r_["ask_price"] = f"{px * 0.9995:.4f}", f"{px * 1.0005:.4f}"
+        elif name == "get_portfolio":
+            self.readings.append((self.now, self.px.get("L9"), len(self.sent("L1", "buy"))))
+        return out
+
+
+def _history_176(base, made, first, l9, cash, picks, ceilings=False):
+    """(r176, C1 to C3, C6, C8) The trader is started at 7:30 of `first` December with `cash`, all cash, and itself buys
+    1 L9 at `l9` at 15:50 (SPY 607 -> 600); it runs on to the close of 12-15. 12-16: SPY 600, from 15:50 592.80; `picks`.
+    `ceilings`: the dollar ceilings are what that start sets with 100% / 100%: the account of that moment.
+    Gives (shop, what is not as the case says)."""
+    closes = {d: 600.0 for d in range(first, 16)}
+    closes.update({{14: 11, 10: 9}[first]: 607.0, 16: 592.8})
+    w = _Shop176(base, (first, 7, 30), closes, {first: ["L9"], 16: picks}, cash=cash, early={16: 600.0})
+    made.append(w)
+    w.px["L9"], w.start_px["L9"] = l9, round(l9 * 1.1, 2)          # a loser on the day it is bought
+    if ceilings:
+        w.cfg["limits"].update(max_position_usd=cash, max_total_usd=cash)
+        w.start()
+    w.days(first, first)
+    w.start_px["L9"] = l9                                           # its close of that day
+    w.days(first + 1, 15)
+    have = (round(w.cash, 2), w.pos.get("L9"), w.avg.get("L9"), w.setup("L9"), len(w.sent()))
+    wrong = [] if have == (cash - l9, 1, l9, "selloff", 1) else [("before 12-16", have)]
+    w.names = list(picks)
+    return w, wrong
+
+
+def _flat_176(base, made, picks):
+    """(r176, C4, C5, C7) The trader on 12-15 with $2,300, all cash, no signal that day; the caller goes on from there."""
+    w = _Shop176(base, (15, 8, 5), {14: 600.0, 15: 600.0, 16: 592.8}, {16: picks}, cash=2300.0, early={16: 600.0})
+    made.append(w)
+    return w
+
+
+def _files_176(w):
+    """(r176, C4, C5) At the end of 12-15: state file and copy there, no position, no order, peak $2,300."""
+    with w.quiet():
+        w.t._save()                                                  # both files are there, whatever the day saved
+    g = w.LM.read_json(w.LM.GUARD_FILE(), {}) or {}
+    have = (w.LM.STATE_FILE.exists(), _state_copy(w.LM.STATE_FILE).exists(), dict(w.t.state["positions"]), len(w.sent()),
+            g.get("peak"))
+    return [] if have == (True, True, {}, 0, 2300.0) else [("before 12-16", have)]
+
+
+def r176_tests(base):
+    """(r176) No ceiling on a position or on all positions, and no sale to make room for a pick: RULES.md S2, S3, S7, O2,
+    B5, B6. Expected results worked out by hand from the rules and the user's decisions (instructions.json)."""
+    print(chr(10) + "No limits (r176):")
+    buy, pos = (lambda s_, q: (16, "buy", s_, float(q))), (lambda s_, q: (16, "position", s_, float(q)))
+    made = []
+
+    def ends(w, value):
+        g = w.LM.read_json(w.LM.GUARD_FILE(), {}) or {}
+        have = (g.get("peak"), g.get("start"))
+        return [] if have == (value, value) else [("peak, day's start", have)]
+
+    def c1():
+        w, wrong = _history_176(base, made, 14, 2200.0, 2300.0, ["L1"], ceilings=True)
+        w.px["L9"], w.px["L1"] = 2400.0, 48.0
+        w.days(16, 16)
+        return w, wrong + ends(w, 2500.0)
+
+    def c2(picks=("L1",), prices=(("L1", 30.0),)):
+        w, wrong = _history_176(base, made, 10, 2100.0, 2170.0, list(picks))
+        w.px.update({"L9": 2230.0, **dict(prices)})
+        w.days(16, 16)
+        return w, wrong + ends(w, 2300.0)
+
+    def c3():
+        return c2(("L1", "L2"), (("L1", 80.0), ("L2", 30.0)))
+
+    def c4():
+        w = _flat_176(base, made, ["L1"])
+        w.days(15, 15)
+        wrong = _files_176(w)
+        w.px["L1"] = 30.0
+        odd = {"total_value": "2300", "buying_power": {"buying_power": "4600", "unleveraged_buying_power": "4600"},
+               "crypto_buying_power": {"buying_power": "0"}}
+        until = w.ts(15, 52, day=16)
+        w.no_cash = lambda n: odd if w.now < until else None
+        w.names = ["L1"]
+        w.at(7, 30, day=16).start()
+        w.go(7, 31, day=16, each=w.fire)
+        w.days(16, 16)
+        early = [(o["sym"], dt.datetime.fromtimestamp(o["sent_at"], w.ny).strftime("%d %H:%M:%S"))
+                 for o in w.sent() if o["sent_at"] < until]
+        if early:
+            wrong.append(f"order sent before 15:52:00: {early[:3]}")
+        return w, wrong
+
+    def c5():
+        w = _flat_176(base, made, ["L1", "L2"])
+        w.days(15, 15)
+        wrong = _files_176(w)
+        for s_, p_ in (("L1", 700.0), ("L2", 600.0)):
+            w.px[s_], w.start_px[s_] = p_, round(p_ * 1.1, 2)
+        w.cfg["management"].update(max_position_pct=0.25, max_total_pct=0.50)
+        w.cfg["limits"].update(max_position_usd=500, max_total_usd=1000)
+        w.names = ["L1", "L2"]
+        w.at(7, 30, day=16).start()
+        w.go(7, 31, day=16, each=w.fire)
+        w.days(16, 16)
+        return w, wrong
+
+    def c6():
+        w, wrong = _history_176(base, made, 10, 2100.0, 2170.0, ["L1", "L2"])
+        w.px.update(L9=2230.0, L1=30.0, L2=30.0)
+        for a, b in (((8, 5), (8, 6)), ((9, 30), (9, 32)), ((11, 0), (11, 3))):
+            w.at(*a, day=16).go(*b, day=16, each=w.fire)
+        w.at(15, 49, day=16).go(15, 49, 50, day=16, each=w.fire)
+        w.at(15, 50, day=16)
+        w.px["L9"], w.t._guard_at = 2030.0, 0                   # the account is read in the first loop, at 15:50:00
+        w.due.append((w.ts(15, 50, 40, day=16), lambda: w.px.__setitem__("L9", 2230.0)))
+        w.go(16, 3, day=16, each=w.fire)
+        low = [t_ for t_, l9, n in w.readings if w.ts(15, 50, day=16) <= t_ < w.ts(15, 50, 40, day=16) and l9 == 2030.0
+               and not n]
+        if not low:
+            wrong.append("no account reading from 15:50:00 until before 15:50:40 with L9 at $2,030 before the first L1 order")
+        # B3 (user, 2026-12-31): the first good reading, at 15:50:40, ends the pause
+        times = sorted(o["sent_at"] for o in w.sent("L1"))
+        if not times or times[0] < w.ts(15, 50, 40, day=16) or times[0] >= w.ts(15, 51, day=16):
+            at = [dt.datetime.fromtimestamp(t_, w.ny).strftime("%d %H:%M:%S") for t_ in times[:3]]
+            wrong.append(f"first L1 order not from 15:50:40 to before 15:51:00: L1 orders sent at {at}")
+        return w, wrong + ends(w, 2300.0)
+
+    def c7():
+        from . import money
+        n0 = len(_Money.journal_lines())                             # the journal before this case
+        w = _flat_176(base, made, ["L1"])
+        w.when(15, 11, 0, lambda: setattr(w, "cash", w.cash + 2300.0))
+        w.days(15, 15, more={15: [((11, 0), (11, 40))]})
+        asked = [round(float(q["amount"]), 2) for q in (money.load() or {}).get("open", [])]
+        w.px["L1"] = 30.0
+        w.names = ["L1"]
+        for a, b in (((8, 5), (8, 6)), ((9, 30), (9, 32))):
+            w.at(*a, day=16).go(*b, day=16, each=w.fire)
+        w.at(10, 0, day=16)
+        g = w.LM.read_json(w.LM.GUARD_FILE(), {}) or {}
+        have = (asked, round(w.cash, 2), g.get("peak"), g.get("start"), len(w.sent()))
+        wrong = [] if have == ([2300.0], 4600.0, 2300.0, 4600.0, 0) else [("at 10:00", have)]
+        import contextlib
+        import io
+        with w.quiet(), contextlib.redirect_stdout(io.StringIO()):       # the reply to the command is not a message
+            money.command(["deposit"])
+        w.go(10, 10, day=16, each=w.fire)
+        w.days(16, 16)
+        booked = [(e.get("kind"), e.get("amount")) for e in
+                  (json.loads(x) for x in _Money.journal_lines()[n0:] if '"event": "money_answer"' in x)]
+        if booked != [("deposit", 2300.0)]:
+            wrong.append(f"journal entries for the answer, not one deposit of $2,300: {booked[:3]}")
+        return w, wrong
+
+    def c8():
+        w, wrong = _history_176(base, made, 10, 2100.0, 2170.0, ["L1"])
+        w.px.update(L9=2230.0, L1=30.0)
+        for a, b in (((8, 5), (8, 6)), ((9, 30), (9, 32)), ((11, 0), (11, 3))):
+            w.at(*a, day=16).go(*b, day=16, each=w.fire)
+        w.at(15, 0, day=16)
+        with w.quiet():
+            _cmd165("pause")
+        w.days(16, 16)
+        if not PAUSE_FILE.exists():
+            wrong.append("not paused any more")
+        return w, wrong + ends(w, 2300.0)
+
+    for cid, text, run, want in (
+            ("C1", "the positions are over what the account was at the start: 2 L1 with the slot (S2)", c1,
+             [buy("L1", 2), pos("L1", 2), pos("L9", 1)]),
+            ("C2", "cash short, a day-4 winner held: nothing sold, 2 L1 with the cash (S3)", c2,
+             [buy("L1", 2), pos("L1", 2), pos("L9", 1)]),
+            ("C3", "cash covers no share of L1: nothing sold, L1 skipped, 2 L2 (S3)", c3,
+             [buy("L2", 2), pos("L2", 2), pos("L9", 1)]),
+            ("C4", "no cash figure from the start until 15:52, buying power $4,600: then 3 L1 (S7)", c4,
+             [buy("L1", 3), pos("L1", 3)]),
+            ("C5", "config.yaml still has the old ceiling settings: they cut nothing, 1 L1 at $700 and 1 L2 at $600 (S2)", c5,
+             [buy("L1", 1), buy("L2", 1), pos("L1", 1), pos("L2", 1)]),
+            ("C6", "account low for 40 seconds: 2 L1 with the cash, nothing sold for L2 (O2, S3)", c6,
+             [buy("L1", 2), pos("L1", 2), pos("L9", 1)]),
+            ("C7", "deposit answered at 10:00: 6 L1 at 15:50 (B5)", c7, [buy("L1", 6), pos("L1", 6)]),
+            ("C8", "paused from 15:00: no buy and nothing sold (B6)", c8, [pos("L9", 1)])):
+        try:
+            w, wrong = run()
+            got = [f for f in w.facts(16) if f[0] >= 16]                # what happened before is not part of the case
+            if cid != "C7":                                             # facts() leaves messages with "deposit" out
+                got = sorted(got + [(16, "told", "", 0.0) for t_, s_ in w.told
+                                    if t_ >= w.ts(0, 0, day=16) and "deposit" in s_.lower()])
+            ok = not wrong and got == sorted(want) and not w.errors
+            detail = f"want {sorted(want)}, got {got}, not as the case: {wrong} {w.errors[:2]} {[s_[:80] for _t, s_ in w.told][:3]}"
+        except (Exception, _Killed) as e:
+            ok, detail = False, repr(e)
+        finally:
+            if made:
+                made[-1].clean()
+        check(f"(r176) [{cid}] {text}", ok, detail[:600])
 
 
 def run_all(price: float, symbol: str, real_home=None) -> int:
@@ -8785,6 +8848,7 @@ def run_all(price: float, symbol: str, real_home=None) -> int:
     r171_tests(base)
     r173_tests(base)
     r174_tests(base)
+    r176_tests(base)
     calendar_tests(base)
     print("\nRobinhood connection logic (fake server, no internet):")
     robinhood_tests(base)

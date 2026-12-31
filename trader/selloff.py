@@ -508,7 +508,7 @@ def _buy_picks(t, session, st, q, spy_day, keep) -> None:
                 bought.append(s)
         elif getattr(t, "_buy_throttled", False) or getattr(t, "_buys_held", False):
             break                                      # (r149) Robinhood rate limit: same pick next loop, not the next one
-                                                       # (r155) account guard / waiting for cash: no pick can be bought now
+                                                       # (r155) account guard / account not ready: no pick can be bought now
     unsure = any(p_.get("unsure") and s_ in bought          # (r162, O6) may still drop out
                  for s_, p_ in t.state["positions"].items())
     if len(bought) >= N_PICKS and not unsure:

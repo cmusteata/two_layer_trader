@@ -133,8 +133,8 @@ def load_config() -> dict:
     bad = [x for x in cfg["sessions"] if x not in SESSIONS]
     if bad:
         raise SystemExit(f"Unknown session(s) {bad}. Use any of: {list(SESSIONS)}")
-    # Starting values for the limits (on a ~$2,000 account); the trader rescales them from the account
-    # size. Any missing from config.yaml are filled in here, so a shorter config never breaks anything.
+    # Starting values for `scale_limits` (stories and replays); the trader itself uses none of them.
+    # Any missing from config.yaml are filled in here, so a shorter config never breaks anything.
     cfg["limits"] = {"max_order_usd": 200, "max_position_usd": 500, "max_total_usd": 1000,
                      "daily_loss_usd": 100, **(cfg.get("limits") or {})}
     cfg.setdefault("paper_cash", 5000)
