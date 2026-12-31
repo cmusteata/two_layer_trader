@@ -2,6 +2,12 @@
 
 Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`; folders to handoff-short: `chg-084`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## Texts (2026-12-30): auditor
+Texts only (user), written by the lead: no rule changes, nothing in `trader/`.
+- `auditor.md` has the same form as the other five agent files: who the agent is, the same rules word for word, what it gets, what it checks, its answer, what it never does. What it checks and its order of work stay word for word, with two small additions: point 8 also names files from `data/`, and in a study results are counted per day.
+- It gets the report folder and the clone, nothing else. New on its list: `differences.json` and `not_needed.json`. What counts if decisions disagree stands there too, word for word from CLAUDE.md.
+- `auditor/RULES.md`: the source of its list is also the record `chg-083`.
+
 ## Texts (2026-12-30): paths
 Texts and settings only (user), written by the lead: no rule changes, nothing in `trader/`.
 - No absolute path is left in the repo's settings and agent files: the hooks find Python from the project folder. The quant's Python command is in its `task.md`, BUILD.md says that it gets it. README.md has a list for moving the robin folder.

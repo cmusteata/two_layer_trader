@@ -6,7 +6,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 
 ## Current state (2026-12-30)
 - **r175 is live since 2026-12-30**: only names, `learnmode.py` is `engine.py` and its class `Engine`. r174: every share in the account belongs to the trader (X9, S5 gone). r173: one order rule, one share rule (O6, X10). r168 to r171: smaller code, no rule changes.
-- Agents: `analyst` (checks a new rule, writes the cases), `reconciler` (a day against the rules), `quant` (studies).
+- Agents: `analyst` (checks a new rule, writes the cases), `reconciler` (a day against the rules), `quant` (studies), `auditor` (one build or one study, PASS or FAIL; only `tools/audit.py` starts it). All six agent files have the same form.
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
 - No positions, no open orders. Last sell-off signal: 12-10. Closed trades: sell-off 29 (16 won), gap-down 16 (8 won), all modes 339.
 - The Robinhood login expires on Tue 2027-01-05 at 13:23 ET: the user logs in before.
