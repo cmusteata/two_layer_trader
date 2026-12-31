@@ -1,6 +1,6 @@
 What a rule is, only the global RULES.md says.
 
-What the user already decided and is not a fault (from "Open problems" in PROBLEMS.md):
+What the user already decided and is not a fault (from "Open problems" in PROBLEMS.md and the record `chg-083`):
 
 - P2 (X6 against X8): behaviour kept by the user on 2026-12-22, texts corrected, a test for each in r156.
 - P3 (B2 against its research): behaviour kept by the user on 2026-12-22, texts corrected, a test for each in r156.
