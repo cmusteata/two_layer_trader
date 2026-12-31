@@ -9,7 +9,7 @@ One build changes one rule. After each step the lead shows the result and waits 
 | Step | Who | Gets | Delivers | If yes | If no |
 |---|---|---|---|---|---|
 | 1 | user | | what should change | 2, or 3 if it isn't about trading | |
-| 2 | quant, if it is about trading | the question; the price files and old studies of it, with their stock list | PROVEN or NOT PROVEN. The lead recalculates the main numbers | 3 | the user decides |
+| 2 | quant, if it is about trading | the question; the price files and old studies of it, with their stock list; its Python command | PROVEN or NOT PROVEN. The lead recalculates the main numbers | 3 | the user decides |
 | 3 | lead, together with the user | the rule, the change in the user's words | the new sentence; after both AGREE the lead writes the row in RULES.md | user and lead both say AGREE: 4 | the rule stays as it is |
 | 4 | analyst | the new sentence and the rules it works with | first the check of the sentence: one meaning, no conflict with the other rules, ACCEPT or REJECT. After ACCEPT `instructions.json` with the solution. The lead runs `cases.py hide` | 5 | REJECT of the sentence: 3 |
 | 5 | tester and builder, separately and without the solution | the instructions; the tester the existing tests, the builder the existing code | ACCEPT with their own results, or REJECT. The tester names the old tests that go or change. The lead runs `cases.py compare` | both ACCEPT, all three results the same: 6 | different, or the first REJECT: 4. The second: straight to the user |

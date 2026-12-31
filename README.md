@@ -111,6 +111,17 @@ Later the trader finds `.venv` by itself if it isn't activated.
 `config.yaml` (not committed) holds your settings; missing ones get defaults from
 `trader/common.py`. Records and logs are in `data/` and `logs/` (not committed).
 
+## Moving the robin folder
+
+The folder that holds `two_layer_trader` and `trader_work`. Stop the trader and close Claude Code first, move it whole, then:
+
+1. A new `.venv` in `two_layer_trader`, see "First-time setup": the old one has the old path in it.
+2. The Windows task "TwoLayerTrader research data": the path of `collect_weekly.cmd`, and the two paths inside that file.
+3. In `trader_work/repo`: `python tools/lock.py install`, the git hooks name the lock with its full path.
+4. `.claude/settings.local.json` there: the allow rule with the full path.
+5. The administrator file of Claude Code (`managed-settings.json`): its rules with `~/robin/` and the path of `lock.py` in its hook.
+6. Open Claude Code in `trader_work/repo` and trust the folder again: without that the agents' hooks don't run.
+
 ## Research
 
 The research scripts and price data are **not public**. Public are the status of each live rule in RULES.md, the main test results in PROBLEMS.md and quant/RULES.md, and what is

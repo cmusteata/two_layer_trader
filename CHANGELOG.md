@@ -1,6 +1,14 @@
 # Changelog
 
-Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`; folders to handoff-short: `chg-084`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+
+## Texts (2026-12-30): paths
+Texts and settings only (user), written by the lead: no rule changes, nothing in `trader/`.
+- No absolute path is left in the repo's settings and agent files: the hooks find Python from the project folder. The quant's Python command is in its `task.md`, BUILD.md says that it gets it. README.md has a list for moving the robin folder.
+- `.claude/settings.json`: the 11 rules with `~/robin/` now count on the whole PC (`//**/`). Messages from other sessions are refused (`crossSessionInbound`).
+- The five agent files begin with who the agent is, then the same rules word for word, then what it gets, does and delivers, and what it never does. `analyst`, `tester` and `builder` have new descriptions and no token limit.
+- SETUP_GIT.md (`chg-082`) and the closed problems of PROBLEMS.md (`chg-083`) are records.
+- `tester/RULES.md`: the tests of C28 and C29 from r174 in the rows of B1, B2, B5 and X10.
 
 ## r175 (2026-12-30): learnmode.py is engine.py, LearnTrader is Engine
 Only names (user): no rule changes, and the trader does nothing differently. Names of saved files stay.
@@ -46,25 +54,6 @@ Asked by the user, written by the lead on the user's order, no tester and no bui
 
 ## Texts (2026-12-28): agents-dry-run
 Text only (user), from the dry run dry-S4: no rule changes. The tester, no longer the analyst, names the existing tests that contradict a case or the rule; they go or change only after the user's yes. A worked example changes only if its numbers are no longer right. SKIPPED also raises the version. The analyst's file is instructions.json. Reconciler and quant can vote. CLAUDE.md: what is in an agent's folder.
-
-## Build tools (2026-12-28): folders
-Asked by the user, so that the six agents give independent opinions. No rule changes, nothing in `trader/`.
-- `tools/folder.py`, new: before every tool of keeper, analyst, tester, builder, quant and reconciler it blocks everything outside `../reports/<job>/<agent>/`. The quant may run its own scripts there, one plain command. Their own files start it; an error, a missing script or more than 10 seconds blocks too. What it allows it also approves, so the user is not asked; the deny and ask rules still count.
-- `.claude/settings.json`: a message that starts or continues one of the six is only the path of its folder, or "task.md has changed, read it again.", and only in the mode default or accept edits: in auto mode Claude Code copies the user's messages to the agents. CLAUDE.md: everything an agent needs to know is in its task.md.
-
-## Texts (2026-12-28): leftovers
-Text only (user): no rule changes. CLAUDE.md: build routine numbered 1 to 7; 'what never happened is no fault' counts only for trading events. Small corrections in HANDOFF.md, ROLLBACK.md and `quant/RULES.md` (H1).
-
-## Texts (2026-12-28): problems
-Restructure only (user): no rule changes. `lead/RULES.md` is now PROBLEMS.md, the rollback steps of CLAUDE.md are in ROLLBACK.md. New: from r174 on a rollback also takes the agents' files, `*/RULES.md`, from the same version. The texts now say that `release.py main` restarts the trader itself.
-
-## Build tools (2026-12-28): audit-max
-`audit.py` accepts a claude.ai login with the plan Pro or Max, nothing else (user: upgraded to Max). Before: only Pro, so it would refuse every audit. CLAUDE.md says the same. No rule changes.
-
-## Texts (2026-12-28): omit-claude-md and handoff-short
-Text only (user): no rule changes.
-- omit-claude-md (1020a90): six agent files no longer load CLAUDE.md.
-- handoff-short: "For the next builder" and "Robinhood traps" moved from HANDOFF.md to `builder/RULES.md`, two points of CLAUDE.md to `quant/` (E3) and `lead/` (S1). The point about self-tests left CLAUDE.md, `tester.md` has it. A text-only build has no drafts.
 
 ## r173 (2026-12-26): one rule for orders, one for shares
 The user's decision (rules O6 and X10, his words). O7, O8 and B4 are gone. r172 was never released.
