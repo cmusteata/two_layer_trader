@@ -2,19 +2,10 @@ What a rule is, only the global RULES.md says.
 
 ## Open problems (listed, not fixed)
 
-Closed: P1 (X2: the code asked again on days 6-9; -0.16%/signal, `rv/ext_recheck.out`) and P10 (`shadowhold` without X3), both
-fixed in r156. P2 (X6 against X8) and P3 (B2 against its research): behaviour kept by the user on 2026-12-22, texts corrected,
-a test for each in r156. P11 (S2, S3, B1-B3: cash or positions up to 30 seconds old after an order): fixed in r157, rule S6.
-P6: see G0. P13 (S4: the slot was locked at the second pick, not the first): fixed in r159. P12 (X2, SPY unknown on day 5) and P5
-(X6, X7 after hours): behaviour kept by the user on 2026-12-22, written into the rules, tested. P15 (an order without an answer
-counted as rejected) and P16 (an account reply without the cash figure counted as $0): fixed in r162, rules O6 and S7. P14 (S1, S4,
-B1, B2: a deposit or withdrawal looked like a gain or a loss): fixed in r163, rule B5.
-P17 (picks unknown after a crash during the buys), P18 (a sell order without an answer), P19 (X9: stop price under $1), P20 (L4: a buy filled in part), P21 (O5: text of `sell_cancelled`) and P22 (O6: orders of the user marked `agentic`): fixed in r164, rules O5 to O9, L4, X9 and X11. P32, P37, P38: fixed in r165, rules O10, B6, X12. P25, P26: fixed in r166, rules O3, O4.
-P27, P28, P29, P30, P34 (an unanswered order together with a trade by hand): closed in r173 (user, 2026-12-26), O6 and X10 replaced the rules they describe, also O7, O8 and B4.
-P23: closed (user, 2026-12-30), S5 is gone.
+The closed ones, word for word: record `chg-083`.
 
 P4 (S1, B1, B2: evidence older than the picks) and P7 (S4, L4, X8: no research): re-run on 2026-12-22, results below, no number
-changed (user). P8 (wrong texts) and P9 (leftover momentum events): fixed in r160.
+changed (user).
 
 Decided:
 - **P6 (G1). Decided (user, 2026-12-22): on hold, see G0.** The gap-down setup is negative over its last 6 months

@@ -68,7 +68,7 @@ What a rule is, only the global RULES.md says.
 | X7 | "exit: held to 15:55", "held through a -7% dip" |
 | X8 | "Friday flatten (15:50 and 19:45)", "weekend rule on the last trading day", "(X6/X8)", "(r174) [C6]" |
 | X9 | `manual_tests`, `r174_tests` |
-| X10 | "shares added by hand to a sell-off position", `r173_tests` |
+| X10 | "shares added by hand to a sell-off position", `r173_tests`, "(r174) [C28]" |
 | X11 | `r164_tests` |
 | X12 | `r165_tests` |
 
@@ -76,10 +76,10 @@ What a rule is, only the global RULES.md says.
 
 | ID | Test |
 |---|---|
-| B1 | "day breaker", "(r174) [C8]" |
-| B2 | "peak breaker", "(B2)" |
+| B1 | "day breaker", "(r174)" checks C8, C29 |
+| B2 | "peak breaker", "(B2)", "(r174) [C29]" |
 | B3 | "account guard: one low reading only pauses buys" |
-| B5 | `r163_tests` "(r163) [C1]" to "[C43]" |
+| B5 | `r163_tests` "(r163) [C1]" to "[C43]", "(r174) [C28]" |
 | B6 | `r165_tests` |
 | H1 | "SPY only -0.3%: no buys", "held through after hours" |
 | H2 | "held through after hours", "under the stop: not sold after hours", "(r174) [C9]" |
