@@ -9,12 +9,10 @@ What a rule is, only the global RULES.md says.
 | S3 | - | - |
 | S4 | X5 | - |
 | S6 | - | - |
-| S7 | L4 | - |
+| S7 | - | - |
 | L1 | - | - |
 | L2 | - | - |
 | L3 | X5 | - |
-| L4 | - | S7, B5 |
-| L5 | - | B6 |
 
 ## Sell-off setup: signal, picks, entry
 
@@ -75,8 +73,8 @@ What a rule is, only the global RULES.md says.
 | B1 | - | B5 |
 | B2 | - | B5 |
 | B3 | - | - |
-| B5 | L4, B1, B2 | - |
-| B6 | L5, O2, O6 | O10 |
+| B5 | B1, B2 | - |
+| B6 | O2, O6 | O10 |
 | H1 | - | - |
 | H2 | - | - |
 | H3 | - | - |

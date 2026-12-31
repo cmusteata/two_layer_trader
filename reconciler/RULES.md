@@ -18,8 +18,6 @@ What a rule is, only the global RULES.md says.
 | L1 | r99 / r101 | Count the day's filled or resting buys per setup |
 | L2 | r101 | Open positions in `learn_state.json` |
 | L3 | r101 | `selloff_skip` / `gapdown_skip` "already held" (since r160); before: compare the ranking with positions open at that time |
-| L4 | r105, r164 | `buy_skipped_cap`, "cut to N by the account ceilings" in `size` |
-| L5 | r108, r164 | `room_made`; each stock sold was on day 4 and above its entry |
 
 ## Sell-off setup: signal, picks, entry
 
@@ -68,7 +66,7 @@ What a rule is, only the global RULES.md says.
 | X6 | r99 | Time of the sell order |
 | X7 | r99 | "emergency stop:" sales: price against entry x 0.90 |
 | X8 | r68, r101 | "Friday close" sales on the last trading day before a break |
-| X9 | r174 | `learn_adopt` (`qty`, `avg_cost`, `stop` = `avg_cost` x 0.80, empty without a cost, `note`) for 1 share or more of a stock no setup holds; in the trade record `kind` "adopted", `ekind` "selloff". Bought on the day of `learn_adopt`, then sold like every sell-off position (X1 to X4, L5) |
+| X9 | r174 | `learn_adopt` (`qty`, `avg_cost`, `stop` = `avg_cost` x 0.80, empty without a cost, `note`) for 1 share or more of a stock no setup holds; in the trade record `kind` "adopted", `ekind` "selloff". Bought on the day of `learn_adopt`, then sold like every sell-off position (X1 to X4) |
 | X10 | r90, r173 | `position_changed`, `stock_split`: new quantity and cost; no `learn_adopt` within 10 minutes of a sale of the same stock |
 | X11 | r164 | `sale_missed`, then the sale at 15:50 (from 9:30 for a stop) on the next trading day |
 | X12 | r165 | `sell_skipped`, then a sale or `TRADE closed` |

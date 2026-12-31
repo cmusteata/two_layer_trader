@@ -17,7 +17,7 @@ import datetime as dt
 import json
 import math
 
-from .common import log, now, read_json, scale_limits, write_json
+from .common import log, now, read_json, write_json
 
 ASK_PCT, LOG_PCT = 1.0, 0.1      # % of the account
 ASK_READS, ASK_AFTER_S = 3, 300
@@ -162,16 +162,10 @@ def _answers(t, guard_file) -> None:
                                                   "report_only": not item})
         m["done"] = a["id"]
         write_json(files()[0], m)
-        if shifted:
-            try:
-                scale_limits(t.cfg, t.broker.equity(getattr(t, "_px", {}) or {}))
-            except Exception as e:
-                t.cfg["limits_unknown"] = True       # set again before the next setup buy (S7)
-                _error(t, e)
         if item:
             log("money_answer", kind=a["kind"], amount=item["amount"], day=item["day"], peak_was=was.get("peak"), peak=g.get("peak"),
                 start_was=was.get("start"), start=g.get("start"),
-                effect="peak and day's start shifted by what they did not contain yet; order ceilings recalculated; a stop stays"
+                effect="peak and day's start shifted by what they did not contain yet; a stop stays"
                 if shifted else "nothing shifted: it counts as a normal gain or loss")
         elif a["kind"] == "record":
             log("money_recorded", amount=a["amount"], day=a["day"], effect="for `report` only: nothing shifted")

@@ -15,8 +15,6 @@ What a rule is, only the global RULES.md says.
 | L1 | `gapdown.N_PICKS`, `selloff.N_PICKS` |
 | L2 | no limit in code (`setups.MAX_OPEN` is only a note for choosing the slot) |
 | L3 | `selloff.run`, `engine._gapdown` |
-| L4 | `engine._setup_cap` |
-| L5 | `engine._make_room` |
 
 ## Sell-off setup: signal, picks, entry
 

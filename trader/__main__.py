@@ -343,7 +343,6 @@ def cmd_go(restart: bool = True):
     cfg = load_config()
     say(2, "LIVE. Watches 24/5 (stops, overnight checks); buys in regular hours only.")
     say(3, "Connecting to your live account (read-only)...")
-    from .common import scale_limits
     from .robinhood import RobinhoodBroker, mask
     try:
         b = RobinhoodBroker(cfg)
@@ -351,11 +350,6 @@ def cmd_go(restart: bool = True):
     except (SystemExit, Exception) as e:
         sys.exit(f"      Robinhood connection failed: {str(e)[:200]}\n      Nothing can trade without it; "
                  "run  python -m trader start  again once the connection works.")
-    try:
-        eq = b.equity({})
-    except Exception:
-        eq = cash
-    scale_limits(cfg, eq)
     print(f"      account {mask(b.account) if b.account else ''}, buying power ${cash:,.2f}")
     try:
         held = b.positions()
@@ -759,7 +753,6 @@ def _run(cfg, live):
     broker = _connect(cfg, live)
     _heartbeat(stage="reading the account")
     log("startup", step="connected; reading the account")
-    from .common import scale_limits
     eq = None
     for attempt in range(3):                       # Robinhood may throttle right after the checks of `start`
         try:
@@ -769,10 +762,6 @@ def _run(cfg, live):
             log("startup", step=f"account read failed ({str(e)[:80]}); retrying in 20 s")
             _heartbeat(stage="waiting for the broker (rate limit)")
             time.sleep(20)
-    scale_limits(cfg, eq)
-    if live and (eq is None or any(not p_.avg_cost for p_ in broker.positions().values())):
-        # (r162, RULES.md S7) set at the first good reading, before any setup buy; shares without an average cost need a price first
-        cfg["limits_unknown"] = True
     _heartbeat(stage="ready")
     log("startup", step="ready; entering the trading loop")
     if live:

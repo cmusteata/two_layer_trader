@@ -5,7 +5,7 @@ Then CLAUDE.md (how we work), .claude/BUILD.md (the way of every change; before 
 IDs such as `ev-061` are records, private, in `../records`: `python tools/records.py show ev-061`. More under "How to find the rest".
 
 ## Current state (2026-12-30)
-- **r175 is live since 2026-12-30**: only names, `learnmode.py` is `engine.py` and its class `Engine`. r174: every share in the account belongs to the trader (X9, S5 gone). r173: one order rule, one share rule (O6, X10). r168 to r171: smaller code, no rule changes.
+- **r176 (2026-12-31)**: no ceilings and no sale to make room any more (L4, L5 gone, P33 and P43 closed: `chg-085`); short cash: only S3. `python -m trader` shows the version that is live. r175: only names, `learnmode.py` is `engine.py` and its class `Engine`. r174: every share in the account belongs to the trader (X9, S5 gone). r173: one order rule, one share rule (O6, X10). r168 to r171: smaller code, no rule changes.
 - Agents: `analyst` (checks a new rule, writes the cases), `reconciler` (a day against the rules), `quant` (studies), `auditor` (one build or one study, PASS or FAIL; only `tools/audit.py` starts it). All six agent files have the same form.
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
 - No positions, no open orders. Last sell-off signal: 12-10. Closed trades: sell-off 29 (16 won), gap-down 16 (8 won), all modes 339.
@@ -36,13 +36,13 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - **Sell-off** (`selloff.py`): list and betas from 8:00 (E2; E3: only stocks that trade 24 hours). SPY at -1% or lower from 15:50 (E1): the 5 highest betas of the
   20 biggest losers (E4), no buy order from 15:57:00 on (E6). Sold on day 5, or day 10 if SPY is under its level at the buy (X1, X2), on a SPY +3% day (X3), or at -20% (X4). Missed sale: X11.
 - **Gap-down** (`gapdown.py`, on hold): G1 to G5, X6, X7; handover X5. **P31 must be fixed before the hold is lifted.**
-- Size: 1/23 of the account (S1 to S4); ceilings L4; room for a new pick L5. Breakers: B1 to B3. Every share in the account belongs to the trader: X9, X10 (user, 2026-12-30).
+- Size: 1/23 of the account (S1 to S4). Breakers: B1 to B3. Every share in the account belongs to the trader: X9, X10 (user, 2026-12-30).
 - Regular hours only (H1). Evidence: `old-014`, `ev-002`.
 - A new setup: evidence first, then module, registry (`setups.SETUPS`, `MAX_OPEN`) and self-tests; the number of slots is chosen again (`fact-021`).
 - Exchange calendar (`common.py`) ends with 2027 (`fact-006`).
-- **Six rules count but are not in RULES.md yet** (`fact-054`, `chg-059`, `fact-055`): buys are limited to the ask, at most 0.6% above the price used; stops count from
+- **Five rules count but are not in RULES.md yet** (`fact-054`, `chg-059`, `fact-055`): buys are limited to the ask, at most 0.6% above the price used; stops count from
   Robinhood's average cost; a position is gone only after 3 readings without it, also when no sale is due (X12 names only that case); an S&P 1500 list under 1,400 names is refused; betas
-  missing for more than half of the 20 biggest losers are read once at 15:50; a stock sold for room is not bought back for 30 minutes.
+  missing for more than half of the 20 biggest losers are read once at 15:50.
 
 ## Open items (the numbers stay, PROBLEMS.md names item 1; rule changes wait for the user)
 1. Watch both setups live against the replays; after about 30 setup trades compare the fill cost and decide the spread cap. Re-run `data/research/review/*.py` monthly.
@@ -55,7 +55,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 7. Gap-down comes back only when its rolling 6 months are positive (12-22: negative), P31 is fixed and the user decides. Re-run monthly. `ev-060`
 8. After each SPY +3% day: note its driver (by hand, in the user's own list); look at X3 again after 10 NEW rallies with a noted driver. Due: 2026-12-17 (+3.3%). `ev-065`
 9. For the user to decide: option D (slots), pattern-day-trader status. `ev-066`
-10. Problems P24, P31, P33, P40 to P46: PROBLEMS.md; P35, P36: `chg-059`.
+10. Problems P24, P31, P40 to P42, P44 to P47: PROBLEMS.md; P35, P36: `chg-059`. P47 (the money of an open buy counted as free, against S6) gets its own build after r176 (user, 2026-12-31).
 ## How to find the rest
 - `python tools/records.py find "rate limit"`: quotes = the phrase, else each word alone; 20 hits at most; `find stop "group: evidence"` searches one group. No hit: other
   words. Groups: `chg-` builds and decisions, `ev-` research, `fact-` how things work, `old-` rules no longer used.
