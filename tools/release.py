@@ -1,20 +1,21 @@
-"""release.py: commits, merges and pushes a build (no AI). Only `main`, run by the user, restarts the trader.
+"""release.py: commits, merges and pushes a build (no AI). It never starts, stops or restarts the trader: only the user does.
 
   python tools/release.py dev     on the build branch, everything staged, message in ../reports/<build>/message.txt
                                   needs: gate PASS and audit PASS (audit.py) for exactly this diff, the full suite, the replays,
                                   and no fault in the records and file sizes (records.py check; for a rollback only printed).
                                   Refuses a build with drafts (gate.py): that one needs the user's yes
   python tools/release.py main    USER ONLY, in a terminal window. Asks for one typed yes; before it nothing is changed.
-                                  trader/ changes: "Trading changes: r173 -> r174, with restart", the answer is  yes r174
+                                  trader/ changes: "Trading changes: r173 -> r174. The running trader keeps the old version until you
+                                  restart it", the answer is  yes r174
                                   else: "Trading stays r173, no restart", the answer is  yes
                                   Capitals and extra spaces don't matter. "no" or nothing ends it. Anything else is a typo: it asks
                                   again, without new tests, and ends after the third
-                                  on dev: dev -> main, tag, push, live folder, restart
+                                  on dev: dev -> main, tag, push, live folder
                                   on a build branch: the whole way. Checks what `dev` checks, gate and audit always; shows the changed
-                                  sentences of the drafts; after the yes: drafts into the clone, approved in the lock, dev, main, live, restart
+                                  sentences of the drafts; after the yes: drafts into the clone, approved in the lock, dev, main, live
 
-The restart comes last, and only if trader/ changed in the live folder. It also starts a trader that was stopped. A failure after the yes: it
-stops, no restart, and says what is done, what isn't, and how to go on.
+It ends when the new files are in the live folder. If trader/ changed there, it shows the command to restart, for the user to type: until then
+the running trader has the old version. A failure after the yes: it stops, and says what is done, what isn't, and how to go on.
 Without gate and audit go only, with `dev`: text (.md files, not RULES.md), and trader/ (with its RULES.md) exactly as in a released version.
 The second is a rollback: a build branch with `git restore --source=rNN --staged --worktree trader RULES.md` (from r174 on also the
 agents' files, `*/RULES.md`, from the same version; for r173 and older they stay as they are, those versions don't have them), then dev, then main.
@@ -228,15 +229,12 @@ def show(name, old, new):
         print(f"Only line breaks or spaces differ at {spaces} other places.")
 
 
-def trader(*a, **how):
-    """A trader command in the live folder, with its own Python. freeze() points this process to an empty folder: that must not get there."""
-    return subprocess.run([*TRADER, *a], cwd=LIVE, env={k: x for k, x in os.environ.items() if not k.upper().startswith("TRADER_")}, **how)
-
-
 def state():
-    """Only reads."""
+    """Only reads: the trader command without a word after it, in the live folder, with its own Python. freeze() points this process to an empty
+    folder: that must not get there."""
     try:
-        r = trader(capture_output=True, stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", timeout=60)
+        r = subprocess.run(TRADER, cwd=LIVE, env={k: x for k, x in os.environ.items() if not k.upper().startswith("TRADER_")}, capture_output=True,
+                           stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", timeout=60)
         m = re.search(r"^Trader:\s+(RUNNING|STARTING|NOT RESPONDING|STOPPED)\b", r.stdout, re.M)
     except (OSError, subprocess.TimeoutExpired):
         m = None
@@ -293,22 +291,15 @@ def to_live(new):
     git("branch", "-f", "main", new)
 
 
-def restart():
-    if trader("restart").returncode:
-        sys.exit("the restart failed, see above")
-    print(state())
-
-
 def go(steps):
-    """[(what is true afterwards, how, what to do if it fails)]"""
+    """[(what is true afterwards, how, what to do if it fails: a text, or a function that gives it)]"""
     for i, (what, do, then) in enumerate(steps):
         try:
             do()
         except BaseException as e:                 # also Ctrl+C
-            last = do is restart
-            print(f"\n{'THE RESTART FAILED' if last else 'STOPPED, NO RESTART'}: {str(e) or repr(e)}",
+            print(f"\nSTOPPED: {str(e) or repr(e)}",
                   *(f"  done:      {w}" for w, _, _ in steps[:i]), f"  FAILED:    {what}", *(f"  not done:  {w}" for w, _, _ in steps[i + 1:]),
-                  f"How to go on: {then}", sep="\n")
+                  f"How to go on: {then() if callable(then) else then}", sep="\n")
             sys.exit(1)
         print(f"done: {what}", flush=True)
 
@@ -316,7 +307,7 @@ def go(steps):
 def ask(code, was, v):
     """The user's typed yes. A typo costs nothing: it asks again, three typos end it."""
     want = f"yes {v}" if code else "yes"
-    print(f"Trading changes: {was} -> {v}, with restart" if code else f"Trading stays {v}, no restart")
+    print(f"Trading changes: {was} -> {v}. The running trader keeps the old version until you restart it" if code else f"Trading stays {v}, no restart")
     for _ in range(3):
         try:
             said = " ".join(input(f"Type  {want}  to release, or  no : ").lower().split())
@@ -376,7 +367,7 @@ def to_main():
           + f"{v} (live now: {was}): {f'{b} to dev,' if build else f'dev {new[:7]} to'} main, GitHub and the live folder."
           + (f" Your yes also approves the texts above in the lock: {', '.join(waiting)}." if waiting else ""))
     if code:
-        print(f"{state()} The last step is a restart. A restart also STARTS a trader that is stopped.")
+        print(state())
     ask(code, was, v)
     freeze()
     if (G.base_commit(), G.staged_tree(again=True), G.diff_id(base, new)) != (base, new, this) if build else (G.branch(), rev("dev")) != ("dev", new):
@@ -392,12 +383,18 @@ def to_main():
     if build:
         steps += [(f"{b} is merged into dev here", lambda: merge_or_undo(b, base, new, msg), f"when the clone is on {b}, {again}"),
                   ("dev is on GitHub", lambda: push_dev(b), f"git push origin dev, then git branch -d {b}, then {again}")]
+    released = "everything is released." + (f" The running trader still has the old version. To restart it, type {by_hand}\n"
+                                            "A restart also STARTS a trader that is stopped." if code else "")
+
+    def live_failed():
+        """The new files can be there all the same: then only the restart is missing."""
+        r = subprocess.run(["git", "-C", str(LIVE), "rev-parse", "HEAD"], capture_output=True, text=True)
+        return released if r.returncode == 0 and r.stdout.strip() == rev("dev") else again
+
     steps += [(f"{v} is on main and on GitHub", lambda: push_main(v, rev("dev"), same), again),
-              ("the live folder has it", lambda: to_live(rev("dev")), f"{again} If it says that the live folder already is dev, {by_hand if code else 'nothing is missing.'}")]
-    if code:
-        steps.append(("the trader is restarted", restart, f"everything is released, but the trader may be stopped or still have the old version. Type {by_hand}"))
+              ("the live folder has it", lambda: to_live(rev("dev")), live_failed)]
     go(steps)
-    print(f"{v} is on main, on GitHub and in the live folder ({rev('dev')[:7]}).")
+    print(f"{v} is on main, on GitHub and in the live folder ({rev('dev')[:7]}): {released}")
 
 
 if __name__ == "__main__":

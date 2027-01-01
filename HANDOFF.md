@@ -4,9 +4,9 @@ A new session reads this file first, all of it. LIVE trading system, real money.
 Then CLAUDE.md (how we work), .claude/BUILD.md (the way of every change; before a build or an agent), RULES.md only for the rule IDs you need (16 KB), and `../PLAN.md` (private: what is next, the user's decisions).
 IDs such as `ev-061` are records, private, in `../records`: `python tools/records.py show ev-061`. More under "How to find the rest".
 
-## Current state (2026-12-31)
-- **r177 (2026-12-31)**: the command `shadowhold` is back (gone since r168), no rule changes.
-- **r176 is live (since 2026-12-31)**: no ceilings and no sale to make room any more (L4, L5 gone, P33 and P43 closed: `chg-085`); short cash: only S3. `python -m trader` shows the version that is live. r175: only names, `learnmode.py` is `engine.py` and its class `Engine`. r174: every share in the account belongs to the trader (X9, S5 gone). r173: one order rule, one share rule (O6, X10). r168 to r171: smaller code, no rule changes.
+## Current state (2027-01-01)
+- **r177 is live (since 2027-01-01)**: the command `shadowhold` is back (gone since r168), no rule changes.
+- r176: no ceilings and no sale to make room any more (L4, L5 gone, P33 and P43 closed: `chg-085`); short cash: only S3. `python -m trader` shows the version that is live. r175: only names, `learnmode.py` is `engine.py` and its class `Engine`. r174: every share in the account belongs to the trader (X9, S5 gone). r173: one order rule, one share rule (O6, X10). r168 to r171: smaller code, no rule changes.
 - Agents: `analyst` (checks a new rule, writes the cases), `reconciler` (a day against the rules), `quant` (studies), `auditor` (one build or one study, PASS or FAIL; only `tools/audit.py` starts it). All six agent files have the same form.
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
 - 5 positions, all sell-off, bought on 12-31. Last sell-off signal: 12-31. Closed trades: sell-off 29 (16 won), gap-down 16 (8 won), all modes 339.

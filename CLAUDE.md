@@ -47,5 +47,5 @@ Everything in this file and in .claude/BUILD.md is the user's decision.
 
 ## Rollback
 No agent rolls back the live folder. A rollback is a release of an earlier version by `tools/release.py`,
-only after the user's yes, and the script restarts the trader itself as its last step, if trader/ changed.
+only after the user's yes. If trader/ changed, the user restarts the trader afterwards.
 The steps are in ROLLBACK.md, read it first.
