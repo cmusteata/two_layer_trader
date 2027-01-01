@@ -6,6 +6,7 @@ Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and c
 The user's order, written by the lead. No rule changes, nothing in `trader/`.
 - `.claude/agents/lead.md` and `.claude/lead_check.py`, new: the lead's commands; what isn't listed is blocked. Only the copies in `../lock` count.
 - `tools/log-check.py`, new: tokens, calls, questions.
+- BUILD.md (`lead-texts`): the lead goes on by itself, no stop after each step.
 
 ## Build tools (2027-01-01): own-restart
 The user's decision: only the user restarts the trader. No rule changes, nothing in `trader/`.

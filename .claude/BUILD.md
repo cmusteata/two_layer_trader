@@ -4,7 +4,8 @@ Every sentence here is the user's decision, like those in CLAUDE.md: it changes 
 
 ## A rule changes
 
-One build changes one rule. After each step the lead shows the result and waits for the user.
+One build changes one rule. The lead goes on by itself from step to step. It stops where the table names the user, where this file asks for the user's yes, after a FAIL,
+a BREACH or a REJECT that goes to the user, when something is blocked, and at 1.5 times its estimate.
 
 | Step | Who | Gets | Delivers | If yes | If no |
 |---|---|---|---|---|---|
@@ -34,19 +35,20 @@ One build changes one rule. After each step the lead shows the result and waits 
 - **A fault without a rule change** (the code doesn't do what the rule says): from step 4, with the rule as it stands.
 - **Names only:** `task.md` instead of cases, and a script shows that the new files are the old ones with the names swapped, byte for byte. Then from step 7.
 - **Texts and scripts** (nothing in `trader/`, no rule): `task.md` with the order word for word instead of cases. It goes through by itself: the lead goes on to the end and
-  stops once, before the release. Earlier only if a command is blocked, gate or audit says anything but PASS, or the order contradicts itself. What the order doesn't
+  stops once, before the release. Earlier only if a command is blocked, gate or audit says anything but PASS, the order contradicts itself, or at 1.5 times its estimate. What the order doesn't
   cover stays as it is and is listed at the end. Gate and audit as in steps 9 and 10; if only `.md` files change (not RULES.md), `release.py dev` asks for neither. Then 11 and 12.
-- Everything that changes `trader/` or a rule goes step by step.
 - A rollback: ROLLBACK.md.
 
 ## The lead
 
+- The user starts it in the clone with `claude --agent lead`. What it may do stands in `.claude/agents/lead.md`, and `.claude/lead_check.py` enforces it, both from the
+  approved copies.
 - It passes the user's orders on word for word and talks to the analyst, auditor, quant and reconciler, never to the tester or the builder. Until a script does it, it
   starts these two, only with the analyst's text. It runs the scripts. It words a rule only together with the user. It writes no cases, tests or code, unless the
   user orders it for a build that changes only texts and scripts, never trader/ and never a rule.
 - It makes the agents' folders and saves their answers. It copies the analyst's cases, with the user's yes, into `cases.json`, the names of the removed checks into its field
   `replaces`, and the tester's `checks.json`, all unchanged. It writes `opened-files.md` (the files tester and builder opened), CHANGELOG.md, HANDOFF.md and `message.txt`.
-- After each job it checks the log. Anything outside these rules is a BREACH: the work is not used, whatever its result. So is using another agent's work, or a statement
+- After each job it checks the log with `tools/log-check.py`. Anything outside these rules is a BREACH: the work is not used, whatever its result. So is using another agent's work, or a statement
   that the log or the files disprove.
 - The auditor's reports go only to the lead, never to the tester or the builder.
 
@@ -59,6 +61,7 @@ One build changes one rule. After each step the lead shows the result and waits 
   `task.md`, never in the message. The chain has no command line. `folder.py` enforces the folders and the message.
 - Each agent writes the changed row of its own RULES.md; the lead asks analyst, quant, reconciler and auditor for theirs only if it changes.
   These four can't write their row themselves: the lead writes it, word for word from what they answer.
+- Each new round of an agent gets a new folder, `<build>-agents-2` and so on. Nothing is overwritten, except a corrected `checks.json` in the report folder.
 
 ## An agent raises a problem
 
@@ -73,7 +76,7 @@ One build changes one rule. After each step the lead shows the result and waits 
 
 - Work in the clone, on a branch `build/<name>` from dev. Nobody commits, merges, tags or pushes by hand: `release.py` does that. The report folder is `../reports/<name>/`.
 - The scripts run with `../../two_layer_trader/.venv/Scripts/python.exe`. What each one does and needs stands at its top: `cases.py`, `gate.py`, `audit.py`, `release.py`,
-  `folder.py`. An old check that goes needs both: `replaces` in `cases.json` and a reason in `checks.json`; one that only changes needs the reason.
+  `folder.py`, `log-check.py`. An old check that goes needs both: `replaces` in `cases.json` and a reason in `checks.json`; one that only changes needs the reason.
 - Before the gate: an entry at the top of CHANGELOG.md (version, date, what changed and why); HANDOFF.md as the system now is ("Current state" with the latest numbers from
   `python -m trader` and `why`, "Open items" without the closed ones, the others keep their numbers); every text the change makes outdated; the commit message
   (`rNN: <summary>`) in `message.txt`; then `git add -A`. A text that leaves CHANGELOG.md or HANDOFF.md gets a record first.

@@ -22,7 +22,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - Builds, agents, votes, protected files, gate, audit and release: .claude/BUILD.md. What a script does stands at its top. `gate.py suite`: only the suite, in any copy.
 - `compare.py run --old r171 --new r173 --stories 1-300 --name NEW-FOLDER`: both versions play the same made-up stories, the differences in groups, no verdict; not from 15:30 to 16:05
   (13:00 close: 12:30 to 13:05). Results: `../reports/<name>`; what a version did is kept in `../reports/stories-saved`.
-- The lead is being tested as an agent of its own, started by the user with `claude --agent lead` (`.claude/agents/lead.md`).
+- The lead is an agent of its own (`.claude/agents/lead.md`): the user starts it in the clone with `claude --agent lead`, or only `claude` (`"agent": "lead"` in `.claude/settings.local.json`).
 - `keep.py`: cost file, backup. `records.py`: records. What the scripts can't catch: `fact-034`, `fact-035`.
 - Since, Research, Code, Test and Check of each rule are only in the agents' own RULES.md now, the originals: `../reports/agent-folders/make.py` must not run again.
 
