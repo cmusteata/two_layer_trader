@@ -38,8 +38,14 @@ If trader/ changes, more than selftest.py, both versions then play the same made
 - Otherwise every group of differences must be in differences.json there, with the rule or case that explains it, the number of its stories and the user's yes:
   [{"group": "order more", "count": 38, "by": "S1" or "C1", "yes": "the user's words, with the date"}, ...]. A missing group is a problem.
 With two versions not played yet the whole gate takes about 2 hours. What a version did is kept and used again. It ends without a result when compare.py may not run (15:30 to 16:05).
+
+The locks, new since build lock-gate (2027-01-01), after the replays, both with the staged scripts on the staged files:
+- lock_tests.py, the fixed tests of lead_check.py, folder.py, lock.py and release.py, in every build. One that fails is a problem.
+- lock_stories.py, 5,000 made-up stories against lead_check.py, only if a file differs from dev that lies in ../lock or below .claude/, or folder.py, lock.py or release.py.
+  The start number comes from the build's diff: the same diff always plays the same stories. Damage is a problem.
+gate.json has the seconds of each part (null: it didn't run) and how many lock tests and lock stories ran.
 """
-import ast, fnmatch, hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile
+import ast, fnmatch, hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile, time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -49,7 +55,8 @@ import records
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT.parent
-FIRST, ALL = 300, 5000                            # stories
+FIRST, ALL = 300, 5000                            # the trader's stories
+LOCK_STORIES = 5000                               # 5,000 against lead_check.py (user, 2027-01-01)
 REPLAYS = ROOT / "tools/replays"
 REPLAY_FILES = ("grid_timeout.py", "replay_timeout.py", "replay.py", "dec10.pkl")
 
@@ -445,6 +452,40 @@ def stories(base, tree, types, out):
     return bad, {"rules_changed": rules, "bugs": bugs, "any_difference_is_a_problem": strict, "runs": runs}
 
 
+def lock_part(d, script, *a):
+    """One of the two lock scripts of the staged files in d: its result, or {"broke": why}."""
+    f = d / f"{script}.json"
+    r = subprocess.run([sys.executable, "-B", str(d / f"tools/{script}.py"), *a, f"real={WORK}", f"json={f}"], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=3600)
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"broke": (r.stderr or r.stdout).strip()[-600:] or f"exit code {r.returncode}"}
+
+
+def lock_tests(d):
+    """(problems, what goes into gate.json)"""
+    r = lock_part(d, "lock_tests")
+    if "broke" in r or not r["ran"]:
+        return [f"lock tests: they broke off: {r.get('broke') or 'no test ran'}"], r
+    return [f"lock test: {n}: {why[:200]}" for n, why in r["failed"]], {"ran": r["ran"], "failed": len(r["failed"])}
+
+
+def lock_files(base, tree):
+    """The files that differ from dev and belong to the locks."""
+    return [f for f in git("diff", "--name-only", "--no-renames", base, tree).splitlines()
+            if f in ("tools/folder.py", "tools/lock.py", "tools/release.py") or f.startswith(".claude/") or (WORK / "lock" / f).is_file()]
+
+
+def lock_stories(d, base, tree):
+    """(problems, what goes into gate.json)"""
+    start = int(hashlib.sha256(f"{base} {tree}".encode()).hexdigest()[:8], 16)
+    r = lock_part(d, "lock_stories", str(LOCK_STORIES), str(start))
+    if "broke" in r:
+        return [f"lock stories: they broke off: {r['broke']}"], r
+    bad = [f"lock stories: damage in story {x['story']} of start number {start}: {x['damage'][0][1]}" for x in r["damage"]]
+    bad += [f"lock stories: only {r['stories']} of {LOCK_STORIES} ran"] if r["stories"] != LOCK_STORIES else []
+    bad += [] if r["real_places_the_same"] else ["lock stories: the real lock, clone or live folder changed meanwhile"]
+    return bad, {"ran": r["stories"], "start": start, "with_damage": len(r["damage"]), "damage": r["damage"][:10]}
+
+
 def result(out, this, bad, **more):
     res = {"id": this, "verdict": "FAIL" if bad else "PASS", "problems": bad, **more}
     (out / "gate.json").write_text(json.dumps(res, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -454,6 +495,12 @@ def result(out, this, bad, **more):
 def main():
     if not branch().startswith("build/"):
         sys.exit("refused: run it on a build branch")
+    began, seconds = time.time(), dict.fromkeys(("suite", "replays", "lock tests", "lock stories", "the trader's stories", "all together"))
+    def timed(part, do, *a):
+        t = time.time()
+        got = do(*a)
+        seconds[part] = round(time.time() - t, 1)
+        return got
     base, tree, out = base_commit(), staged_tree(), folder()
     out.mkdir(parents=True, exist_ok=True)
     f = out / "cases.json"
@@ -474,21 +521,30 @@ def main():
         (b / "trader/selftest.py").write_bytes(tests[1])
         (d / "trader/selftest.py").write_bytes(tests[0])
         with ThreadPoolExecutor(4) as ex:
-            runs = list(ex.map(suite, (a, b, c, d), (False, False, False, True)))
-        odd = replays(c)
+            runs = timed("suite", lambda: list(ex.map(suite, (a, b, c, d), (False, False, False, True))))
+        odd = timed("replays", replays, c)
+        lock_bad, locks_tested = timed("lock tests", lock_tests, c)
+        changed, locks_played = lock_files(base, tree), "not played: no file of the locks differs from dev"
+        if changed:
+            more, locks_played = timed("lock stories", lock_stories, c, base, tree)
+            lock_bad, locks_played = lock_bad + more, {**locks_played, "because_of": changed}
     bad, rows, types = compare(cases, *runs[:3])
     more, went = old_checks(cases, reasons, runs[0], runs[2], runs[3], *tests)
     bad += more + unexplained(changed_checks(*tests, runs[0]["checks"], runs[2]["checks"]), reasons)
-    bad = [f"records: {x}" for x in folder_bad + size_bad] + [f"replay: {x}" for x in odd] + bad
+    bad = [f"records: {x}" for x in folder_bad + size_bad] + [f"replay: {x}" for x in odd] + lock_bad + bad
     played = "not played: trader/ stays the same, or only selftest.py changes"
     if trader_changes(base, tree):
-        more, played = stories(base, tree, types, out)
+        more, played = timed("the trader's stories", stories, base, tree, types, out)
         bad += more
+    seconds["all together"] = round(time.time() - began, 1)
     res = result(out, this, bad, cases=types, new_checks=rows, old_checks=went, checks={"before": len(runs[0]["checks"]), "new": len(runs[2]["checks"])},
-                 replays=odd or "16 of 16 good", stories=played, crashed_on_old_code=runs[1]["crashed"], old_tests_crashed_on_new_code=runs[3].get("broke") or runs[3]["crashed"])
+                 replays=odd or "16 of 16 good", stories=played, lock_tests=locks_tested, lock_stories=locks_played, seconds=seconds, crashed_on_old_code=runs[1]["crashed"], old_tests_crashed_on_new_code=runs[3].get("broke") or runs[3]["crashed"])
     print(f"GATE {res['verdict']} {this}  {res['checks']}  new checks: {len(rows)}", "cases, measured on the old code: " + (", ".join(f"{i} {t}" for i, t in types.items()) or "none"),
           f"replays: {'BAD' if odd else '16 of 16 good'}  {out / 'gate.json'}",
-          "stories: " + (played if isinstance(played, str) else ", ".join(f"{r['stories']}: {r['different']} different" for r in played["runs"])), *bad[:20], sep="\n")
+          "stories: " + (played if isinstance(played, str) else ", ".join(f"{r['stories']}: {r['different']} different" for r in played["runs"])),
+          f"lock tests: {locks_tested.get('ran', 0)} ran, {locks_tested.get('failed', 'broke off')} failed  lock stories: " + (locks_played if isinstance(locks_played, str) else
+                                                                                       f"{locks_played.get('ran', 0)} ran, {locks_played.get('with_damage', 'broke off')} with damage"),
+          "seconds: " + ", ".join(f"{k} {v if v is not None else 'not run'}" for k, v in seconds.items()), *bad[:20], sep="\n")
     return 1 if bad else 0
 
 

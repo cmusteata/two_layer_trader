@@ -1,6 +1,12 @@
 # Changelog
 
-Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`; folders to handoff-short: `chg-084`; r173: `chg-086`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`; folders to handoff-short: `chg-084`; r173: `chg-086`; agents-dry-run: `chg-087`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+
+## Build tools (2027-01-01): lock-gate
+The user's order, written by the lead. No rule changes, the locks stay as they are.
+- `tools/lock_tests.py`: fixed tests of `lead_check.py`, `folder.py`, `lock.py` and `release.py`, in every gate.
+- `tools/lock_stories.py`: made-up stories against `lead_check.py` that look at the damage; 5,000 at the gate when a lock file differs from dev.
+- `gate.json` has the seconds of each part.
 
 ## Build tools (2027-01): lead
 The user's order, written by the lead. No rule changes, nothing in `trader/`.
@@ -81,6 +87,3 @@ Asked by the user, written by the lead on the user's order, no tester and no bui
 Asked by the user, written by the lead on the user's order, no tester and no builder. No rule changes, nothing in `trader/`, not in the gate.
 - `tools/compare.py`, new: two versions of the trader play the same made-up stories; what differs is grouped, without a verdict.
 - `tools/stories.py`, `tools/stories_world.py`: story maker and pretend Robinhood of 2026-12-24, without the judge. About every third story has values close to a limit of the rules.
-
-## Texts (2026-12-28): agents-dry-run
-Text only (user), from the dry run dry-S4: no rule changes. The tester, no longer the analyst, names the existing tests that contradict a case or the rule; they go or change only after the user's yes. A worked example changes only if its numbers are no longer right. SKIPPED also raises the version. The analyst's file is instructions.json. Reconciler and quant can vote. CLAUDE.md: what is in an agent's folder.
