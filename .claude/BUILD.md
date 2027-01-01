@@ -19,7 +19,7 @@ One build changes one rule. After each step the lead shows the result and waits 
 | 9 | `gate.py` | everything staged | PASS or FAIL, and the type of each case, bug or guard | 10 | the short check (`audit.py`), then the user |
 | 10 | `audit.py`, once | the report folder | PASS, FAIL or NOT FINISHED | 11 | FAIL or NOT FINISHED: to the user |
 | 11 | user | the results, the diff of every protected file, the command to approve it | approves. The lead runs `release.py dev` | 12 | the user decides |
-| 12 | user | | `release.py main`, in a terminal window in the clone's folder: GitHub and live, with a restart if `trader/` changed | the lead confirms with `python -m trader` that the new version is RUNNING | |
+| 12 | user | | `release.py main`, in a terminal window in the clone's folder: GitHub and the live folder; if `trader/` changed, the user restarts the trader afterwards | the lead confirms with `python -m trader` that the new version is RUNNING | |
 
 - Step 3, how a rule is worded: Reason like an expert trader: what does it do with real money on a trading day, is it right? Word it like a lawyer: one meaning, as few
   words as possible, every number says from when it counts, no conflict with the other rules.
