@@ -2,6 +2,11 @@
 
 Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`; folders to handoff-short: `chg-084`; r173: `chg-086`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
 
+## Build tools (2027-01): lead
+The user's order, written by the lead. No rule changes, nothing in `trader/`.
+- `.claude/agents/lead.md` and `.claude/lead_check.py`, new: the lead's commands; what isn't listed is blocked. Only the copies in `../lock` count.
+- `tools/log-check.py`, new: tokens, calls, questions.
+
 ## Build tools (2027-01-01): own-restart
 The user's decision: only the user restarts the trader. No rule changes, nothing in `trader/`.
 - `release.py main` ends when the new files are in the live folder. If `trader/` changed, it shows the command to restart; until then the running trader has the old version. CLAUDE.md, BUILD.md and ROLLBACK.md say the same.
