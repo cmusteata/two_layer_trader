@@ -76,7 +76,7 @@ a BREACH or a REJECT that goes to the user, when something is blocked, and at 1.
 
 - Work in the clone, on a branch `build/<name>` from dev. Nobody commits, merges, tags or pushes by hand: `release.py` does that. The report folder is `../reports/<name>/`.
 - The scripts run with `../../two_layer_trader/.venv/Scripts/python.exe`. What each one does and needs stands at its top: `cases.py`, `gate.py`, `audit.py`, `release.py`,
-  `folder.py`, `log-check.py`. An old check that goes needs both: `replaces` in `cases.json` and a reason in `checks.json`; one that only changes needs the reason.
+  `folder.py`, `log-check.py`, `lock_tests.py`, `lock_stories.py`. An old check that goes needs both: `replaces` in `cases.json` and a reason in `checks.json`; one that only changes needs the reason.
 - Before the gate: an entry at the top of CHANGELOG.md (version, date, what changed and why); HANDOFF.md as the system now is ("Current state" with the latest numbers from
   `python -m trader` and `why`, "Open items" without the closed ones, the others keep their numbers); every text the change makes outdated; the commit message
   (`rNN: <summary>`) in `message.txt`; then `git add -A`. A text that leaves CHANGELOG.md or HANDOFF.md gets a record first.
