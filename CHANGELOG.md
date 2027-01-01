@@ -1,6 +1,14 @@
 # Changelog
 
-Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`; folders to handoff-short: `chg-084`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`; folders to handoff-short: `chg-084`; r173: `chg-086`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+
+## r177 (2026-12-31): the command `shadowhold` is back
+The user's decision. No rule changes, no trade changes: it is a research record and never sends an order.
+- `trader/shadowhold.py` and its command (`--verbose`: each stock) are back as they were before r168. `close` saves a copy of each setup position again, before the sale; an error there never holds up the sale.
+- New: a sale recorded as "changed by Robinhood ..." is followed as if kept, like "sold by hand" before.
+- New: a share the user bought himself counts like a bought pick. If SPY's level at its buy is missing, SPY's close on that day stands in.
+- Fixed: the day of a sale by `close` is taken from the journal (UTC) in New York time, so the real sale price is found also for a sale from 20:00 (19:00 in winter).
+- Its 24 old checks are back. Known gaps: P48 in PROBLEMS.md.
 
 ## r176 (2026-12-31): no ceilings, no sale to make room (L4, L5 gone)
 The user's decision. L4 never blocked a buy but could wrongly block one later; L5 never fired.
@@ -66,12 +74,3 @@ Asked by the user, written by the lead on the user's order, no tester and no bui
 
 ## Texts (2026-12-28): agents-dry-run
 Text only (user), from the dry run dry-S4: no rule changes. The tester, no longer the analyst, names the existing tests that contradict a case or the rule; they go or change only after the user's yes. A worked example changes only if its numbers are no longer right. SKIPPED also raises the version. The analyst's file is instructions.json. Reconciler and quant can vote. CLAUDE.md: what is in an agent's folder.
-
-## r173 (2026-12-26): one rule for orders, one for shares
-The user's decision (rules O6 and X10, his words). O7, O8 and B4 are gone. r172 was never released.
-- **No answer to an order (O6):** the trader buys nothing, no stock at all, until Robinhood's list says open, filled, ended, or doesn't show the order 20 seconds after the error. Before: the other picks after 90 seconds. S6 loses its 30 seconds for a sale without an answer.
-- **Never a second order in a stock:** a stop waits until a buy still open in that stock is cancelled or filled. It can come later than before.
-- Gone: the trader's own order number (`ref_id`), telling the user's orders from the trader's, following orders that turn up late, the repair of a split from before r144.
-- **Robinhood's shares and average cost count (X10):** a new cost is taken over also when the number of shares is the same. Splits of any size are recognized. Reasons: own order, split with its ratio, or "changed by Robinhood".
-- `gate.py`: the two replays without any answer to the second buy expect 1 position, not 4.
-- After a sale without an answer the position ends only after 3 account readings in a row without the shares (X12). Before: after one.

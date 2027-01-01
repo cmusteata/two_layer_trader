@@ -4,13 +4,15 @@ A new session reads this file first, all of it. LIVE trading system, real money.
 Then CLAUDE.md (how we work), .claude/BUILD.md (the way of every change; before a build or an agent), RULES.md only for the rule IDs you need (16 KB), and `../PLAN.md` (private: what is next, the user's decisions).
 IDs such as `ev-061` are records, private, in `../records`: `python tools/records.py show ev-061`. More under "How to find the rest".
 
-## Current state (2026-12-30)
-- **r176 (2026-12-31)**: no ceilings and no sale to make room any more (L4, L5 gone, P33 and P43 closed: `chg-085`); short cash: only S3. `python -m trader` shows the version that is live. r175: only names, `learnmode.py` is `engine.py` and its class `Engine`. r174: every share in the account belongs to the trader (X9, S5 gone). r173: one order rule, one share rule (O6, X10). r168 to r171: smaller code, no rule changes.
+## Current state (2026-12-31)
+- **r177 (2026-12-31)**: the command `shadowhold` is back (gone since r168), no rule changes.
+- **r176 is live (since 2026-12-31)**: no ceilings and no sale to make room any more (L4, L5 gone, P33 and P43 closed: `chg-085`); short cash: only S3. `python -m trader` shows the version that is live. r175: only names, `learnmode.py` is `engine.py` and its class `Engine`. r174: every share in the account belongs to the trader (X9, S5 gone). r173: one order rule, one share rule (O6, X10). r168 to r171: smaller code, no rule changes.
 - Agents: `analyst` (checks a new rule, writes the cases), `reconciler` (a day against the rules), `quant` (studies), `auditor` (one build or one study, PASS or FAIL; only `tools/audit.py` starts it). All six agent files have the same form.
 - **Only the sell-off setup buys. Gap-down is ON HOLD** since r154 (RULES.md G0, `fact-026`); its exits, stops and handover keep working.
-- No positions, no open orders. Last sell-off signal: 12-10. Closed trades: sell-off 29 (16 won), gap-down 16 (8 won), all modes 339.
+- 5 positions, all sell-off, bought on 12-31. Last sell-off signal: 12-31. Closed trades: sell-off 29 (16 won), gap-down 16 (8 won), all modes 339.
 - The Robinhood login expires on Tue 2027-01-05 at 13:23 ET: the user logs in before.
-- No order has gone out since r164: check the first one in the journal and in the app.
+- The orders of 12-31 were the first since r164, checked against the rules.
+- `why` does not show today's picks, only counts; `watch` shows them.
 - `python -m trader` (live folder): version, positions, login expiry, results. No account amounts here.
 
 ## How we work
@@ -29,7 +31,8 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 - `pause` stops all buys until `resume`, also over a restart; exits and stops go on (B6).
 - `resume` ends a pause; without a pause it ends a -15% stop (B2). Both on: a second `resume` for the stop.
 - `money`: open questions about deposits and withdrawals (B5); `money deposit`, `withdrawal` or `neither` answers; `money record ...` counts an old one in `report` only.
-- `why` (today's picks, orders, exits), `watch` (live feed), `log`, `report`, `status`.
+- `why` (today's orders, exits, the picks only as counts), `watch` (live feed, with the picks), `log`, `report`, `status`.
+- `shadowhold` (since r177 again): shares the user sold himself, with `close` or in the app, followed as if kept; `--verbose`: each stock. Reads files and Yahoo only, never sends an order.
 - `test --price 25`: self-tests, only in the clone. `config.yaml` is the user's, never read it; defaults: `common.load_config` (`fact-041`).
 
 ## The setups in short (the rules are in RULES.md)
@@ -55,10 +58,10 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
 7. Gap-down comes back only when its rolling 6 months are positive (12-22: negative), P31 is fixed and the user decides. Re-run monthly. `ev-060`
 8. After each SPY +3% day: note its driver (by hand, in the user's own list); look at X3 again after 10 NEW rallies with a noted driver. Due: 2026-12-17 (+3.3%). `ev-065`
 9. For the user to decide: option D (slots), pattern-day-trader status. `ev-066`
-10. Problems P24, P31, P40 to P42, P44 to P47: PROBLEMS.md; P35, P36: `chg-059`. P47 (the money of an open buy counted as free, against S6) gets its own build after r176 (user, 2026-12-31).
+10. Problems P24, P31, P40 to P42, P44 to P48: PROBLEMS.md; P35, P36: `chg-059`. P47 (the money of an open buy counted as free, against S6) gets its own build after r176 (user, 2026-12-31).
 ## How to find the rest
 - `python tools/records.py find "rate limit"`: quotes = the phrase, else each word alone; 20 hits at most; `find stop "group: evidence"` searches one group. No hit: other
   words. Groups: `chg-` builds and decisions, `ev-` research, `fact-` how things work, `old-` rules no longer used.
 - A build's record: `chg-r104`. Its working notes: `../reports/<build>/`.
-- Code map: `fact-056` (files it names and `trader/` lacks went in r168 to r171; its `learnmode.py` is `engine.py` since r175). Start with `engine.py` (loop, orders, exits), `setups.py`, `selloff.py`, `robinhood.py`, `money.py`, `__main__.py`.
+- Code map: `fact-056` (files it names and `trader/` lacks went in r168 to r171; its `learnmode.py` is `engine.py` since r175; `shadowhold.py` is back since r177). Start with `engine.py` (loop, orders, exits), `setups.py`, `selloff.py`, `robinhood.py`, `money.py`, `__main__.py`.
 - Research data and its weekly collector: `fact-019`. Suite and replays on a copy: `fact-037`, `chg-031`.
