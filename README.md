@@ -92,6 +92,7 @@ the settings say. Its rules, for when it is switched on again:
     python -m trader status       details of the running trader
     python -m trader log          the last events
     python -m trader report       results of all closed trades: number, win rate, profit
+    python -m trader shadowhold   shares you sold yourself (`close` or the app), followed as if kept; `--verbose`: each stock
     python -m trader test --price 25   self-tests (no live services, no money)
     python -m trader run          run in this window, LIVE (`start` uses it); `run --paper` trades with fake money
 

@@ -10,6 +10,7 @@ Everyday use:
   python -m trader money     deposits and withdrawals: open questions; answer with  money deposit | withdrawal | neither
 
 Everything else below is optional, for inspection or manual control:
+  shadowhold (sold sell-off positions followed as if kept; --verbose: per stock) |
   run | status | log | report | test | close | pause | resume
   Options: --paper (paper records), --sessions ..., --price X
   (--live is the default now; still accepted and ignored)
@@ -20,7 +21,7 @@ import sys
 import tempfile
 import time
 
-COMMANDS = ("close", "start", "restart", "watch", "why", "money", "stop", "log", "report", "test", "run", "status", "pause", "resume")
+COMMANDS = ("close", "shadowhold", "start", "restart", "watch", "why", "money", "stop", "log", "report", "test", "run", "status", "pause", "resume")
 
 
 def get_broker(cfg, live):
@@ -180,6 +181,14 @@ def cmd_close(yes: bool = False):
         if ans.strip() != "CLOSE":
             print("Cancelled; nothing sold.")
             return
+    try:                                                # (r123) follow sold sell-off positions as if kept
+        import datetime as _dt
+        from . import shadowhold
+        n_ = shadowhold.record_close(pos, _dt.datetime.now(shadowhold.SO.NY).date())
+        if n_:
+            print(f"{n_} sell-off/gap-down position(s) go to the shadow hold (python -m trader shadowhold).")
+    except Exception as e:
+        print(f"(shadow hold not recorded: {e})")
     write_json(CLOSE_FILE, {"requested": time.time()})
     print("Sent. The trader sells every position within a few seconds (at the bid, also outside regular hours); "
           "the strategies carry on as usual. Follow it with:  python -m trader log")
@@ -868,6 +877,10 @@ def main():
             sys.argv = [sys.argv[0]] + argv
     if argv[0] == "close":
         cmd_close("--yes" in argv)
+        return
+    if argv[0] == "shadowhold":                         # (r123) sold sell-off positions followed as if kept
+        from . import shadowhold
+        shadowhold.cli(argv[1:])
         return
     if argv[0] == "watch":
         cmd_watch()
