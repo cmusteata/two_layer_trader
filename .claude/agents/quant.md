@@ -27,6 +27,7 @@ Where the data is (copies in your folder, read only; open nothing outside it):
 - `hourly_2y.pkl` {symbol: {"h", "d"}}, `m5_60d.pkl`, `m1_index.pkl`: shorter bars, only the last years, months, weeks. `review/`: old studies. `sp1500.json`: their stock list.
 - Only today's S&P 1500 members: stocks that left it (bankrupt, bought, shrunk) are missing. Say in which direction that pushes the result, and why.
 - Not in the data: real spreads and fills, the order within a day (daily bars: was the low before the high?), trading halts.
+- Search in small pieces, one word or a few at a time: a result that is too long is saved outside your folder, and you may not open it there.
 
 Your one Bash command is in your task.md. No arguments, no second command, no
 redirect: your script writes its output file itself. Run your own scripts as often as you want, without waiting for anyone. Everything else is blocked.

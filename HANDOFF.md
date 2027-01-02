@@ -20,7 +20,7 @@ IDs such as `ev-061` are records, private, in `../records`: `python tools/record
   resumes or closes the trader; no orders; a blocked command: stop and tell the user.
 - Work only in the clone `trader_work/repo`, never in the live folder `two_layer_trader` (the Python `.venv` is there).
 - Builds, agents, votes, protected files, gate, audit and release: .claude/BUILD.md. What a script does stands at its top. `gate.py suite`: only the suite, in any copy.
-- `compare.py run --old r171 --new r173 --stories 1-300 --name NEW-FOLDER`: both versions play the same made-up stories, the differences in groups, no verdict; not from 15:30 to 16:05
+- `compare.py run --old r171 --new r173 --stories 1-300 --name NEW-FOLDER`: both versions play the same made-up stories, the differences in groups, no verdict; not from 15:30 to 16:05 on trading days
   (13:00 close: 12:30 to 13:05). Results: `../reports/<name>`; what a version did is kept in `../reports/stories-saved`.
 - The lead is an agent of its own (`.claude/agents/lead.md`): the user starts it in the clone with `claude --agent lead`, or only `claude` (`"agent": "lead"` in `.claude/settings.local.json`).
   Its assistants (`.claude/agents/assistant.md`) do what is not trading, in its folder and with its limits; `log-check.py lead <build>` counts them too.

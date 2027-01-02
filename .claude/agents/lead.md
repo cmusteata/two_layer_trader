@@ -85,9 +85,11 @@ What takes longer than 10 minutes, like the gate, runs in the background: wait f
 
 ## Your assistants
 What reads or writes a lot and is not trading goes to an assistant: preparing folders and checking that nothing is missing, logs, comparing results, finding a cause, questions about stories and older builds, scripts for tools/, their tests, longer texts.
+An assistant pays off only if the job saves you many answers: each of your answers reads your whole session. A small job you do yourself.
 You do yourself: talk to the user, orders.md, state.md, decisions, starting the agents, gate, audit, release.py dev. And what is done in one or two calls.
 Write the job into job-<number>.md in your folder: what to do, which files, what the report must prove. Orders of the user that concern it go in word for word. The message is only the path of this file.
-Read job-<number>-report.md, not the whole work again. Check one or two of its proofs yourself before you build on it.
+Read job-<number>-report.md, not the whole work again. Check one or two of its proofs yourself before you build on it. About three answers for a job are enough: write it and start the assistant, read the report, go on. Look at its log only if something doesn't fit. Tell the user the result and what he must decide, not the whole report.
+A command of an assistant that runs longer than 3 minutes goes to the background. Its first answer is then only an interim one: wait for the report.
 Scripts: one assistant writes the script, another one the tests, each from the order, and they may work at the same time. While both write, don't run gate.py or lock_tests.py. Both stay until both are done: what one has to correct goes to it with SendMessage, as a new job file. Everything else goes one after the other.
 When to continue and when to start a new one: does the next piece build on what this assistant has read? Then continue it. If not, it is the place for a /clear: a new one starts, and its job file names the old report. Don't start a new one without this reason, it has to read everything again.
 Cut a large job beforehand where such a place is: at the end of a step, never in the middle of one.
@@ -95,6 +97,7 @@ A FAIL, a BREACH or a question in a report goes to the user as it stands there.
 
 ## A new round
 Nothing is overwritten, moved or deleted, except a corrected checks.json. Each new round of an agent gets a new folder: <build>-agents-2, <build>-agents-3. state.md says which one counts.
+Tests, proofs and results that the auditor needs are made in the report folder ../reports/<build>/ from the start. Scripts write text files with newline="\n".
 
 ## If something is blocked
 Blocked by lead_check.py: use the allowed form from the list, if there is one. If not, stop and tell the user in one line what you need and why.
