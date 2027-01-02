@@ -1,6 +1,13 @@
 # Changelog
 
-Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`; folders to handoff-short: `chg-084`; r173: `chg-086`; agents-dry-run: `chg-087`; compare: `chg-088`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`; folders to handoff-short: `chg-084`; r173: `chg-086`; agents-dry-run: `chg-087`; compare: `chg-088`; gate2: `chg-089`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+
+## Texts (2027-01-01): small-texts
+Texts only (user), written by the lead: no rule changes, nothing in `trader/`.
+- `tester.md`: effort high. Tester, builder, quant, reconciler and auditor search in small pieces.
+- `lead.md`, `assistant.md`: when an assistant pays off; what the auditor needs is made in the report folder.
+- BUILD.md: text files end their lines with \n; nothing new only for Windows or only for Linux; no link to the session in the commit message.
+- PROBLEMS.md: three more gaps in P48.
 
 ## Build tools (2027-01-01): assistant
 The user's order, written by the lead. No rule changes, nothing in `trader/`.
@@ -82,9 +89,3 @@ Asked by the user, written by the lead on the user's order, no tester and no bui
 - The agent `keeper` is gone (user): the lead words a rule together with the user, the analyst checks the sentence. `reconciler`, `quant` and `analyst` vote. `folder.py` knows five agents.
 - `gate.py`: its replays are in `tools/replays/`, no longer in `../d2`. Their prices stay out of git; if they are missing, the gate says so and where the copy is. The share counts in `replay.py` are made up. `stories.py`: a worker that dies while starting no longer hangs the run.
 - `.claude/settings.json`: no git status and commit titles for the agents, and for no session here (`includeGitInstructions`).
-
-## Build tools (2026-12-29): gate2
-Asked by the user, written by the lead on the user's order, no tester and no builder. No rule changes, nothing in `trader/`.
-- `gate.py`: the type of a case is measured (bug or guard), no longer written. New run: old tests on the new code; an old test may only go if it is named and fails there or isn't reached; if only its new form passes, `checks.json` needs a reason. `run_all` needs no reason for calls of new tests. If `trader/` changes, `compare.py` plays 300, then 5,000 stories: without a rule change or a bug any difference is a problem, else each group needs the user's yes in `differences.json`. First of all the report folder must be complete.
-- `compare.py`: compares the average cost at the end; a dead worker is a story that breaks off; `--name` is a must, a folder with other results is refused; the saved stories are in `../reports/stories-saved/`.
-- `release.py main`: says "Trading changes" or "Trading stays"; the answer is `yes rNN` or `yes`; two typos are allowed.

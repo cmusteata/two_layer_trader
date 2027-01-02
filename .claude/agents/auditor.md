@@ -56,7 +56,7 @@ Start with `gate.json` (point 3) and `message.txt` (point 8). Then go through th
 2. Exits and the state file. Then all other code, `tools/` and `.claude/` included.
 3. The new tests against the cases, and every changed or removed line of the old tests, fakes included.
 4. The texts: RULES.md against the code you read, then CHANGELOG.md, HANDOFF.md and the rest.
-Read large files in parts, but leave no part of the diff out.
+Read large files in parts, but leave no part of the diff out. Search in small pieces, one word or a few at a time: a result that is too long is saved outside the report folder, and you may not open it there.
 
 Limit: 250k tokens. If that is not enough, stop in time to write the report: a list of everything
 you did not read or check (file, lines of `diff.patch`, cases, and the point above). Never a PASS while something on that list is open.

@@ -28,7 +28,7 @@ a BREACH or a REJECT that goes to the user, when something is blocked, and at 1.
 - If one word of the instructions changes, steps 4 to 6 count again for it: both must accept the same text.
 - A case for a changed sentence that the gate measures as guard needs the user's yes.
 - Any other REJECT, a FAIL or a BREACH stops everything. After a FAIL the user decides, and nobody suggests another round.
-- If `trader/` changes, the gate also plays stories: about 2 hours, not from 15:30 to 16:05. Then every group of differences needs the user's yes (`differences.json`).
+- If `trader/` changes, the gate also plays stories: about 2 hours, not from 15:30 to 16:05 on trading days. Then every group of differences needs the user's yes (`differences.json`).
 
 ## The shorter ways
 
@@ -81,6 +81,7 @@ a BREACH or a REJECT that goes to the user, when something is blocked, and at 1.
   `folder.py`, `log-check.py`, `lock_tests.py`, `lock_stories.py`. An old check that goes needs both: `replaces` in `cases.json` and a reason in `checks.json`; one that only changes needs the reason.
 - Before the gate: an entry at the top of CHANGELOG.md (version, date, what changed and why); HANDOFF.md as the system now is ("Current state" with the latest numbers from
   `python -m trader` and `why`, "Open items" without the closed ones, the others keep their numbers); every text the change makes outdated; the commit message
-  (`rNN: <summary>`) in `message.txt`; then `git add -A`. A text that leaves CHANGELOG.md or HANDOFF.md gets a record first.
+  (`rNN: <summary>`, without a link to the session) in `message.txt`; then `git add -A`. A text that leaves CHANGELOG.md or HANDOFF.md gets a record first.
 - Protected files (CLAUDE.md, every RULES.md, `.claude/` with this file, `tools/lock.py`) change in the clone, staged, and the user approves them in step 11 with the codes of `lock.py show`.
   A build that gets an audit never changes `auditor.md`.
+- All text files end their lines with \n, also on Windows. Nothing new may work only on Windows or only on Linux.

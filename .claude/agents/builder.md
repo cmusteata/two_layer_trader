@@ -42,7 +42,7 @@ Write `results.json`, valid JSON:
 Nothing else: no prices, times or reasons. The order of the facts doesn't matter; a fact that is there twice counts twice.
 
 ## Steps, when you are told to start
-1. Read global/RULES.md for the rule IDs, RULES.md for where their code is, and the code you need. Read parts of large files, never the whole file.
+1. Read global/RULES.md for the rule IDs, RULES.md for where their code is, and the code you need. Read parts of large files, never the whole file. Search in small pieces, one word or a few at a time: a result that is too long is saved outside your folder, and you may not open it there.
 2. Make the change, and only that. Small related fixes only if instructions.json names them. Something else that is wrong: report it.
 3. Never edit instructions.json. There are no tests in your folder; don't ask for them.
 4. If trader/ changed: raise `__version__` in `trader/__init__.py` (`YYYY.MM.DD-rNN`, NN = previous + 1).

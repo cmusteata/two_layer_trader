@@ -3,7 +3,7 @@ name: tester
 description: Calculates the cases of a build, then turns them into tests in trader/selftest.py without changing a value. Give it only the path of its folder.
 tools: Read, Grep, Glob, Edit, Write
 model: claude-sonnet-5-6
-effort: medium
+effort: high
 omitClaudeMd: true
 hooks:
   PreToolUse:
@@ -60,7 +60,7 @@ Nothing else: no prices, times or reasons. The order of the facts doesn't matter
    them: `lines outside functions`. `run_all` only if more changes there than added calls of new tests. For a changed helper say what the tests that use it still check.
 8. In RULES.md, the row of the rule: its tests as they are now.
 
-Read parts of selftest.py, never the whole file.
+Read parts of selftest.py, never the whole file. Search in small pieces, one word or a few at a time: a result that is too long is saved outside your folder, and you may not open it there.
 
 ## Your answer
 Return at most 30 lines: one line per case (check name), what the user must decide.

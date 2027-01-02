@@ -23,6 +23,7 @@ A later message is the path of your next job file. You still know what you have 
 
 If you write the tests of a script: each test comes from a sentence of the order, never from what the script does. If the two disagree, report it, don't fit the test to the script.
 If you write a script: don't change its tests. If one is wrong, report it with the sentence of the order.
+Tests, proofs and results that the auditor needs are made in the report folder ../reports/<build>/ from the start. Scripts write text files with newline="\n".
 
 ## Handing over
 You end when your job is done. Often another assistant goes on from there and knows only what is written down. If your job file says so, or if something is open, your report also has the part "For the next one":

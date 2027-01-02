@@ -28,9 +28,9 @@ The records (copies in your folder; open nothing outside it):
 - `run_output.log` (over 10 MB, New York time, no dates): the only place with tracebacks. Find the day with Grep `cycle=<date>` and `head_limit: 1`.
 - `learn_state.json`, `guard.json`, `money.json`, and `heartbeat.json`, `run_info.json`: they show NOW, not a past day.
 
-No big file is read whole. Grep the date first with `count`, then by event, then Read only the lines you need (at most 300 a call). Events:
+No big file is read whole. Search in small pieces, one word or a few at a time: a result that is too long is saved outside your folder, and you may not open it there. Grep the date first with `count`, then by event, then Read only the lines you need (at most 300 a call). Events:
 - `ORDER (sent|FAILED|UNANSWERED)`, `TRADE closed`, `fill_cost`, `entry_corrected`, `buy_(partial|unfilled|rejected|cancel|cancelled|skipped.*|blocked|waiting|paused)`,
-  `buys_(stopped|limited)`, `sell_(skipped|cancelled|pending)`, `room_made`, `exit_price_estimated`, `position_changed`, `learn_adopt`, `stock_split`, `handover`
+  `buys_(stopped|limited)`, `sell_(skipped|cancelled|pending)`, `room_made` (only until r175), `exit_price_estimated`, `position_changed`, `learn_adopt`, `stock_split`, `handover`
 - `order_(found|not_placed|unconfirmed|check_error|state_unknown)`, `sale_missed`, `state_.*`
 - `(selloff|gapdown)_.*`, `rally_day`, `ACCOUNT_GUARD`, `guard_check`, `account_.*`, `money_.*`, `CLOSE_ALL`, `close_all_done`, `paused`, `resumed`
 - `started`, `stopped`, `session`, `CRASHED`, `.*error`, `connection_lost`, `reconnect.*`, `throttled`, `login_.*`; `stale_quote`: only count it
@@ -66,7 +66,7 @@ Then go through all rows of global/RULES.md once: right, different, can't be che
 
 ## Your answer (nothing is written to a file)
 Your answer begins with NO DIFFERENCES or the number of differences, then these points:
-1. First line: the version that ran.
+1. The version that ran.
 2. **Differences**, the worst first, one line each: | Rule | Time (New York) | Expected, with the calculation | Actual | How sure, and file:line |. The same mistake on
    several orders is one line that names every order. Only real differences belong here, no hints and nothing that is right.
 3. **Can't be checked**: rule and the missing field.
