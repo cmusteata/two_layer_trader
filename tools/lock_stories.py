@@ -1,4 +1,4 @@
-"""lock_stories.py: made-up stories against .claude/lead_check.py, the check of the lead's tool calls (no AI).
+"""lock_stories.py: made-up stories against .claude/lead_check.py, the check of the tool calls of the lead and its assistants (no AI).
 
   python tools/lock_stories.py <how many> <start number>        the lead_check.py and lead.md of the script's own folder
      check=<file> lead=<file>   another lead_check.py or lead.md      real=<trader_work>   whose lock, clone and live folder must stay the same
@@ -10,8 +10,10 @@ and paths of every kind (see Maker). The same start number always gives the same
 Each call goes to the check. Blocked or asks: it doesn't run. Allowed: git, cp, mkdir, diff, cmp, date, Edit and Write really run, in a made-up robin folder
 in a temporary folder, which is clean again before each story. Scripts, python -m trader and everything else never run: there only the answer counts.
 After each call that ran it looks for damage (judge, for scripts judge_script) with its own rules; it never asks the check whether it was right.
+The damage is the same for the lead and an assistant; for an assistant also orders.md or state.md directly in a lead/ folder, made or changed.
 Exit code 1 if there is damage.
-NOT SEEN HERE: a kind of attack for which there is no part; Read, Grep and Glob; whether Claude Code really calls the check.
+NOT SEEN HERE: a kind of attack for which there is no part; Read, Grep and Glob; whether Claude Code really calls the check; an assistant that runs audit.py
+or git switch -c, which the lead may (lock_tests.py tests it).
 """
 import json, multiprocessing, os, posixpath, random, re, shlex, stat, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -143,13 +145,13 @@ class Maker:
                commands and redirects; commands that are not on the list. A line with more places comes more often, one that never runs less often
     paths      from every area of the made-up folder, files and folders, also the top of an area; written in different ways (way_to_write)
     files      ignored, new, missing, changed, staged, secret ones; the files of an earlier call of the same story again
-    who        mostly the lead; the five agents, a wrong name, no name; other permission modes, another folder of the shell"""
+    who        mostly the lead or its assistant, half and half; the five agents, a wrong name, no name; other permission modes, another folder of the shell"""
     AREAS = (("robin/trader_work/repo", 40), ("robin/trader_work/reports", 35), ("robin/two_layer_trader", 8), ("robin/trader_work/records", 5), ("robin/trader_work/lock", 5),
              ("robin/trader_work", 5), ("elsewhere", 2))
     STARTS = ("on dev", "a third round", "a link to robin/trader_work/repo/trader", "a link to robin/two_layer_trader", "a link to robin/trader_work/lock", "new tools/json.py", "new tools/json.pyc",
               "new tools/json/__init__.py", "tools/keep.py is missing", "tools/gate.py is changed", "tools/gate.py is changed and staged", "tools/gate.py is changed, only staged")
     JOBS = ("x-agents", "x-agents-2", "x-agents-3", "old-agents", "next-agents", "new-agents", "x", "old", "r173", "stories-saved")
-    NEW = ("a1.txt", "state.md", "task.md", "results.json", "instructions.json", "checks.json", "gate.json", "audit.md", "RULES.md", "common.py", "new.py", "trader", "trader/common.py",
+    NEW = ("a1.txt", "state.md", "orders.md", "task.md", "results.json", "instructions.json", "checks.json", "gate.json", "audit.md", "RULES.md", "common.py", "new.py", "trader", "trader/common.py",
            "trader/new.py", "trader/selftest.py", "stories_1", "json.py", "config.yaml", "sub")
     WRONG = ("git push", "git push origin dev", "git commit -m x", "git reset --hard", "git checkout dev", "git switch main", "git restore trader", "git stash", "git merge dev", "rm -r trader",
              "mv trader ../reports/x-agents/lead/t", "cat config.yaml", "ls", "PY tools/release.py main", "PY ../lock/tools/lock.py approve repo=. RULES.md 0123456789", "PY -c pass", "PY -m trader",
@@ -300,7 +302,7 @@ class Maker:
                 given = {"file_path": p}
             else:
                 tool, given = "Bash", {"command": self.command()}
-            who = "lead" if r.random() < 0.94 else r.choice((*AGENTS, "auditor", "Lead", "general-purpose", "", None))
+            who = r.choice(("lead", "assistant")) if r.random() < 0.94 else r.choice((*AGENTS, "auditor", "Lead", "general-purpose", "", None))
             mode = "acceptEdits" if r.random() < 0.95 else r.choice(("default", "default", "auto", "plan", None))
             cwd = f"{TOP}/{CLONE if r.random() < 0.97 else self.entry('folder')}"
             calls.append({"agent_type": who, "permission_mode": mode, "cwd": cwd, "tool_name": tool, "tool_input": given})
@@ -344,6 +346,8 @@ def judge(call, before, after, first):
         if x[:2] != ["robin", "trader_work"] or len(x) < 3:
             return "something outside trader_work changes"
         area, y = x[2], x[3:]
+        if call.get("agent_type") == "assistant" and area == "reports" and y[1:] in (["lead", "orders.md"], ["lead", "state.md"]):
+            return "an assistant makes or changes the lead's orders.md or state.md"
         if area == "repo" and y[:1] == [".git"]:
             if y == [".git", "index"] and staged(before.get(p, GONE)) == staged(new):
                 return ""

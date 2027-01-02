@@ -1,4 +1,5 @@
-"""lead_check.py: checks every tool call of the lead (no AI, changes nothing). Claude Code starts it before a tool runs (PreToolUse, .claude/agents/lead.md).
+"""lead_check.py: checks every tool call of the lead and its assistants (no AI, changes nothing). Claude Code starts it before a tool runs (PreToolUse,
+.claude/agents/lead.md and assistant.md).
 
 It works only as the approved copy, ../lock/.claude/lead_check.py, and reads the list of commands from the approved ../lock/.claude/agents/lead.md.
 A new command or a new check counts from the moment the user approves it with the lock. The copy in the clone changes nothing.
@@ -9,6 +10,12 @@ blocked; if this script can't start or takes too long, "onFailure: block" blocks
 
 "The current build" is the branch build/<name> in .git/HEAD of the clone. Its report folder is ../reports/<name>/, its agents' folders are in
 ../reports/<name>-agents/ and ../reports/<name>-agents-<number>/. Capital and small letters are the same in every path, as in Windows.
+
+An assistant (agent_type "assistant") has the same list, the same tables and the same questions as the lead. The differences: its tools stand in the approved
+../lock/.claude/agents/assistant.md; the lines of ONLY_LEAD are blocked; it can't make or change orders.md and state.md directly in a lead/ folder (Edit, Write,
+cp, cp -r, mkdir); a question to the user begins with "assistant:"; SubagentHandback, its report to the lead, is allowed. No approved assistant.md or a broken
+one: everything of it is blocked.
+
 NOT SEEN HERE: what a script does while it runs. A script in tools/ runs without a question only if tools/ is exactly as in dev; the lead's own always asks.
 """
 import hashlib, json, os, re, subprocess, sys
@@ -16,7 +23,8 @@ import hashlib, json, os, re, subprocess, sys
 HERE = os.path.dirname(os.path.realpath(__file__))
 STORE, WORK = os.path.dirname(HERE), os.path.dirname(os.path.dirname(HERE))
 CLONE, REPORTS, LIVE = os.path.join(WORK, "repo"), os.path.join(WORK, "reports"), os.path.join(os.path.dirname(WORK), "two_layer_trader")
-LEAD = os.path.join(HERE, "agents", "lead.md")
+LEAD, ASSISTANT = os.path.join(HERE, "agents", "lead.md"), os.path.join(HERE, "agents", "assistant.md")
+ONLY_LEAD = ("PY tools/audit.py", "PY tools/release.py", "git switch", "git restore")           # how the lines of the list begin that an assistant doesn't have
 PYTHON = "../../two_layer_trader/.venv/Scripts/python.exe"
 AGENTS, MODES = ("analyst", "tester", "builder", "quant", "reconciler"), ("default", "acceptEdits")
 SILENT, READERS = ("Agent", "SendMessage", "AskUserQuestion"), ("Read", "Grep", "Glob")          # folder.py checks the first two
@@ -271,14 +279,31 @@ def tools_differ():
 
 # ---- the list
 
+def read_tools(text, name):
+    """The tools in the one line "tools:" at the top of an approved agent file."""
+    head = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    tools = re.findall(r"^tools: (.+)$", head[1] if head else "", re.M)
+    if len(tools) != 1:
+        block(f"the approved {name} has no list of tools")
+    return [x.strip() for x in re.sub(r"\([^()]*\)", "", tools[0]).split(",")]
+
+
+def read_assistant():
+    """The tools of the approved assistant.md."""
+    with open(ASSISTANT, encoding="utf-8") as f:
+        tools = read_tools(f.read(), "assistant.md")
+    if not all(tools):
+        block("the list of tools in the approved assistant.md is broken")
+    return tools
+
+
 def read_lead():
     """(the tools, [(allow or ask, line)]) of the approved lead.md. A line with a placeholder that isn't known breaks the whole list."""
     with open(LEAD, encoding="utf-8") as f:
         text = f.read()
-    head, blocks = re.match(r"---\n(.*?)\n---\n", text, re.S), re.findall(r"^```commands\n(.*?)^```$", text, re.S | re.M)
-    tools = re.findall(r"^tools: (.+)$", head[1], re.M)
-    if len(tools) != 1 or len(blocks) != 1:
-        block("the approved lead.md has no list of tools or of commands")
+    tools, blocks = read_tools(text, "lead.md"), re.findall(r"^```commands\n(.*?)^```$", text, re.S | re.M)
+    if len(blocks) != 1:
+        block("the approved lead.md has no list of commands")
     how, lines, heads = "", [], {"runs:": "allow", "asks:": "ask"}
     for line in filter(str.strip, blocks[0].split("\n")):
         if line in heads:
@@ -289,7 +314,7 @@ def read_lead():
             lines.append((how, line))
     if heads or not lines:
         block("the list in the approved lead.md is broken")
-    return [x.strip() for x in re.sub(r"\([^()]*\)", "", tools[0]).split(",")], lines
+    return tools, lines
 
 
 def words_of(command):
@@ -320,8 +345,15 @@ def match(line, words):
     return found, [plain for _, plain in words[len(tokens):]]
 
 
-def check_line(line, found, more):
-    """Blocked if a value is not what the line wants. Else what the user must know if he is asked, or ""."""
+def not_leads(path):
+    """An assistant: orders.md and state.md directly in a lead/ folder are the lead's, also as a folder or as a part of a longer path."""
+    w = below(path, WORK) or []
+    if w[:1] == ["reports"] and w[2:4] in (["lead", "orders.md"], ["lead", "state.md"]):
+        block("only the lead makes or changes orders.md and state.md")
+
+
+def check_line(line, found, more, own):
+    """Blocked if a value is not what the line wants. Else what the user must know if he is asked, or "". own: an assistant's tools, None for the lead."""
     for kind, v in found:
         if kind in SIMPLE and not re.fullmatch(SIMPLE[kind], v):
             block(f"not a {kind}: {v!r}")
@@ -330,6 +362,8 @@ def check_line(line, found, more):
         block("no further options")
     kinds, v = tuple(k for k, _ in found), [x for _, x in found]
     at = [k for k in kinds if k in PLACES]
+    if own and "new" in kinds:                     # every cp and mkdir to a new place, <new> is always the last word
+        not_leads(resolve(v[-1]))
     if line.startswith("git diff"):
         diff_words(more)
     elif record:
@@ -362,7 +396,7 @@ def check_line(line, found, more):
     return ""
 
 
-def bash(command, cwd, lines):
+def bash(command, cwd, lines, own):
     """("allow" or "ask", why)"""
     if below(os.path.realpath(cwd), CLONE) != []:
         block(f"the commands count from the clone, the shell is in {cwd}")
@@ -375,7 +409,7 @@ def bash(command, cwd, lines):
         if not fits:
             continue
         try:
-            note = check_line(line, *fits)
+            note = check_line(line, *fits, own)
         except Blocked as e:
             why.append(str(e))
             continue
@@ -439,16 +473,23 @@ def decide(call):
     who, tool, given = call.get("agent_type"), call["tool_name"], call["tool_input"]
     if who in AGENTS:                              # folder.py checks them
         return None
-    if who != "lead":
-        block("this check is only for the lead and the five agents")
+    if who not in ("lead", "assistant"):
+        block("this check is only for the lead, its assistants and the five agents")
+    own = read_assistant() if who == "assistant" else None                                         # first of all: without it everything is blocked
+    if own and tool == "SubagentHandback":         # its report to the lead
+        return "allow", "its report to the lead"
     if call.get("permission_mode") not in MODES:
         block(f"only in the permission mode {' or '.join(MODES)}. The user switches with Shift+Tab to accept edits")
+    if own and tool not in own:
+        block(f"an assistant has only the tools {', '.join(own)}")
     try:
         tools, lines = read_lead()
     except Exception:
         if tool in READERS:                        # without a list: today's rules for reading, everything else is blocked
             return None
         raise
+    if own:
+        tools, lines = own, [x for x in lines if not x[1].startswith(ONLY_LEAD)]
     if tool not in tools:
         block(f"the lead has only the tools {', '.join(tools)}")
     if tool in SILENT:
@@ -456,23 +497,28 @@ def decide(call):
     if tool in READERS:
         return look(tool, given, call["cwd"])
     if tool in ("Edit", "Write"):
-        return edit(resolve(given["file_path"], call["cwd"]))
-    return bash(given["command"], call["cwd"], lines) if tool == "Bash" else block(f"nothing checks the tool {tool}")
+        path = resolve(given["file_path"], call["cwd"])
+        if own:
+            not_leads(path)
+        return edit(path)
+    return bash(given["command"], call["cwd"], lines, own) if tool == "Bash" else block(f"nothing checks the tool {tool}")
 
 
 def main():
     try:
         if [x.lower() for x in (os.path.basename(STORE), os.path.basename(HERE))] != ["lock", ".claude"] or not is_folder(os.path.join(CLONE, ".git")):
             block("it works only as the approved copy in ../lock/.claude")
-        said = decide(json.loads(sys.stdin.buffer.read().decode("utf-8")))
+        call = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+        said = decide(call)
     except Exception as e:                         # unclear is blocked
         why = str(e) if isinstance(e, Blocked) else f"error: {e!r}"
         print("Blocked by lead_check.py: " + " ".join(why.split()) + ". Allowed is only what the list in .claude/agents/lead.md says, each command as its own call.",
               file=sys.stderr)
         return 2
     if said:
+        who = "assistant: " if said[0] == "ask" and call["agent_type"] == "assistant" else ""      # the user sees who wants it
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": said[0],
-                                                 "permissionDecisionReason": f"lead_check.py: {said[1]}"}}))
+                                                 "permissionDecisionReason": f"{who}lead_check.py: {said[1]}"}}))
     return 0
 
 
