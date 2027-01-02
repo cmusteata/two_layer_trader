@@ -1,6 +1,12 @@
 # Changelog
 
-Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`; folders to handoff-short: `chg-084`; r173: `chg-086`; agents-dry-run: `chg-087`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+Older entries (r166 and before, r168; r169 and loop: `chg-074`; r170, r171 and checkguard: `chg-078`; the agents: `chg-072`, `chg-073`, `chg-076`; folders to handoff-short: `chg-084`; r173: `chg-086`; agents-dry-run: `chg-087`; compare: `chg-088`) are private records, one per build, word for word: `python tools/records.py show chg-r104`. An entry leaves this file only when it has its record.
+
+## Build tools (2027-01-01): assistant
+The user's order, written by the lead. No rule changes, nothing in `trader/`.
+- `.claude/agents/assistant.md`, new: does any job for the lead that is not trading, in its folder and with its limits (`lead_check.py`).
+- `lead.md`: what goes to an assistant; model and effort are fixed.
+- `log-check.py lead` also counts the assistants.
 
 ## Build tools (2027-01-01): lock-gate
 The user's order, written by the lead. No rule changes, the locks stay as they are.
@@ -82,8 +88,3 @@ Asked by the user, written by the lead on the user's order, no tester and no bui
 - `gate.py`: the type of a case is measured (bug or guard), no longer written. New run: old tests on the new code; an old test may only go if it is named and fails there or isn't reached; if only its new form passes, `checks.json` needs a reason. `run_all` needs no reason for calls of new tests. If `trader/` changes, `compare.py` plays 300, then 5,000 stories: without a rule change or a bug any difference is a problem, else each group needs the user's yes in `differences.json`. First of all the report folder must be complete.
 - `compare.py`: compares the average cost at the end; a dead worker is a story that breaks off; `--name` is a must, a folder with other results is refused; the saved stories are in `../reports/stories-saved/`.
 - `release.py main`: says "Trading changes" or "Trading stays"; the answer is `yes rNN` or `yes`; two typos are allowed.
-
-## Build tools (2026-12-29): compare
-Asked by the user, written by the lead on the user's order, no tester and no builder. No rule changes, nothing in `trader/`, not in the gate.
-- `tools/compare.py`, new: two versions of the trader play the same made-up stories; what differs is grouped, without a verdict.
-- `tools/stories.py`, `tools/stories_world.py`: story maker and pretend Robinhood of 2026-12-24, without the judge. About every third story has values close to a limit of the rules.

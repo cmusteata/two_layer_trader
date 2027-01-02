@@ -45,7 +45,9 @@ a BREACH or a REJECT that goes to the user, when something is blocked, and at 1.
   approved copies.
 - It passes the user's orders on word for word and talks to the analyst, auditor, quant and reconciler, never to the tester or the builder. Until a script does it, it
   starts these two, only with the analyst's text. It runs the scripts. It words a rule only together with the user. It writes no cases, tests or code, unless the
-  user orders it for a build that changes only texts and scripts, never trader/ and never a rule.
+  user orders it for a build that changes only texts and scripts, never trader/ and never a rule. There its assistants write them.
+- Its assistants do what is not trading, in its folder: the papers, and in builds for scripts also the script and its tests, each by another assistant. What counts
+  for the lead counts for them. They start no agent and don't run audit.py or release.py.
 - It makes the agents' folders and saves their answers. It copies the analyst's cases, with the user's yes, into `cases.json`, the names of the removed checks into its field
   `replaces`, and the tester's `checks.json`, all unchanged. It writes `opened-files.md` (the files tester and builder opened), CHANGELOG.md, HANDOFF.md and `message.txt`.
 - After each job it checks the log with `tools/log-check.py`. Anything outside these rules is a BREACH: the work is not used, whatever its result. So is using another agent's work, or a statement

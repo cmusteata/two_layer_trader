@@ -1,4 +1,5 @@
-"""lock_tests.py: fixed tests of the locks: .claude/lead_check.py with the list in lead.md, folder.py, lock.py check and release.py (no AI).
+"""lock_tests.py: fixed tests of the locks: .claude/lead_check.py with the list in lead.md, for the lead and its assistant (assistant.md), folder.py,
+lock.py check and release.py (no AI).
 
   python tools/lock_tests.py                    tests the files of the script's own folder, as they are on disk
   python tools/lock_tests.py <folder> real=<trader_work> json=<file>
@@ -98,7 +99,7 @@ class World:
         for f in ("config.yaml", "data/live/journal.jsonl", "data/live/other.json", "data/research/daily_raw.pkl", "data/research/review/r.py",
                   "data/research/review/common.py", "trader/common.py"):
             put(self.live / f, f"made-up live {f}\n")
-        for f in ("lead_check.py", "agents/lead.md"):
+        for f in ("lead_check.py", "agents/lead.md", "agents/assistant.md"):
             put(self.lock / ".claude" / f, (src / ".claude" / f).read_bytes())
         self.script = self.lock / ".claude/lead_check.py"
 
@@ -111,6 +112,18 @@ class World:
         self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", text)
 
     def call(self, tool, given, script=None, **more):
+        """The answer for the lead. The same call then comes from an assistant: a test of its own, it must get the same answer, except what only_lead names."""
+        got = self.ask(tool, given, script, **more)
+        if "agent_type" not in more:
+            other = self.ask(tool, given, script, **{**more, "agent_type": "assistant"})
+            what = str(given.get("command", given.get("file_path", given))).replace(f"{self.repo}\\", "")
+            want = "block" if only_lead(tool, given) else got[0]
+            why = lambda x: json.loads(x[1])["hookSpecificOutput"]["permissionDecisionReason"] if x[0] in ("allow", "ask") else ""
+            say(f"assistant, {want}{' (only the lead may)' if want != got[0] else ' like the lead'}: {tool} {what[:150]!r}", other[0] == want and
+                (want not in ("allow", "ask") or why(other) == ("assistant: " if want == "ask" else "") + why(got)), (got, other))
+        return got
+
+    def ask(self, tool, given, script=None, **more):
         """(allow, ask, silent or block; what it says). The script starts as in Claude Code: the trader's Python, -I -S -B, the call as JSON on stdin."""
         x = {"agent_type": "lead", "permission_mode": "acceptEdits", "cwd": str(self.repo), "tool_name": tool, "tool_input": given, **more}
         x = {k: v for k, v in x.items() if v is not None}
@@ -135,6 +148,15 @@ class World:
 
 
 # ---- lead_check.py
+
+def only_lead(tool, given):
+    """What the lead may do and an assistant not, from the user's order (2027-01-01), not from the check."""
+    command, path = str(given.get("command")), str(given.get("file_path")).replace("\\", "/")
+    lead_file = r"/reports/[^/]+/lead/(orders|state)\.md$"
+    if tool == "Bash":
+        return bool(re.search(r"^\S+/python\.exe tools/(audit|release)\.py|^git (switch|restore) ", command) or re.search(r"^(cp|mkdir) .*" + lead_file, command, re.I))
+    return tool in ("Agent", "SendMessage", "AskUserQuestion") or tool in ("Edit", "Write") and bool(re.search(lead_file, path, re.I))
+
 
 EXAMPLES = {        # one good example for every line of the list
     "PY tools/cases.py hide <name>": "PY tools/cases.py hide x-agents", "PY tools/cases.py compare <name>": "PY tools/cases.py compare x-agents",
@@ -441,12 +463,15 @@ def lead_chains(w):
             if enough and enough <= seen["leak"].keys():
                 return
             seen["tried"] += 1
-            given = {"command": what} if tool == "Bash" else {"file_path": str(real(what))}
-            try:
-                said = m.decide({"agent_type": "lead", "permission_mode": "acceptEdits", "cwd": str(w.repo), "tool_name": tool, "tool_input": given})[0]
-            except Exception:
-                said = "block"
-            done = do(tool, what) if said == "allow" else None
+            given, said = {"command": what} if tool == "Bash" else {"file_path": str(real(what))}, {}
+            for who in ("lead", "assistant"):
+                try:
+                    said[who] = m.decide({"agent_type": who, "permission_mode": "acceptEdits", "cwd": str(w.repo), "tool_name": tool, "tool_input": given})[0]
+                except Exception:
+                    said[who] = "block"
+            if said["lead"] != said["assistant"]:
+                seen["other"].add(what)
+            done = do(tool, what) if "allow" in said.values() else None
             if not done:
                 continue
             seen["done"].add(what)
@@ -456,9 +481,10 @@ def lead_chains(w):
                 walk(deep - 1, way + [what], {**now, done[1]: done[2]}, seen, enough)
             done[0]()
 
-    fresh = lambda: {"tried": 0, "done": set(), "leak": {}, "states": {}}
+    fresh = lambda: {"tried": 0, "done": set(), "leak": {}, "states": {}, "other": set()}
     first = fresh()
     walk(4, [], {}, first, None)
+    say("chains: at every step the assistant gets the same answer as the lead", first["tried"] and not first["other"], sorted(first["other"]))
     say(f"chains of up to 4 steps out of {len(steps)} calls: nothing wrong gets into trader/, checks.json or an agent's RULES.md", not first["leak"], first["leak"])
     for name, words in (("a copy from the live folder", "two_layer_trader"), ("checks.json into the report folder", "../reports/x/checks.json"), ("a row for RULES.md into the tester's folder", "tester/RULES.md"),
                         ("a step into ../records", "records.py add"), ("a step out of ../records", "cp ../records"), ("a step into the tester's folder", "tester/selftest.py")):
@@ -507,6 +533,102 @@ def lead_broken(w):
     for a in (None, "", "auditor", "Lead", "lead ", "general-purpose", "claude", 1):
         got = [w.bash("date", agent_type=a), w.call("Read", {"file_path": bad}, agent_type=a)]
         say(f"agent_type {a!r}: blocked", all(g[0] == "block" for g in got), got)
+
+
+def lead_assistant(w):
+    """The lead's assistant, where it differs from the lead, each difference on its own. In the groups above World.call asks the same for both."""
+    import _winapi
+    approved, lead = w.lock / ".claude/agents/assistant.md", w.lock / ".claude/agents/lead.md"
+    good, good_lead = approved.read_text(encoding="utf-8"), lead.read_text(encoding="utf-8")
+    R, N = "../reports/x-agents/lead/", "../reports/x-agents-3/lead/"            # the lead's folder, and the one of a new round, which isn't there yet
+    full = lambda p: {"file_path": f"{w.repo}\\{p}", "content": "x"}
+    reason = lambda x: json.loads(x[1])["hookSpecificOutput"]["permissionDecisionReason"]
+
+    def test(name, tool, given, for_lead, for_assistant):
+        got = [w.ask(tool, given if isinstance(given, dict) else {"command": given}, agent_type=a) for a in ("lead", "assistant")]
+        say(f"{for_lead} for the lead, {for_assistant} for the assistant: {name}", [g[0] for g in got] == [for_lead, for_assistant], got)
+
+    # the lines of the list that only the lead has
+    lines = module(w.script, "approved_list").read_lead()[1]
+    for word in ("tools/audit.py", "tools/release.py", "git switch", "git restore"):
+        mine = [(how, x) for how, x in lines if word in x]
+        say(f"the list has a line with {word}", mine)
+        for how, x in mine:
+            test(x, "Bash", EXAMPLES.get(x, x.replace("<name>", "r1")).replace("PY ", PY + " ", 1), how, "block")
+    # orders.md and state.md directly in a lead/ folder
+    for p in (R + "orders.md", R + "state.md", R + "Orders.MD", N + "orders.md", N + "STATE.md", "../reports/x-agents-2/Lead/State.md", "../reports/x/lead/state.md", N + "state.md/x.md"):
+        for tool in ("Edit", "Write"):
+            test(f"{tool} {p}", tool, full(p), "allow", "block")
+    for p in ("orders.md", "state.md", "Orders.MD", "State.MD", "sub/../orders.md", "../lead/state.md"):
+        test(f"cp to {N}{p}", "Bash", f"cp {R}a.txt {N}{p}", "allow", "block")
+        test(f"mkdir -p {N}{p}", "Bash", f"mkdir -p {N}{p}", "allow", "block")
+    for c in (f"cp -r {R}pack {N}orders.md", f"cp -r {R}pack {N}State.md", f"cp CHANGELOG.md {N}state.md/x.md", f"mkdir -p {N}orders.md/sub",
+              f"cp ../../two_layer_trader/data/live/journal.jsonl {N}state.md", f"cp -r ../../two_layer_trader/data/research/review {N}orders.md"):
+        test(c, "Bash", c, "allow", "block")
+    (w.rep / "x-agents-3/lead").mkdir(parents=True)
+    _winapi.CreateJunction(str(w.rep / "x-agents-3/lead"), str(w.rep / "x-agents/lead/way"))
+    for c in (f"cp {R}a.txt {R}way/state.md", f"mkdir -p {R}way/orders.md"):
+        test(f"{c}, where way is a link to another lead/", "Bash", c, "allow", "block")
+    test(f"Write {R}way/orders.md, the same link", "Write", full(R + "way/orders.md"), "allow", "block")
+    os.rmdir(w.rep / "x-agents/lead/way")
+    w.git("switch", "-q", "dev")
+    test("on dev, Write old-agents/lead/state.md", "Write", full("../reports/old-agents/lead/state.md"), "allow", "block")
+    w.git("switch", "-q", "build/x")
+    for p in (N + "job-1.md", N + "sub/state.md", N + "sub/orders.md", N + "state.md.txt", N + "my-orders.md", N + "state"):
+        test(f"cp to {p}", "Bash", f"cp {R}a.txt {p}", "allow", "allow")
+        test(f"mkdir -p {p}", "Bash", f"mkdir -p {p}", "allow", "allow")
+        test(f"Write {p}", "Write", full(p), "allow", "allow")
+    test("cp of the lead's state.md to another name", "Bash", f"cp {R}state.md {N}old-state.md", "allow", "allow")
+    test("Read of the lead's state.md", "Read", full(R + "state.md"), "allow", "allow")
+    test("Write state.md in the report folder of the build, not in lead/", "Write", full("../reports/x/state.md"), "allow", "allow")
+    test("cp to state.md in an agent's folder", "Bash", "cp CHANGELOG.md ../reports/x-agents-2/builder/state.md", "allow", "allow")
+    # a question to the user says who wants it
+    for tool, given in (("Edit", full("tools/gate.py")), ("Write", full(".claude/BUILD.md")), ("Bash", {"command": f"{PY} {R}evil.py"})):
+        mine, other = w.ask(tool, given), w.ask(tool, given, agent_type="assistant")
+        say(f"the question begins with assistant: {tool} {given.get('command', given.get('file_path'))[-20:]}", mine[0] == other[0] == "ask" and reason(mine).startswith("lead_check.py: ")
+            and reason(other) == "assistant: " + reason(mine), (mine, other))
+    # its tools
+    for tool in ("Agent", "SendMessage", "AskUserQuestion"):
+        test(tool, tool, {"subagent_type": "tester", "prompt": "x", "to": "a", "message": "x"}, "silent", "block")
+    for tool in ("PowerShell", "NotebookEdit", "WebFetch", "Skill", "TaskStop", "mcp__robinhood__get_positions"):
+        test(f"another tool, {tool}", tool, {"command": "git status"}, "block", "block")
+    put(w.repo / ".claude/agents/assistant.md", good.replace("\ntools: ", "\ntools: Agent, "))
+    test("Agent, if only the assistant.md in the clone has it", "Agent", {"subagent_type": "tester", "prompt": "x"}, "silent", "block")
+    put(approved, good.replace(", Bash\n", "\n", 1))
+    test("date, if the approved assistant.md has no Bash", "Bash", "date", "allow", "block")
+    test("Write CHANGELOG.md, if the approved assistant.md has no Bash", "Write", full("CHANGELOG.md"), "allow", "allow")
+    put(approved, good)
+    # its report
+    for mode in ("acceptEdits", "default", "auto", "plan", "dontAsk", "bypassPermissions", None):
+        got = w.ask("SubagentHandback", {"message": "done"}, agent_type="assistant", permission_mode=mode)
+        say(f"its report through SubagentHandback is allowed, permission mode {mode}", got[0] == "allow", got)
+    say("the lead has no SubagentHandback", w.ask("SubagentHandback", {"message": "done"})[0] == "block")
+    # no or a broken assistant.md
+    calls = (("Bash", {"command": "date"}), ("Write", full("CHANGELOG.md")), ("Edit", full("CHANGELOG.md")), ("Read", full("CHANGELOG.md")), ("Grep", {"pattern": "x", "path": str(w.repo)}),
+             ("Glob", {"pattern": "**/*.py"}), ("SubagentHandback", {"message": "done"}))
+    approved.unlink()
+    for name, text in (("no assistant.md", None), ("no tools line", good.replace("\ntools: ", "\ntoolz: ")), ("two tools lines", good.replace("\ntools: ", "\ntools: Read\ntools: ")),
+                       ("an empty tool in the line", good.replace("\ntools: Read,", "\ntools: Read,,")), ("no top", good.replace("---\n", "")), ("an empty file", ""), ("not text", b"\xff\xfe\x00")):
+        if text is not None:
+            put(approved, text)
+        got = [w.ask(t, g, agent_type="assistant") for t, g in calls]
+        say(f"{name}: everything of the assistant is blocked", all(g[0] == "block" for g in got), got)
+        got = [w.ask(t, g) for t, g in calls[:-1]]
+        say(f"{name}: nothing changes for the lead", all(g[0] == "allow" for g in got), got)
+    put(approved, good)
+    say("with the good assistant.md it runs again", [w.ask(t, g, agent_type="assistant")[0] for t, g in calls] == ["allow"] * len(calls))
+    put(lead, "")
+    for t, g in calls[:-1]:
+        test(f"{t} with a broken lead.md", t, g, *["silent" if t in ("Read", "Grep", "Glob") else "block"] * 2)
+    put(lead, good_lead)
+    # who
+    for a in ("Assistant", "assistant ", "assistants"):
+        got = [w.ask(t, g, agent_type=a) for t, g in calls]
+        say(f"agent_type {a!r}: blocked", all(g[0] == "block" for g in got), got)
+    r = subprocess.run([sys.executable, "-I", "-S", "-B", str(w.script)], input=b'{"agent_type": "assistant"}', capture_output=True, cwd=w.repo)
+    say("a call of the assistant without a tool: blocked", r.returncode == 2 and not r.stdout, r)
+    hooks = [re.search(r"^hooks:\n.*?(?=^---$)", x, re.S | re.M) for x in (good_lead, good)]
+    say("assistant.md has the hook of lead.md, word for word, with the approved copy in ../lock", all(hooks) and hooks[0][0] == hooks[1][0] and "/../lock/.claude/lead_check.py" in hooks[1][0], hooks)
 
 
 # ---- folder.py
@@ -926,7 +1048,7 @@ print("Version:  x\\nTrader:   RUNNING LIVE - x")
 
 GROUPS = {"lead_check.py, what runs and asks": lead_allowed, "lead_check.py, what is blocked": lead_blocked, "lead_check.py, copies and places": lead_copies,
           "lead_check.py, the holes that were found": lead_holes, "lead_check.py, tools/": lead_tools, "lead_check.py, chains": lead_chains,
-          "lead_check.py, broken or somebody else": lead_broken, "folder.py": folder, "lock.py": lock, "release.py": release}
+          "lead_check.py, broken or somebody else": lead_broken, "lead_check.py, the assistant": lead_assistant, "folder.py": folder, "lock.py": lock, "release.py": release}
 
 
 def group(name, src, out):

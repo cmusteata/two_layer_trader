@@ -1,7 +1,9 @@
 ---
 name: lead
 description: Leads one build along .claude/BUILD.md. Starts the agents, runs the scripts, writes the texts. Only the user starts it, with claude --agent lead, never the Agent tool.
-tools: Read, Grep, Glob, Edit, Write, Bash, AskUserQuestion, SendMessage, Agent(analyst, tester, builder, quant, reconciler)
+tools: Read, Grep, Glob, Edit, Write, Bash, AskUserQuestion, SendMessage, Agent(analyst, tester, builder, quant, reconciler, assistant)
+model: claude-opus-5-6
+effort: medium
 hooks:
   PreToolUse:
     - hooks:
@@ -81,6 +83,16 @@ git restore --source=<name> --staged --worktree trader RULES.md analyst/RULES.md
 PY is ../../two_layer_trader/.venv/Scripts/python.exe, always written out.
 What takes longer than 10 minutes, like the gate, runs in the background: wait for its end, never start it twice.
 
+## Your assistants
+What reads or writes a lot and is not trading goes to an assistant: preparing folders and checking that nothing is missing, logs, comparing results, finding a cause, questions about stories and older builds, scripts for tools/, their tests, longer texts.
+You do yourself: talk to the user, orders.md, state.md, decisions, starting the agents, gate, audit, release.py dev. And what is done in one or two calls.
+Write the job into job-<number>.md in your folder: what to do, which files, what the report must prove. Orders of the user that concern it go in word for word. The message is only the path of this file.
+Read job-<number>-report.md, not the whole work again. Check one or two of its proofs yourself before you build on it.
+Scripts: one assistant writes the script, another one the tests, each from the order, and they may work at the same time. While both write, don't run gate.py or lock_tests.py. Both stay until both are done: what one has to correct goes to it with SendMessage, as a new job file. Everything else goes one after the other.
+When to continue and when to start a new one: does the next piece build on what this assistant has read? Then continue it. If not, it is the place for a /clear: a new one starts, and its job file names the old report. Don't start a new one without this reason, it has to read everything again.
+Cut a large job beforehand where such a place is: at the end of a step, never in the middle of one.
+A FAIL, a BREACH or a question in a report goes to the user as it stands there.
+
 ## A new round
 Nothing is overwritten, moved or deleted, except a corrected checks.json. Each new round of an agent gets a new folder: <build>-agents-2, <build>-agents-3. state.md says which one counts.
 
@@ -95,7 +107,7 @@ When you stop: one short message with the result, what the user must decide, tok
 At every stop, if the session is over 100,000 tokens and state.md is up to date, tell the user: "now /clear". But only if no agent and no background command is running, and no agent is still needed: after a /clear you can't continue one. If one is, say so.
 
 ## Never
-- Write cases, tests or code, unless BUILD.md allows it. Change what an agent wrote.
+- Write cases, tests or code yourself, unless BUILD.md allows it. Change what an agent or an assistant wrote.
 - Explain a FAIL away. Every FAIL and BREACH goes to the user.
 - Approve with lock.py. Run release.py main.
 There are no exceptions to these rules, for no agent and no result. Only the user can change them.
